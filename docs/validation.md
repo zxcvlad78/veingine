@@ -353,3 +353,28 @@ restores the native tag and actual solver impact. Actual active repeated
 separate discrete control verifies 2.4 million actual crossings.
 100k full CCD median p50/p95 399.598/599.418 ms; active work is not 60 Hz
 or whole-game FPS. [Measured workload](physics-jolt.md#actively-casting-bodies-measurements-v195).
+
+## V216 orthographic camera regression evidence
+
+The full Release Werror profile with rendering/audio, UI, examples, tools,
+editor and TLS registered 265 tests. Initial serial execution passed 262;
+the remaining three (SDK audio consumer, audio module, audio demo) failed
+because an externally forced SDL dummy driver overrode the test's own
+`SDL_SetHint` call. Unsetting SDL audio-driver environment overrides and
+rerunning the exact three tests passed all three; 265 distinct tests passed
+across the two runs, not one uninterrupted green run. Real game smoke,
+pack/runtime, menu, editor and TCP/TLS tests ran on the Cloud, not owner GPU.
+
+The renderer-focused ASan/UBSan profile ran 17 actual test executables
+(including SDL/Mesa OpenGL), all passed. A separate CPU LSan attempt was
+blocked by the Cloud ptrace restriction, so there is no leak-free claim.
+The 13 old LOD frames, six ECS render frames against the rebuilt V215
+renderer, and 11 skeletal frames were byte-identical. Nine current ECS
+frames were exact across GL4.5 core, forced GL3.3 ARB indexed and forced
+GL3.3 shared blend state. Orthographic real PBR, fog, transparent order,
+shadow cascade and LOD cases were validated, not just matrix equations.
+
+Optional Bullet/Box2D/Jolt and .NET aggregate profile last fully ran at
+V215; Cloud recovery required restoring these SDKs and its V216 rerun is
+a separate follow-up. No native Windows/macOS, owner GPU, WAN or general
+100k-unit game performance guarantee follows from these tests.

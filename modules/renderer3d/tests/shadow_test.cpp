@@ -430,6 +430,27 @@ int main() {
     atlas_color(&filtered,near_shadow,far_shadow);
     check(int(near_lit[0])-near_shadow[0]>15&&int(far_lit[0])-far_shadow[0]>15,
         "world receiver bias retains actual near and far shadows");
+    // Genuine orthographic camera with the same near/far receivers.
+    // Refit both native tiles (including an actual overlap) and sample
+    // the rendered color at the corresponding world-space points.
+    auto ortho_camera=camera;ortho_camera.vertical_fov=0;ortho_camera.orthographic_height=8;
+    auto ortho_atlas=atlas_camera;ortho_atlas.vertical_fov=0;ortho_atlas.orthographic_height=8;
+    auto ortho_cascades=cascades;ortho_cascades.transition_fraction=.15f;
+    const auto perspective_vp=camera_vp;
+    check(e::ecs_set(world,camera_entity,ids.camera,&ortho_camera)==e::ECS_OK&&
+          r::camera3d_matrix(&camera_vp,ortho_atlas)&&
+          r::shadow_draw_cascades(atlas,world,ids,light_entity,ortho_atlas,ortho_cascades,&error),
+          "actual orthographic overlap atlas");
+    auto ortho_filtered=*r::shadow_result(atlas);ortho_filtered.pcf_radius=1;
+    atlas_color(nullptr,near_lit,far_lit);
+    atlas_color(&ortho_filtered,near_shadow,far_shadow);
+    printf("ortho atlas near %u -> %u far %u -> %u\n",near_lit[0],near_shadow[0],far_lit[0],far_shadow[0]);
+    check(int(near_lit[0])-near_shadow[0]>15&&int(far_lit[0])-far_shadow[0]>15,
+          "orthographic real near/far shadow from two actual tiles");
+    check(e::ecs_set(world,camera_entity,ids.camera,&camera)==e::ECS_OK&&
+          r::shadow_draw_cascades(atlas,world,ids,light_entity,atlas_camera,cascades,&error),
+          "restore perspective atlas");
+    camera_vp=perspective_vp;
     const auto pbr_receiver=material_asset(server,material_type,"material/atlas-receiver",{});
     auto pbr_floor=receiver;pbr_floor.material=pbr_receiver;
     // Actual oblique receiver triangle, no other caster. Compare a grid

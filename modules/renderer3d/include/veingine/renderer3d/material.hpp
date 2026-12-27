@@ -105,6 +105,7 @@ struct LitProgram {
     int normal_motion{},normal_phase{},bend_params{},bend_wave{};
     int cascade_count{},cascade_matrices{},cascade_far{},cascade_eye{},cascade_forward{},cascade_near{},cascade_blend{};
     int shadow_receiver_plane{},shadow_receiver_params{};
+    int ortho_to_eye{};
 };
 struct Material3D {
     const graphics::Texture *albedo;
@@ -194,9 +195,12 @@ void lit_program_destroy(LitProgram *);
 bool pbr_factors_valid(const PbrFactors &);
 bool pbr_layer_textures_valid(const Material3D &);
 struct LitDrawRange {uint32_t first,count;};
+// Explicit orthographic mode uses parallel view direction and per-fragment
+// camera-plane fog origin. Supply a camera VP with constant positive W.
 bool lit_draw(const LitProgram &, const Mesh3D &, const Material3D &, const DirectionalLightParams &,
               const DirectionalShadow *, const float view_projection[16], const float model[16],
               float frame_mix, bool instanced, graphics::RenderError *,
               const float camera_position[3] = nullptr, const SkinPalette *palette = nullptr,
-              double visual_seconds = 0,const PbrWind *wind=nullptr,const LitDrawRange *range=nullptr);
+              double visual_seconds = 0,const PbrWind *wind=nullptr,const LitDrawRange *range=nullptr,
+              bool orthographic=false);
 } // namespace veingine::renderer3d

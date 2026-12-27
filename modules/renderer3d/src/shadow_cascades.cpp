@@ -30,19 +30,20 @@ bool contains(const Matrix4 &matrix,const double point[3]) {
 }
 bool shadow_cascade_fit(ShadowCascades *out,const View3D &camera,Vec3 towards,
                         const CascadeShadowView &view,int resolution) {
-    Matrix4 basis{},perspective{};
+    Matrix4 basis{},projection{};
     if (!out||view.count<2||view.count>max_shadow_cascades||resolution<=0||
         (view.stabilize&&resolution<2)||!isfinite(view.caster_extension)||view.caster_extension<0||
         !isfinite(view.margin)||view.margin<0||!isfinite(view.transition_fraction)||
         view.transition_fraction<0||view.transition_fraction>=.5f||!isfinite(view.bias)||view.bias<0||view.bias>1||
         !view_look_at(&basis,camera.eye,camera.target,camera.up)||
-        !projection_perspective(&perspective,camera.vertical_fov,camera.aspect,camera.near_plane,camera.far_plane))
+        !camera3d_projection(&projection,camera))
         return false;
     const double length=hypot(hypot(double(towards.x),towards.y),towards.z);
     if (!(length>0)||!isfinite(length)) return false;
     const double sun[]{towards.x/length,towards.y/length,towards.z/length};
     const double eye[]{camera.eye.x,camera.eye.y,camera.eye.z};
-    const double tangent=tan(double(camera.vertical_fov)*.5);
+    const bool orthographic=camera.orthographic_height>0;
+    const double tangent=orthographic?0:tan(double(camera.vertical_fov)*.5);
     ShadowCascades fit{};
     fit.count=view.count;fit.eye=camera.eye;
     fit.forward={-basis.values[2],-basis.values[6],-basis.values[10]};
@@ -84,7 +85,8 @@ bool shadow_cascade_fit(ShadowCascades *out,const View3D &camera,Vec3 towards,
         // Stable radius depends on slice dimensions, not camera orientation.
         // Include center narrowing and a small rounding margin for the
         // float camera/light basis and projection, then half a texel of snap.
-        const double radius=hypot(hypot(far*tangent*camera.aspect,far*tangent),mid-near);
+        const double half=orthographic?double(camera.orthographic_height)*.5:far*tangent;
+        const double radius=hypot(hypot(half*camera.aspect,half),mid-near);
         const double padding=hypot(hypot(delta[0],delta[1]),delta[2])+view.margin;
         const double diameter=2*(radius+padding)*(1+32*FLT_EPSILON);
         ShadowView volume{{narrowed[0],narrowed[1],narrowed[2]},0,0,0,view.bias,view.stabilize};
@@ -96,9 +98,11 @@ bool shadow_cascade_fit(ShadowCascades *out,const View3D &camera,Vec3 towards,
         const double depths[]{near,far};const int sides[]{-1,1};
         for(double depth:depths) for(int x:sides) for(int y:sides) {
             double point[3];
-            for(unsigned axis=0;axis<3;++axis)
-                point[axis]=eye[axis]+depth*(-coordinate(basis,axis,2)+tangent*(
-                    x*camera.aspect*coordinate(basis,axis,0)+y*coordinate(basis,axis,1)));
+            for(unsigned axis=0;axis<3;++axis) {
+                const double offset=x*camera.aspect*coordinate(basis,axis,0)+y*coordinate(basis,axis,1);
+                point[axis]=orthographic?eye[axis]-depth*coordinate(basis,axis,2)+half*offset:
+                    eye[axis]+depth*(-coordinate(basis,axis,2)+tangent*offset);
+            }
             if (!contains(matrix,point)) return false;
             for(unsigned axis=0;axis<3;++axis) point[axis]+=sun[axis]*view.caster_extension;
             if (!contains(matrix,point)) return false;

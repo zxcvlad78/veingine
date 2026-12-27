@@ -66,7 +66,7 @@ bool validate_set(const assets::AssetServer *server, assets::AssetTypeId type, c
 // One local-to-clip origin at the minimum corner and three increment vectors
 // for the other seven corners. Only X, Y and W are needed; Z clipping is not
 // involved in the sizing metric. Accumulate binary32 products in binary64.
-bool projected_pixels(const Matrix4 &vp, const scene::Matrix4 &m, const Bounds3D &b, double width,
+bool perspective_pixels(const Matrix4 &vp, const scene::Matrix4 &m, const Bounds3D &b, double width,
                       double height, double near, double *out) {
     if (!scene::matrix_affine(m))
         return false;
@@ -111,6 +111,47 @@ bool projected_pixels(const Matrix4 &vp, const scene::Matrix4 &m, const Bounds3D
     *out = pixels;
     return true;
 }
+// Constant positive clip W: the extrema of each affine coordinate occur
+// at independently selected local interval endpoints. No corner divisions
+// or subtraction of potentially large translated X/Y coordinates.
+bool orthographic_pixels(const Matrix4 &vp,const scene::Matrix4 &m,const Bounds3D &b,
+                         double width,double height,double *out) {
+    const double w=vp.values[15];
+    if (!(w>0)||!scene::matrix_affine(m)) return false;
+    double span[2]{},zmin=vp.values[14],magnitude=fabs(zmin);
+    for (unsigned k=0;k<3;++k) {
+        const double term=double(vp.values[4*k+2])*m.values[12+k];
+        zmin+=term;magnitude+=fabs(term);
+    }
+    for (unsigned axis=0;axis<3;++axis) {
+        double coeff[3]{},zabs=0;
+        for (unsigned k=0;k<3;++k) {
+            for(unsigned row=0;row<3;++row)
+                coeff[row]+=double(vp.values[4*k+row])*m.values[4*axis+k];
+            zabs+=fabs(double(vp.values[4*k+2])*m.values[4*axis+k]);
+        }
+        magnitude+=zabs*fmax(fabs(b.min[axis]),fabs(b.max[axis]));
+        const double size=double(b.max[axis])-b.min[axis];
+        span[0]+=fabs(coeff[0])*size;
+        span[1]+=fabs(coeff[1])*size;
+        zmin+=coeff[2]*(coeff[2]<0?b.max[axis]:b.min[axis]);
+    }
+    if (!isfinite(zmin)) return false;
+    if (zmin<=-w+8*FLT_EPSILON*(magnitude+w)) {
+        *out=INFINITY;
+        return true;
+    }
+    const double pixels=fmax(span[0]*width*.5/w,span[1]*height*.5/w);
+    if(!isfinite(pixels)) return false;
+    *out=pixels;
+    return true;
+}
+bool projected_pixels(const Matrix4 &vp,const scene::Matrix4 &m,const Bounds3D &b,
+                      double width,double height,double near,double *out) {
+    if (!vp.values[3]&&!vp.values[7]&&!vp.values[11])
+        return orthographic_pixels(vp,m,b,width,height,out);
+    return perspective_pixels(vp,m,b,width,height,near,out);
+}
 uint32_t select(const MeshLodSet &set, double pixels) {
     // At least the final, zero-threshold level must match.
     uint32_t first = 0, last = set.count - 1;
@@ -144,7 +185,6 @@ uint32_t select_retained(const MeshLodSet &set,double pixels,assets::AssetHandle
     const auto level=select(set,pixels/(1+double(set.hysteresis)));
     return level<previous?level:previous;
 }
-Vec3 vec(scene::Vec3 p) { return {p.x, p.y, p.z}; }
 } // namespace
 ecs::EcsStatus lod_register(ecs::EcsWorld *w, const RenderComponents &ids, ecs::EcsComponent *id) {
     if (!w || !id || !detail::render_components_valid(w, ids))
@@ -165,9 +205,6 @@ bool lod_projected_pixels(const Matrix4 &vp, const scene::Matrix4 &m, const Boun
     for (float v : vp.values)
         if (!isfinite(v))
             return false;
-    // Orthographic matrices have constant W and are not supported here.
-    if (!vp.values[3] && !vp.values[7] && !vp.values[11])
-        return false;
     return projected_pixels(vp, m, b, width, height, near, out);
 }
 static bool update(ecs::EcsWorld *w, const RenderComponents &ids, ecs::EcsComponent lod,
@@ -185,18 +222,14 @@ static bool update(ecs::EcsWorld *w, const RenderComponents &ids, ecs::EcsCompon
     for (const auto id : existing)
         if (lod == id)
             return false;
-    const auto *c = static_cast<const Camera3D *>(ecs::ecs_get_const(w, camera, ids.camera));
-    const auto *cg = static_cast<const scene::GlobalTransform *>(ecs::ecs_get_const(w, camera, ids.scene.global));
-    if (!c || !cg || !scene::matrix_affine(cg->matrix))
+    View3D view{};
+    if (!render_camera_resolve(w,ids,camera,&view))
         return false;
-    const View3D view{vec(scene::transform_point(cg->matrix, {})),
-                      vec(scene::transform_point(cg->matrix, {0, 0, -1})),
-                      vec(scene::transform_vector(cg->matrix, {0, 1, 0})),
-                      c->vertical_fov, c->aspect, c->near_plane, c->far_plane};
     Matrix4 vp{};
-    const double width = double(height) * c->aspect;
+    const double width = double(height) * view.aspect;
     if (!camera3d_matrix(&vp, view) || !isfinite(width) || width <= 0)
         return false;
+    const bool orthographic=view.orthographic_height>0;
     if (!prepared)
         for (uint32_t i = 0; i < set_count; ++i)
             if (!validate_set(server, type, sets[i]))
@@ -221,7 +254,8 @@ static bool update(ecs::EcsWorld *w, const RenderComponents &ids, ecs::EcsCompon
                 return false;
             const auto &set = sets[links[i].set];
             double pixels{};
-            if (!projected_pixels(vp, transforms[i].matrix, set.bounds, width, height, c->near_plane, &pixels))
+            if (!(orthographic?orthographic_pixels(vp,transforms[i].matrix,set.bounds,width,height,&pixels):
+                  perspective_pixels(vp,transforms[i].matrix,set.bounds,width,height,view.near_plane,&pixels)))
                 return false;
             auto &renderer = renderers[i];
             const uint32_t level = select_retained(set,pixels,renderer.mesh);

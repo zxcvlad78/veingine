@@ -7,6 +7,7 @@
 namespace veingine::renderer3d {
 struct Camera3D {
     float vertical_fov, aspect, near_plane, far_plane;
+    float orthographic_height{}; // full vertical world span; zero = perspective
 };
 struct MeshRenderer {
     assets::AssetHandle mesh, albedo; // zero albedo means untextured

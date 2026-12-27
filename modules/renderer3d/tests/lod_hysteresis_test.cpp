@@ -175,9 +175,50 @@ int main(int argc,char **argv){
     global(f.world,scene,f.camera,6.f);
     check(r::lod_update(f.world,f.ids,f.lod,&duplicate,1,f.server,f.mesh_type,f.camera,extent,&repeated_stats)&&
           repeated_stats.changed==1&&repeated_stats.selected_triangles==1,"genuine downgrade of repeated handle");
-        r::render_destroy(f.scratch);e::ecs_destroy(f.world);
+    // Resolve and draw directly from the actual ECS camera, not an external
+    // projection override. Camera translation is not orthographic zoom.
+    e::EcsEntity light{};
+    const r::DirectionalLight light_value{{0,0,0},{1,1,1}};
+    check(e::ecs_spawn(f.world,{&f.ids.light,1},&light)==e::ECS_OK&&
+          e::ecs_set(f.world,light,f.ids.light,&light_value)==e::ECS_OK,"orthographic ECS light");
+    global(f.world,scene,light,0);
+    check(r::lod_prepare(f.server,f.mesh_type,&set,1,offsets,triangles,3,&prepared),"reprepare original shared policy");
+    struct OrthoStep{float distance,height;unsigned expected;};
+    const OrthoStep ortho_steps[]{{2,3,0},{8,3,0},{8,7,1},{8,12,2}};
+    uint8_t previous_image[extent*extent*4]{};
+    for(unsigned i=0;i<sizeof(ortho_steps)/sizeof(*ortho_steps);++i){
+        const auto step=ortho_steps[i];
+        auto c=camera;c.orthographic_height=step.height;c.vertical_fov=0;
+        check(e::ecs_set(f.world,f.camera,f.ids.camera,&c)==e::ECS_OK,"set actual ortho camera component");
+        global(f.world,scene,f.camera,step.distance);
+        r::LodStats stats{};
+        check(r::lod_update_prepared(f.world,f.ids,f.lod,prepared,f.server,f.camera,extent,&stats)&&
+              stats.selected_triangles==counts[step.expected],"orthographic ECS LOD selection");
+        uint8_t actual[extent*extent*4]{},reference[extent*extent*4]{};
+        g::target_bind(&f.target);glViewport(0,0,extent,extent);glClearColor(0,0,0,1);
+        glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+        check(r::render_draw(f.scratch,f.world,f.ids,f.camera,light,f.lit,nullptr,&error)&&
+              r::render_stats(f.scratch).triangles==counts[step.expected]&&
+              g::read_rgba({0,0,extent,extent},actual,sizeof(actual),&error),"actual ortho ECS renderer");
+        const r::View3D view{{0,0,step.distance},{0,0,step.distance-1},{0,1,0},0,1,.1f,50,step.height};
+        const r::DirectionalLightParams ambient{{0,0,1},{0,0,0},{1,1,1}};
+        const r::RenderItem item{f.entity,levels[step.expected].mesh};
+        glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+        check(r::render_draw_entities(f.scratch,f.world,f.ids,&item,1,view,ambient,f.lit,&error)&&
+              g::read_rgba({0,0,extent,extent},reference,sizeof(reference),&error)&&
+              !memcmp(actual,reference,sizeof(actual)),"orthographic ECS draw exact vs explicit selected mesh");
+        if(i==1)check(!memcmp(actual,previous_image,sizeof(actual)),"distance alone preserves projected silhouette");
+        memcpy(previous_image,actual,sizeof(actual));
+        capture(prefix,13+i,actual);
+    }
+    auto invalid_camera=camera;invalid_camera.orthographic_height=-1;
+    check(e::ecs_set(f.world,f.camera,f.ids.camera,&invalid_camera)==e::ECS_OK&&
+          !r::lod_update_prepared(f.world,f.ids,f.lod,prepared,f.server,f.camera,extent)&&
+          !r::render_draw(f.scratch,f.world,f.ids,f.camera,light,f.lit,nullptr,&error),
+          "invalid orthographic camera rejects LOD and draw");
+    r::render_destroy(f.scratch);e::ecs_destroy(f.world);
     for(const auto &level:levels)check(a::asset_release(f.server,level.mesh)==a::ASSET_OK,"release mesh");
     check(a::asset_server_destroy(f.server)==a::ASSET_OK,"server lifetime");
     r::lit_program_destroy(&f.lit);g::target_destroy(&f.target);p::window_close(&window);
-    printf("LOD hysteresis: actual 13 frames plus near plane, %u changed; exact reference frames PASS\n",changed);
+    printf("LOD hysteresis: actual 17 frames plus near plane, %u changed; exact reference frames PASS\n",changed);
 }

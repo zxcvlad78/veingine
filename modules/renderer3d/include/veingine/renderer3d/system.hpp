@@ -26,6 +26,10 @@ RenderStats render_stats(const RenderScratch *);
 // Shared immutable material and ECS lighting resolution for extra bounded
 // passes using the same lit program and resident typed texture assets.
 bool render_material_resolve(const assets::AssetServer *,const PbrMaterialAsset &,Material3D *);
+// Resolve the one authoritative ECS transform and authored projection.
+// Projection validity is checked by camera3d_matrix/projection/ray.
+// Missing or mismatched components and nonaffine transforms preserve output.
+bool render_camera_resolve(const ecs::EcsWorld *,const RenderComponents &,ecs::EcsEntity,View3D *);
 bool render_light_resolve(const ecs::EcsWorld *,const RenderComponents &,ecs::EcsEntity,DirectionalLightParams *);
 // Borrow backend and target. Call after scene hierarchy update, on GL owner
 // thread; query current world, no second scene ownership or CPU frame alloc.

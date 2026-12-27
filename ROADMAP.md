@@ -104,6 +104,8 @@
   differential signed/tie tests.
 - [x] 3D: optional shared LOD hysteresis without extra per-entity state;
   real rigid mesh pixel reference and measured 100k camera jitter.
+- [x] 3D: optional orthographic ECS camera, picking, affine LOD, transparent
+  depth order, parallel PBR/fog, CSM overlap, actual renderer/CPU regressions.
 - [ ] 3D: further LOD/particles and advanced material/lighting features.
 - [ ] 2D/3D: advance batching, materials, lighting/shadows, culling, animated
   assets, transparent rendering, particles, LOD/streaming, profiling actual

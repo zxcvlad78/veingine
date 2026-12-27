@@ -43,8 +43,8 @@ No retained game-object list, invisible fallback mesh, or content IDs.
 
 Scope: the ECS scene and render paths include the shared PBR material system,
 layered terrain, skinning and directional shadow paths. Low-level renderer
-APIs stay available for custom tools/backends. General sorted transparent
-3D rendering, automatic dirty update and a render graph are not implied.
+APIs stay available for custom tools/backends. Sorted source-over PBR transparency is supported with bounded ordered
+submission (see below). Automatic dirty update and a render graph are not implied.
 
 GPU test: real 3D camera + frustum + two triangle instances in one draw;
 offscreen third skipped. Despawn/remove draw no pixels. Two overlapping
@@ -63,6 +63,7 @@ See [AssetServer](assets.md) for native mesh/texture loading and tested hot relo
 - [Bounded 3D resource working set](#bounded-3d-resource-working-set)
 - [Repeated render keys](#repeated-render-keys)
 - [Frustum culling diagnostics](#frustum-culling-diagnostics)
+- [Perspective and orthographic cameras](#perspective-and-orthographic-cameras)
 - [Shared mesh LOD hysteresis](#shared-mesh-lod-hysteresis)
 - [Optional cascaded directional shadow atlas](#optional-cascaded-directional-shadow-atlas)
 - [Variable-duration atlas animation (optional renderer2d binding)](#variable-duration-atlas-animation-optional-renderer2d-binding)
@@ -400,6 +401,42 @@ memory is not production renderer scratch. Direct probe timings are
 not full-frame timings; offscreen test geometry does not simulate game
 logic or measure owner GPU performance.
 
+## Perspective and orthographic cameras
+
+Set the optional `Camera3D::orthographic_height` to a positive full vertical
+span in world units. Zero (default) retains the perspective FOV in radians.
+Aspect determines horizontal span; near/far are positive increasing world
+depths for both modes. Negative, nonfinite or unrepresentable spans are
+invalid. A camera is still an ECS component with the same required scene
+transform; no second camera position or global active camera.
+
+`render_camera_resolve` resolves the ECS transform and authored projection
+into `View3D`. The latter may also be constructed explicitly for independent
+viewports. `camera3d_projection` returns the projection-only matrix (e.g.
+postprocessing); `camera3d_matrix` yields world-to-clip. Perspective picking
+rays start at the eye; orthographic picking rays start on the near plane at
+the selected pixel, all with parallel forward directions. `project3d` returns
+coordinates and NDC depth (callers still test visibility/depth bounds).
+
+Orthographic LOD measures affine projected interval widths and heights;
+distance along the view axis does not shrink a mesh. Only camera span and
+viewport dimensions change its scale. Near-plane crossing remains finest
+detail even with hysteresis. Transparent ordering uses increasing clip Z
+rather than the constant clip W. PBR uses parallel towards-eye direction,
+and fog integrates from the perpendicular camera plane along each ray.
+Low-level `lit_draw` callers using an orthographic camera pass the explicit
+final `orthographic=true` parameter; the default is perspective, not guessed
+from arbitrary projection matrices. Directional cascade fit uses constant
+frustum cross-sections, including overlapping depth ranges and receiver/caster
+bounds, and ground fitting intersects each actual picking ray.
+
+The representation adds one float per camera component and view descriptor,
+not per visible unit. No extra per-row allocation for LOD or transparency.
+This is a development C++ API layout change (rebuild dependent code), not a
+stable SDK binary ABI claim. Veinbash's existing authored camera and editor
+controls remain perspective by default; no new game camera mode is enabled
+until explicitly configured by its application.
+
 ## Shared mesh LOD hysteresis
 
 `renderer3d::MeshLodSet` is an immutable authored shared descriptor, with
@@ -430,8 +467,7 @@ rejected before renderer writes. The selection applies to all passes and
 This opt-in core policy does not alter current Veinbash authored content
 or claim LOD synchronization of independently authored modular geometry.
 If an application requires parts to change as one group, it must share
-that presentation decision. Perspective projection remains the current
-camera contract.
+that presentation decision. Both perspective and orthographic camera projections are supported.
 
 ## Optional cascaded directional shadow atlas
 
@@ -763,7 +799,7 @@ flag in the existing header. The decoder validates both versions.
 
 The ECS draw extracts opaque/masked keys at the front of the existing scratch
 array and blended keys at its tail. It first sorts opaque batch keys exactly
-as before, then orders the tail back-to-front using camera clip W at each
+as before, then orders the tail back-to-front using perspective clip W or orthographic clip Z at each
 transformed mesh bounds center (origin if unbounded). Equal depths follow
 extraction order. The physical tail begins in reverse extraction order; if it
 is already depth-ordered, reverse once. Otherwise use stable LSD byte sorting

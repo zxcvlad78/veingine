@@ -244,11 +244,11 @@ bool appearance_differs(const MeshKey &a,const MeshKey &b){
     if(a.team)for(unsigned i=0;i<3;++i)if(a.team[i]!=b.team[i])return true;
     return false;
 }
-renderer3d::Vec3 vec(scene::Vec3 v) { return {v.x, v.y, v.z}; }
 struct MeshCollection {
     detail::PassResources resources{};
     const Frustum *frustum{};
     const Matrix4 *vp{};
+    unsigned depth_row{3};
     graphics::RenderError *error{};
     uint32_t opaque_count{},transparent_begin{},skinned_count{};
 };
@@ -325,15 +325,17 @@ bool collect_mesh(RenderScratch *r, const MeshRenderer &m, const scene::Matrix4 
     uint32_t slot=collection.opaque_count;
     if(transparent){
         slot=collection.transparent_begin-1;
-        // Perspective clip W equals positive view depth. Project the transformed
-        // local AABB center; unbounded meshes use the authored local origin.
+        // Perspective clip W equals positive view depth; orthographic clip Z
+        // increases with depth. Project the transformed local bounds center.
         const auto *v=mat.values;
         double world[3]{v[12],v[13],v[14]};
         if(bounds)for(unsigned j=0;j<3;++j){
             const double center=(double(bounds->min[j])+bounds->max[j])*.5;
             for(unsigned k=0;k<3;++k)world[k]+=double(v[j*4+k])*center;
         }
-        const double depth=double(collection.vp->values[3])*world[0]+double(collection.vp->values[7])*world[1]+double(collection.vp->values[11])*world[2]+collection.vp->values[15];
+        const auto row=collection.depth_row;
+        const double depth=double(collection.vp->values[row])*world[0]+double(collection.vp->values[4+row])*world[1]+
+            double(collection.vp->values[8+row])*world[2]+collection.vp->values[12+row];
         if(!isfinite(depth))return graphics::detail::render_fail(error,"invalid transparent mesh depth");
         // Reuse existing upload staging until both key ranges have been sorted.
         static_assert(sizeof(Instance3D)>=sizeof(double));
@@ -369,7 +371,7 @@ void sort_transparent_keys(RenderScratch *r,uint32_t begin){
     detail::sort_depth_tail(r->meshes+begin,depths,count,keys,scratch);
 }
 bool draw_collected(RenderScratch *r,uint32_t opaque_count,uint32_t transparent_begin,detail::MaterialCache &material_cache,
-                    const Matrix4 &vp, Vec3 eye, const DirectionalLightParams &lighting,
+                    const Matrix4 &vp, const View3D &view, const DirectionalLightParams &lighting,
                     const LitProgram &program, const DirectionalShadow *shadow,
                     graphics::RenderError *error, double visual_seconds,const PbrWind *wind) {
     const bool sorted = algorithm::group_sort(
@@ -378,7 +380,7 @@ bool draw_collected(RenderScratch *r,uint32_t opaque_count,uint32_t transparent_
     sort_transparent_keys(r,transparent_begin);
     scene::Matrix4 identity{};
     scene::transform_matrix(scene::Transform{}, &identity);
-    const float camera_position[]{eye.x, eye.y, eye.z};
+    const float camera_position[]{view.eye.x, view.eye.y, view.eye.z};
     detail::AlphaBlendState alpha{};
     const auto draw=[&](){
         for (uint32_t i = 0; i < opaque_count+transparent_count;) {
@@ -453,7 +455,7 @@ bool draw_collected(RenderScratch *r,uint32_t opaque_count,uint32_t transparent_
             memcpy(material.tint, m.tint, sizeof(material.tint));
             if (!detail::lit_draw_scoped(blended?&alpha:nullptr,program, *m.mesh, material, lighting, shadow, vp.values,
                                       instanced ? identity.values : r->mesh_instances[m.index].transform, m.frame_mix,
-                                      instanced, error, camera_position, m.palette, visual_seconds,wind,nullptr))
+                                      instanced, error, camera_position, m.palette, visual_seconds,wind,nullptr,view.orthographic_height>0))
                 return false;
             ++r->stats.draw_calls;
             r->stats.submitted += end - start;
@@ -485,17 +487,10 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
                  const renderer3d::DirectionalShadow *shadow, graphics::RenderError *error,double visual_seconds,const PbrWind *wind) {
     if (!r || !w || !program.id || !detail::render_components_valid(w, ids))
         return graphics::detail::render_fail(error, "invalid ECS 3D render");
-    const auto *c = static_cast<const Camera3D *>(ecs::ecs_get_const(w, camera, ids.camera));
-    const auto *cg =
-        static_cast<const scene::GlobalTransform *>(ecs::ecs_get_const(w, camera, ids.scene.global));
     DirectionalLightParams lighting{};
-    if (!c || !cg || !scene::matrix_affine(cg->matrix)||!render_light_resolve(w,ids,light,&lighting))
+    View3D view{};
+    if (!render_camera_resolve(w,ids,camera,&view)||!render_light_resolve(w,ids,light,&lighting))
         return graphics::detail::render_fail(error, "missing ECS camera/light");
-    auto eye = scene::transform_point(cg->matrix, {0, 0, 0}),
-         target = scene::transform_point(cg->matrix, {0, 0, -1}),
-         up = scene::transform_vector(cg->matrix, {0, 1, 0});
-    const View3D view{vec(eye),  vec(target),   vec(up),     c->vertical_fov,
-                      c->aspect, c->near_plane, c->far_plane};
     renderer3d::Matrix4 vp{};
     renderer3d::Frustum frustum{};
     if (!renderer3d::camera3d_matrix(&vp, view) || !renderer3d::frustum_create(&frustum, vp.values))
@@ -504,7 +499,7 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
     if (ecs::ecs_query_begin(w, {&ids.mesh, 1}, {}, &query) != ecs::ECS_OK)
         return graphics::detail::render_fail(error, "mesh query");
     r->stats = {0, 0, 0, 0, r->stats.allocated_bytes};
-    MeshCollection collection{};collection.frustum=&frustum;collection.vp=&vp;collection.error=error;collection.transparent_begin=r->max;
+    MeshCollection collection{};collection.frustum=&frustum;collection.vp=&vp;collection.depth_row=view.orthographic_height>0?2u:3u;collection.error=error;collection.transparent_begin=r->max;
     detail::material_cache_begin(collection.resources.materials,r->materials);
     ecs::EcsBatch rows{};
     ecs::EcsStatus status{};
@@ -533,7 +528,7 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
     }
     if (status != ecs::ECS_END)
         return graphics::detail::render_fail(error, "stale mesh query");
-    return draw_collected(r,collection.opaque_count,collection.transparent_begin,collection.resources.materials,vp,view.eye,lighting,program,shadow,error,visual_seconds,wind);
+    return draw_collected(r,collection.opaque_count,collection.transparent_begin,collection.resources.materials,vp,view,lighting,program,shadow,error,visual_seconds,wind);
 }
 bool render_draw_entities(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids,
                           const RenderItem *items, uint32_t item_count, const View3D &view,
@@ -547,7 +542,7 @@ bool render_draw_entities(RenderScratch *r, ecs::EcsWorld *w, const RenderCompon
     if (!camera3d_matrix(&vp,view) || !frustum_create(&frustum,vp.values))
         return graphics::detail::render_fail(error,"invalid explicit render view");
     r->stats={0,0,0,0,r->stats.allocated_bytes};
-    MeshCollection collection{};collection.frustum=&frustum;collection.vp=&vp;collection.error=error;collection.transparent_begin=r->max;
+    MeshCollection collection{};collection.frustum=&frustum;collection.vp=&vp;collection.depth_row=view.orthographic_height>0?2u:3u;collection.error=error;collection.transparent_begin=r->max;
     detail::material_cache_begin(collection.resources.materials,r->materials);
     for (uint32_t i=0;i<item_count;++i) {
         const auto &item=items[i];
@@ -559,7 +554,7 @@ bool render_draw_entities(RenderScratch *r, ecs::EcsWorld *w, const RenderCompon
         if (!collect_mesh(r,*mesh,transform->matrix,item.mesh_override.generation?item.mesh_override:mesh->mesh,
                           skin,collection)) return false;
     }
-    return draw_collected(r,collection.opaque_count,collection.transparent_begin,collection.resources.materials,vp,view.eye,lighting,program,nullptr,error,visual_seconds,nullptr);
+    return draw_collected(r,collection.opaque_count,collection.transparent_begin,collection.resources.materials,vp,view,lighting,program,nullptr,error,visual_seconds,nullptr);
 }
 
 } // namespace veingine::renderer3d

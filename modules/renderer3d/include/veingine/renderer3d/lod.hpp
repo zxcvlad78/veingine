@@ -38,8 +38,9 @@ ecs::EcsStatus lod_register(ecs::EcsWorld *, const RenderComponents &, ecs::EcsC
 // the conservative bounds for all playable poses separately.
 bool lod_validate(const assets::AssetServer *, assets::AssetTypeId mesh_type, const MeshLodSet &);
 // Largest width/height of the projected local AABB in viewport pixels.
-// A perspective VP is required (clip W is positive view depth). Bounds that
-// meet or cross the near plane use +infinity (finest detail, no clipping artifacts).
+// Perspective VP uses positive view depth (clip W); orthographic VP has
+// constant positive W. Bounds meeting/crossing the near plane use +infinity
+// (finest detail): W<=near for perspective, clip Z<=-W for orthographic.
 // Returns false for malformed inputs; output remains unchanged.
 bool lod_projected_pixels(const Matrix4 &view_projection, const scene::Matrix4 &transform,
                           const Bounds3D &, float viewport_width, float viewport_height,

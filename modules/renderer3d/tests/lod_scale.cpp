@@ -224,6 +224,56 @@ int main() {
         check(n==count,"all reference rows checked");
     }
     puts("LOD 200k reference comparisons (including yaw and nonuniform scaling): exact selection match.");
+    // Same 100k rotated/nonuniform rows, actual orthographic selection.
+    // Moving along camera forward does not change size; compare each
+    // selected mesh to independently projected eight-corner bounds.
+    auto parallel=c;parallel.vertical_fov=0;parallel.orthographic_height=80;
+    check(e::ecs_set(world,camera,ids.camera,&parallel)==e::ECS_OK,"orthographic scale camera");
+    double ortho_ms[samples]{};
+    const auto camera_pose=[&](unsigned i){s::Transform t{};t.translation.z=float(i);return t;};
+    for(unsigned i=0;i<samples;++i){
+        check(s::transform_matrix(camera_pose(i),&cg->matrix),"ortho camera movement");
+        const double start=now();
+        check(r::lod_update_prepared(world,ids,lod,prepared,server,camera,1080,&stats)&&
+              stats.entities==count&&(!i||stats.changed==0),"orthographic update preserves detail under depth-only motion");
+        ortho_ms[i]=(now()-start)*1000;
+    }
+    const auto held_stats=stats;
+    r::Matrix4 ortho_vp{};
+    const float z=float(samples-1);
+    check(r::camera3d_matrix(&ortho_vp,{{0,0,z},{0,0,z-1},{0,1,0},0,c.aspect,c.near_plane,c.far_plane,parallel.orthographic_height}),
+          "orthographic reference projection");
+    check(e::ecs_query_begin(world,{&lod,1},{},&query)==e::ECS_OK,"orthographic reference query");
+    n=0;
+    while(e::ecs_query_next(&query,&rows)==e::ECS_OK){
+        size_t ms_stride{},gs_stride{};
+        const auto *selected=static_cast<const r::MeshRenderer *>(e::ecs_batch_column_const(&rows,ids.mesh,&ms_stride));
+        const auto *transforms=static_cast<const s::GlobalTransform *>(e::ecs_batch_column_const(&rows,scene.global,&gs_stride));
+        check(selected&&transforms&&ms_stride==sizeof(r::MeshRenderer)&&gs_stride==sizeof(s::GlobalTransform),"reference columns");
+        for(unsigned i=0;i<rows.count;++i,++n){
+            double xmin=INFINITY,ymin=INFINITY,xmax=-INFINITY,ymax=-INFINITY;
+            for(unsigned corner=0;corner<8;++corner){
+                const s::Vec3 local{corner&1?set.bounds.max[0]:set.bounds.min[0],corner&2?set.bounds.max[1]:set.bounds.min[1],
+                    corner&4?set.bounds.max[2]:set.bounds.min[2]};
+                const auto point=s::transform_point(transforms[i].matrix,local);
+                r::ScreenPoint3D screen{};
+                check(r::project3d(&screen,ortho_vp,{point.x,point.y,point.z},1080*c.aspect,1080),"orthographic reference corner");
+                xmin=fmin(xmin,screen.x);xmax=fmax(xmax,screen.x);ymin=fmin(ymin,screen.y);ymax=fmax(ymax,screen.y);
+            }
+            const double pixels=fmax(xmax-xmin,ymax-ymin);
+            unsigned chosen=0;while(chosen+1<set.count&&pixels<levels[chosen].min_pixels)++chosen;
+            const auto expected=levels[chosen].mesh,actual=selected[i].mesh;
+            check(actual.owner==expected.owner&&actual.slot==expected.slot&&actual.generation==expected.generation,
+                  "orthographic scale selection matches independent corners");
+        }
+    }
+    check(n==count,"all orthographic rows compared");
+    for(unsigned i=1;i<samples;++i)for(unsigned j=i;j&&ortho_ms[j]<ortho_ms[j-1];--j){
+        const auto tmp=ortho_ms[j];ortho_ms[j]=ortho_ms[j-1];ortho_ms[j-1]=tmp;
+    }
+    printf("LOD orthographic 100k ECS: p50 %.3f ms, max %.3f ms, %u lower meshes, %llu theoretical triangles, exact 100k corner oracle, depth-only changes=%u\n",
+        ortho_ms[samples/2],ortho_ms[samples-1],held_stats.reduced,(unsigned long long)held_stats.selected_triangles,held_stats.changed);
+    check(e::ecs_set(world,camera,ids.camera,&c)==e::ECS_OK,"restore perspective camera");
     // Real ECS and typed AssetServer metadata, identical near-threshold
     // projected size on all rows, with no GPU resource/draw work in this fixture.
     s::Transform uniform{};uniform.translation={0,0,-20};

@@ -40,19 +40,9 @@ bool update_camera(Viewport *v, graphics::RenderError *error) {
     return true;
 }
 bool view_matrix(Viewport *v, renderer3d::Matrix4 *out) {
-    const auto *c =
-        static_cast<const renderer3d::Camera3D *>(ecs::ecs_get_const(v->world, v->camera, v->ids.camera));
-    const auto *g = static_cast<const scene::GlobalTransform *>(
-        ecs::ecs_get_const(v->world, v->camera, v->ids.scene.global));
-    if (!c || !g)
+    renderer3d::View3D view{};
+    if (!renderer3d::render_camera_resolve(v->world,v->ids,v->camera,&view))
         return false;
-    const renderer3d::View3D view{vector(scene::transform_point(g->matrix, {0, 0, 0})),
-                                  vector(scene::transform_point(g->matrix, {0, 0, -1})),
-                                  vector(scene::transform_vector(g->matrix, {0, 1, 0})),
-                                  c->vertical_fov,
-                                  c->aspect,
-                                  c->near_plane,
-                                  c->far_plane};
     v->view = view;
     return renderer3d::camera3d_matrix(out, view);
 }

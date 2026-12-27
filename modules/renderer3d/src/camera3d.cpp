@@ -96,11 +96,11 @@ bool perspective_fit_view(const PerspectiveFit &fit,float fov,float aspect,float
     Matrix4 matrix{};if(!camera3d_matrix(&matrix,view))return false;
     *out=view;return true;
 }
-bool projection_orthographic(Matrix4 *out, float l, float r, float b, float t, float n, float f) {
+static bool orthographic_values(Matrix4 *out, double l, double r, double b, double t, double n, double f) {
     if (!out || !isfinite(l) || !isfinite(r) || !isfinite(b) || !isfinite(t) || !isfinite(n) ||
         !isfinite(f) || !(r > l) || !(t > b) || !(f > n))
         return false;
-    const double width = double(r) - l, height = double(t) - b, depth = double(f) - n;
+    const double width = r - l, height = t - b, depth = f - n;
     const double raw[]{2 / width,
                        0,
                        0,
@@ -113,11 +113,14 @@ bool projection_orthographic(Matrix4 *out, float l, float r, float b, float t, f
                        0,
                        -2 / depth,
                        0,
-                       -(double(r) + l) / width,
-                       -(double(t) + b) / height,
-                       -(double(f) + n) / depth,
+                       -(r + l) / width,
+                       -(t + b) / height,
+                       -(f + n) / depth,
                        1};
     return projection_values(out, raw, 10);
+}
+bool projection_orthographic(Matrix4 *out, float l, float r, float b, float t, float n, float f) {
+    return orthographic_values(out,l,r,b,t,n,f);
 }
 Matrix4 matrix_multiply(const Matrix4 &a, const Matrix4 &b) {
     Matrix4 m{};
@@ -134,10 +137,19 @@ Matrix4 matrix_multiply(const Matrix4 &a, const Matrix4 &b) {
         }
     return m;
 }
+bool camera3d_projection(Matrix4 *out, const View3D &c) {
+    if (!c.orthographic_height)
+        return projection_perspective(out, c.vertical_fov, c.aspect, c.near_plane, c.far_plane);
+    if (!out || !isfinite(c.orthographic_height) || c.orthographic_height <= 0 ||
+        !isfinite(c.aspect) || c.aspect <= 0 || !isfinite(c.near_plane) || c.near_plane <= 0 ||
+        !isfinite(c.far_plane) || c.far_plane <= c.near_plane)
+        return false;
+    const double half_height=double(c.orthographic_height)*.5,half_width=half_height*c.aspect;
+    return orthographic_values(out,-half_width,half_width,-half_height,half_height,c.near_plane,c.far_plane);
+}
 bool camera3d_matrix(Matrix4 *out, const View3D &c) {
     Matrix4 view{}, projection{};
-    if (!out || !view_look_at(&view, c.eye, c.target, c.up) ||
-        !projection_perspective(&projection, c.vertical_fov, c.aspect, c.near_plane, c.far_plane))
+    if (!out || !view_look_at(&view, c.eye, c.target, c.up) || !camera3d_projection(&projection, c))
         return false;
     const Matrix4 m = matrix_multiply(projection, view);
     for (float x : m.values)
@@ -165,12 +177,28 @@ bool project3d(ScreenPoint3D *out, const Matrix4 &m, Vec3 p, float w, float h) {
     return true;
 }
 bool camera3d_ray(Ray3D *out, const View3D &c, float x, float y, float w, float h) {
-    if (!out || !isfinite(x) || !isfinite(y) || !isfinite(w) || !isfinite(h) || w <= 0 || h <= 0 ||
-        !perspective_valid(c.vertical_fov, c.aspect, c.near_plane, c.far_plane))
+    if (!out || !isfinite(x) || !isfinite(y) || !isfinite(w) || !isfinite(h) || w <= 0 || h <= 0)
+        return false;
+    Matrix4 projection{};
+    if (c.orthographic_height ? !camera3d_projection(&projection, c)
+                              : !perspective_valid(c.vertical_fov, c.aspect, c.near_plane, c.far_plane))
         return false;
     Vec3 f{}, r{}, u{};
     if (!basis(c.eye, c.target, c.up, &f, &r, &u))
         return false;
+    if (c.orthographic_height) {
+        const double half = double(c.orthographic_height) * .5;
+        const double dx = (2 * double(x) / w - 1) * half * c.aspect;
+        const double dy = (1 - 2 * double(y) / h) * half;
+        const double origin[]{double(c.eye.x) + f.x * double(c.near_plane) + r.x * dx + u.x * dy,
+                              double(c.eye.y) + f.y * double(c.near_plane) + r.y * dx + u.y * dy,
+                              double(c.eye.z) + f.z * double(c.near_plane) + r.z * dx + u.z * dy};
+        for (double coordinate : origin)
+            if (!isfinite(coordinate) || fabs(coordinate) > FLT_MAX)
+                return false;
+        *out = {{float(origin[0]), float(origin[1]), float(origin[2])}, f};
+        return true;
+    }
     const double half = tan(double(c.vertical_fov) * .5), dx = (2 * double(x) / w - 1) * half * c.aspect,
                  dy = (1 - 2 * double(y) / h) * half;
     Vec3 direction{};

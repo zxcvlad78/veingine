@@ -130,7 +130,7 @@ uniform sampler2D albedo,shadow_map,orm_map,normal_map,emissive_map,team_mask;
 uniform bool textured,has_shadow,pbr_enabled,pbr_encode,pbr_double_sided;
 uniform float pbr_alpha_cutoff;
 uniform uint pbr_maps;
-uniform vec3 eye,pbr_emissive,pbr_team;
+uniform vec3 eye,pbr_emissive,pbr_team,ortho_to_eye; // zero = perspective
 uniform vec4 pbr_scalar; // metallic, perceptual roughness, AO, normal scale
 uniform float team_strength;
 uniform vec4 normal_motion; // two repeat scales, layer mix, environment specular
@@ -430,7 +430,7 @@ void layered_surface(vec3 geometric_N,out vec3 albedo_value,out vec3 orm_value,o
     normal_value=map_normal(geometric_N,coord,safe_normal(tangent_normal));
 }
 vec3 pbr_light(vec3 base,vec3 N,vec3 orm,vec3 world_dx,vec3 world_dy){
-    vec3 v=safe_normal(eye-world_position),l=light_direction;
+    vec3 v=dot(ortho_to_eye,ortho_to_eye)>0.0?ortho_to_eye:safe_normal(eye-world_position),l=light_direction;
     float NoL=max(dot(N,l),0.0),NoV=max(dot(N,v),0.0);
     float metallic=pbr_scalar.x*orm.b;
     float rough=max(pbr_scalar.y*orm.g,0.045);
@@ -478,12 +478,14 @@ vec3 pbr_light(vec3 base,vec3 N,vec3 orm,vec3 world_dx,vec3 world_dy){
 }
 vec3 apply_fog(vec3 color){
     if(fog_settings.x<=0.0) return color;
-    float dist=length(world_position-eye);
+    bool ortho=dot(ortho_to_eye,ortho_to_eye)>0.0;
+    float dist=ortho?dot(eye-world_position,ortho_to_eye):length(world_position-eye);
     if(!(dist>0.0)) return color;
+    vec3 ray_origin=ortho?world_position+dist*ortho_to_eye:eye;
     // Analytic optical depth for rho(h)=density*exp(-falloff*(h-base)).
     // Integrate along the entire straight eye-to-fragment ray, including rays
     // traveling upward/downward. The small-x series is the horizontal limit.
-    float h0=dot(eye,environment_up)-fog_settings.z;
+    float h0=dot(ray_origin,environment_up)-fog_settings.z;
     float h1=dot(world_position,environment_up)-fog_settings.z;
     float x=fog_settings.y*abs(h1-h0);
     float ratio=x<0.001?1.0-x*0.5+x*x/6.0:(1.0-exp(-x))/x;
@@ -555,6 +557,7 @@ void main(){
     p.pbr_enabled = glGetUniformLocation(p.id, "pbr_enabled");
     p.pbr_encode = glGetUniformLocation(p.id, "pbr_encode");
     p.eye = glGetUniformLocation(p.id, "eye");
+    p.ortho_to_eye=glGetUniformLocation(p.id,"ortho_to_eye");
     p.pbr_scalar = glGetUniformLocation(p.id, "pbr_scalar");
     p.pbr_emissive = glGetUniformLocation(p.id, "pbr_emissive");
     p.pbr_team = glGetUniformLocation(p.id, "pbr_team");
@@ -600,7 +603,7 @@ void main(){
     if (!uniforms_ok || p.view < 0 || p.model < 0 || p.frame_mix < 0 || p.instanced < 0 || p.texture < 0 ||
         p.textured < 0 || p.tint < 0 || p.instance_appearance < 0 || p.light_direction < 0 || p.light_color < 0 || p.ambient < 0 ||
         p.shadow_map < 0 || p.has_shadow < 0 || p.light_matrix < 0 || p.shadow_bias < 0 || p.shadow_receiver_plane<0 || p.shadow_receiver_params<0 ||
-        p.pbr_enabled < 0 || p.pbr_encode < 0 || p.eye < 0 || p.pbr_scalar < 0 || p.pbr_emissive < 0 ||
+        p.pbr_enabled < 0 || p.pbr_encode < 0 || p.eye < 0 || p.ortho_to_eye < 0 || p.pbr_scalar < 0 || p.pbr_emissive < 0 ||
         p.pbr_team < 0 || p.team_strength < 0 || p.pbr_maps < 0 || p.orm < 0 || p.normal_map < 0 ||
         p.emissive_map < 0 || p.team_mask < 0 || p.hemisphere < 0 || p.environment_up < 0 || p.sky < 0 ||
         p.ground < 0 || p.rim_color < 0 || p.rim_settings < 0 || p.fog_color < 0 || p.fog_settings < 0 ||
@@ -920,7 +923,7 @@ bool pbr_layer_textures_valid(const Material3D &m) {
 bool detail::lit_draw_scoped(AlphaBlendState *alpha_pass,const LitProgram &p, const Mesh3D &mesh, const Material3D &material,
               const DirectionalLightParams &light, const DirectionalShadow *shadow, const float view[16],
               const float model[16], float frame_mix, bool instanced, RenderError *e,
-              const float camera_position[3], const SkinPalette *palette,double visual_seconds,const PbrWind *wind,const LitDrawRange *range) {
+              const float camera_position[3], const SkinPalette *palette,double visual_seconds,const PbrWind *wind,const LitDrawRange *range,bool orthographic) {
     if (!p.id || !mesh.vao || !mesh.layout_valid ||
         (material.albedo && (!material.albedo->id || !mesh.textured)) || !finite_array(view, 16) ||
         !finite_array(model, 16) || !finite_array(material.tint, 4) || !finite_array(light.direction, 3) ||
@@ -949,6 +952,13 @@ bool detail::lit_draw_scoped(AlphaBlendState *alpha_pass,const LitProgram &p, co
     for (const auto *map : maps)
         if (map && (!pbr.enabled || !map->id || !mesh.textured))
             return render_fail(e, "invalid PBR texture");
+    float ortho_to_eye[3]{};
+    if (orthographic) {
+        const double length=hypot(hypot(double(view[2]),view[6]),view[10]);
+        if(view[3]||view[7]||view[11]||!(view[15]>0)||!(length>0)||!isfinite(length))
+            return render_fail(e,"invalid orthographic lit projection");
+        for(unsigned i=0;i<3;++i)ortho_to_eye[i]=float(-double(view[4*i+2])/length);
+    }
     if (pbr.enabled) {
         using graphics::TextureFormat;
         if ((material.albedo && material.albedo->format != TextureFormat::srgb8_alpha8) ||
@@ -1129,6 +1139,7 @@ bool detail::lit_draw_scoped(AlphaBlendState *alpha_pass,const LitProgram &p, co
         glUniform1f(p.alpha_cutoff, pbr.alpha_cutoff);
         glUniform1i(p.double_sided, pbr.double_sided);
         glUniform3fv(p.eye, 1, camera_position);
+        glUniform3fv(p.ortho_to_eye,1,ortho_to_eye);
         glUniform4f(p.pbr_scalar, pbr.metallic, pbr.roughness, pbr.ao, pbr.normal_scale);
         glUniform3fv(p.pbr_emissive, 1, pbr.emissive);
         glUniform3fv(p.pbr_team, 1, pbr.team_color);
@@ -1185,10 +1196,10 @@ bool detail::lit_draw_scoped(AlphaBlendState *alpha_pass,const LitProgram &p, co
 bool lit_draw(const LitProgram &p,const Mesh3D &mesh,const Material3D &material,
               const DirectionalLightParams &light,const DirectionalShadow *shadow,const float view[16],
               const float model[16],float frame_mix,bool instanced,RenderError *e,const float camera_position[3],
-              const SkinPalette *palette,double visual_seconds,const PbrWind *wind,const LitDrawRange *range){
+              const SkinPalette *palette,double visual_seconds,const PbrWind *wind,const LitDrawRange *range,bool orthographic){
     detail::AlphaBlendState alpha{};
     const bool success=detail::lit_draw_scoped(&alpha,p,mesh,material,light,shadow,view,model,frame_mix,instanced,e,
-                                             camera_position,palette,visual_seconds,wind,range);
+                                             camera_position,palette,visual_seconds,wind,range,orthographic);
     const bool restored=detail::alpha_blend_end(alpha,success?e:nullptr);
     return success&&restored;
 }

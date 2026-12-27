@@ -61,6 +61,18 @@ static void ground_extent_test() {
                       "visible receivers and caster margin contained in world sphere");
             }
     }
+    auto orthographic=view;orthographic.orthographic_height=12;
+    float ortho_extent{};
+    check(shadow_ground_extent(&ortho_extent,orthographic,w,h,top,bottom,0,center,margin,256),
+          "orthographic ground receiver fit");
+    for(float y:rows)for(float x:columns) {
+        Ray3D ray{};
+        check(camera3d_ray(&ray,orthographic,x,y,w,h),"orthographic ground ray");
+        const double t=-double(ray.origin.y)/ray.direction.y;
+        const double px=ray.origin.x+t*ray.direction.x,pz=ray.origin.z+t*ray.direction.z;
+        check(t>0&&hypot(px,pz)+margin<=ortho_extent*.5+1.e-5,
+              "actual translated ray origin on receiver plane contained");
+    }
     const float saved = fitted;
     check(!shadow_ground_extent(&fitted, view, w, h, bottom, top, 0, center, margin, 256) &&
               fitted == saved,
@@ -96,7 +108,9 @@ static void check_slice_geometry(const ShadowCascades &fit,const View3D &camera,
             Ray3D ray{};
             check(camera3d_ray(&ray,camera,x,y,1024,1024),"independent camera ray");
             const float along=ray.direction.x*fit.forward.x+ray.direction.y*fit.forward.y+ray.direction.z*fit.forward.z;
-            const float distance=depth/along;
+            const float origin_depth=(ray.origin.x-camera.eye.x)*fit.forward.x+
+                (ray.origin.y-camera.eye.y)*fit.forward.y+(ray.origin.z-camera.eye.z)*fit.forward.z;
+            const float distance=(depth-origin_depth)/along;
             Vec3 point{ray.origin.x+distance*ray.direction.x,ray.origin.y+distance*ray.direction.y,
                        ray.origin.z+distance*ray.direction.z};
             const unsigned endpoints[]{0,1};
@@ -158,6 +172,17 @@ static void cascades_test() {
                   !memcmp(&fit,&saved,sizeof(fit)),"invalid or unrepresentable transition atomic rejection");
         }
     }
+    auto ortho=camera;ortho.orthographic_height=28;
+    auto ortho_cfg=cfg;ortho_cfg.transition_fraction=.25f;
+    for(Vec3 light:lights) {
+        ShadowCascades fit{};
+        check(shadow_cascade_fit(&fit,ortho,light,ortho_cfg,1024),"orthographic overlapping slices");
+        check_slice_geometry(fit,ortho,ortho_cfg,light);
+        const auto saved=fit;
+        auto invalid=ortho;invalid.orthographic_height=-1;
+        check(!shadow_cascade_fit(&fit,invalid,light,ortho_cfg,1024)&&
+              !memcmp(&fit,&saved,sizeof(fit)),"invalid orthographic span is atomic");
+    }
     const View3D centered{{0,0,8},{0,0,0},{0,1,0},.8f,1,.1f,30};
     cfg={2,{4,12},2,.1f,.001f,true};
     ShadowCascades origin{},shifted{};
@@ -185,6 +210,9 @@ static void cascades_test() {
         ShadowCascades result{};
         check(shadow_cascade_fit(&result,varied,sun,slices,256+int(i%769)),"varied finite camera/light/extents");
         check_slice_geometry(result,varied,slices,sun);
+        auto parallel=varied;parallel.orthographic_height=3+60*random_unit();
+        check(shadow_cascade_fit(&result,parallel,sun,slices,256+int(i%769)),"varied orthographic finite camera/light/extents");
+        check_slice_geometry(result,parallel,slices,sun);
     }
 }
 int main() {
@@ -224,5 +252,5 @@ int main() {
     ground_extent_test();
     cascades_test();
     puts("Directional orthographic volume, depth order, cardinal basis, texel stabilization and invalid "
-         "input, camera-fitted extent, 512 varied discrete/overlap cascaded frusta and conservative receiver/caster bounds passed.");
+         "input, camera-fitted extent, 512 varied perspective+512 orthographic discrete/overlap cascaded frusta and conservative receiver/caster bounds passed.");
 }

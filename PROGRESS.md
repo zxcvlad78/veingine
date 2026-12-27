@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V215 — authored LOD hysteresis (27.12.2026). Ранее записанные
+Текущий проверенный срез: V216 — orthographic ECS camera (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -23,9 +23,76 @@
   измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний verified build: 99/99 CPU, 99/99 ASan/UBSan с actual .NET;
-  16/16 Veinbash transport tests (TCP/TLS, 8/16/32 seats),
-  3/3 реальный SDL/Mesa GL. Видеокарта владельца и текущий бинарник не затронуты.
+- Последний verified build V216: Werror full SDL/Mesa profile, 262/265 +
+  3/3 exact audio environment retest; actual graphics and TLS multiplayer
+  included; targeted ASan/UBSan17/17. Optional physics/.NET aggregate last
+  fully verified V215 (99/99 CPU and sanitizer); rerun pending after Cloud
+  recovery. Видеокарта владельца и текущий бинарник не затронуты.
+
+### 27 декабря — V216: ортографическая ECS-камера
+
+- Cloud workspace был восстановлен из exact V215 (1731 archived paths,
+  SHA-256 manifest); подписанные Debian snapshot пакеты CMake/Ninja/SDL3/
+  GLEW/LuaJIT/Freetype восстановлены локально, без системной установки.
+- `Camera3D`/`View3D`: optional positive full vertical world span,
+  zero — прежняя perspective projection. Единый ECS camera resolver;
+  projection-only API использует общий проверяемый math kernel. Orthographic
+  pick rays start on near plane, parallel forward; affine projected size
+  independent of camera depth. Near-plane conservative float evaluation
+  bound; no new per-unit row state. Shadow projection CPU отделён от GL
+  draw state; orthographic CSM slices/overlap and actual ground rays.
+- Transparent ordering uses increasing clip Z for the orthographic case,
+  perspective clip W remains unchanged. PBR parallel view direction and
+  per-fragment fog ray origin; explicit mode for low-level lit_draw. Editor
+  resolves the same ECS camera; game authored cameras remain perspective.
+  New float per camera/view only, no extra render/LOD row allocations.
+- Targeted Werror8/8 actual SDL/Mesa GL (10.11s), ASan/UBSan17/17
+  including real GL (12.10s, driver external, LSan disabled; separate
+  CPU LSan attempt blocked by ptrace, no leak-free claim). 2048 camera
+  orientations/6144 near-mid-far projections, 2048 arbitrary affine
+  eight-corner comparisons, 512+512 varied perspective/ortho cascade fits.
+  Actual near/far cascade receiver RGB 242→26 in both tiles.
+- 17 actual LOD captures: 13 previous perspective frames byte-identical
+  to V215, 4 ortho frames equal independent explicit mesh draw reference,
+  same image at two camera depths and real scale-driven transitions.
+  Six previous actual ECS frame captures bit exact against rebuilt V215
+  with same toolchain; nine current ECS captures exact across actual GL4.5,
+  forced GL3.3 ARB and forced3.3 shared blend factors. 11 actual skin images
+  byte-identical to V215. Opaque, parallel PBR/fog and reversed transparent
+  overlap verified; not game-art acceptance.
+- Seven paired pinned CPU processes (real 100k ECS, synthetic native mesh
+  metadata): default V215→V216 median p50/max unprepared5.781/6.065→
+  5.563/6.166ms, prepared5.214/5.493→5.147/5.666, production5.124/5.763→
+  5.111/5.643. No material default regression claim. Orthographic varied
+  affine fixture p50/max4.676/5.064ms; all 100k exact independent corner
+  selections, no changes during depth-only movement; previous 200k
+  perspective selections exact. ECS25603616→25603620B (+one float camera),
+  no per-unit increase. Distinct projection workload, not FPS comparison.
+- Five paired actual 100k visible SDL/Mesa GL submissions per mode,
+  15 measured frames each, identical RGB/coverage/draw counts/scratch:
+  opaque submit median p50/p95 61.508/71.387→61.229/68.370ms,
+  complete62.253/72.886→61.715/69.172; PBR8 submit67.605/72.450→
+  64.203/77.276, complete68.185/73.050→64.962/78.423. PBR tail worsened
+  despite lower median; no general acceleration or 60FPS claim.
+  Scratch20800200/20803784B unchanged; 1/8 actual draws.
+- Full Werror build with graphics/audio/examples/tools/editor and TLS; 265
+  exact registered tests exercised: first serial run262/265 (529.99s),
+  three audio tests failed because SDL_AUDIODRIVER environment overrode
+  their own SDL_SetHint; exact rerun with variable unset3/3 (6.50s),
+  including relocated SDK render/audio. All 265 passed across the two
+  runs, not a single 265/265 invocation. procedural_style/module_boundaries,
+  native transport (including 32 TLS seats), editor and actual game
+  client/packed runtime/environment/menu tests passed.
+- Separate current game capture: menu1/614400, game43/1024000 differing
+  RGB pixels vs V215, screenshots inspected (existing art baseline, no
+  art improvement claim). Real9 timber/27.70s, harvesting/cargo/particles/
+  skin/fog/audio contact checks, frame cap60 PASS, 121 starts min513.068ms
+  Mesa software renderer. Dedicated60 ticks2405 entities/dropped0.
+- [Camera contracts](docs/scene.md#perspective-and-orthographic-cameras).
+  Current full 265 profile disabled optional physics and .NET; official
+  pinned Jolt and .NET archives recovered and checksum-verified after Cloud
+  restart, optional aggregate rerun separately. Owner GPU, native Windows/
+  macOS, WAN, and full-game100k FPS not verified; owner stable binary untouched.
 
 ### 27 декабря — V215: shared LOD hysteresis
 

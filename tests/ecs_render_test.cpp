@@ -12,6 +12,7 @@
 #include "veingine/scene/hierarchy.hpp"
 #include "veingine/scene/visibility.hpp"
 #include <GL/glew.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -237,6 +238,34 @@ int main(int argc,char **argv) {
               renderer3d::render_stats(render3).draw_calls==1&&renderer3d::render_stats(render3).material_lookups==1&&
               renderer3d::render_stats(render3).material_resolutions==1,
           "shared PBR material retains instancing and one resolution");
+    auto orthographic_camera=c3;orthographic_camera.vertical_fov=0;orthographic_camera.orthographic_height=2.2f;
+    auto *camera_transform=static_cast<Transform *>(ecs_get(world,camera3,scene.local));
+    check(camera_transform,"camera transform");
+    camera_transform->translation.z=1;
+    check(ecs_set(world,camera3,ids3.camera,&orthographic_camera)==ECS_OK&&
+          hierarchy_update(hierarchy,world,scene)==HIERARCHY_OK,"orthographic ECS camera");
+    glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    check(renderer3d::render_draw(render3,world,ids3,camera3,sun,lit,nullptr,&error)&&
+          renderer3d::render_stats(render3).submitted==2&&renderer3d::render_stats(render3).culled==1,
+          "orthographic PBR/culling");
+    uint8_t ortho_left[4]{},ortho_right[4]{},ortho_offcenter[4]{},fog_left[4]{},fog_right[4]{};
+    check(read_rgba({12,31,1,1},ortho_left,4,&error)&&read_rgba({52,31,1,1},ortho_right,4,&error)&&
+          read_rgba({9,31,1,1},ortho_offcenter,4,&error)&&
+          ortho_left[2]>10&&!memcmp(ortho_left,ortho_right,4)&&!memcmp(ortho_left,ortho_offcenter,4),
+          "parallel PBR view vector at different pixels");
+    auto fog_light=light;fog_light.environment.fog_density=.8f;
+    check(ecs_set(world,sun,ids3.light,&fog_light)==ECS_OK,"orthographic fog setup");
+    glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    check(renderer3d::render_draw(render3,world,ids3,camera3,sun,lit,nullptr,&error)&&
+          read_rgba({12,31,1,1},fog_left,4,&error)&&read_rgba({52,31,1,1},fog_right,4,&error)&&
+          !memcmp(fog_left,fog_right,4),"parallel fog path same distance");
+    for(unsigned i=0;i<3;++i)
+        check(abs(int(fog_left[i])-int(float(ortho_left[i])*expf(-.8f)+.5f))<=1,
+              "actual orthographic fog follows analytic optical depth");
+    capture_stage("ortho-fog");
+    camera_transform->translation.z=3;
+    check(ecs_set(world,sun,ids3.light,&light)==ECS_OK&&ecs_set(world,camera3,ids3.camera,&c3)==ECS_OK&&
+          hierarchy_update(hierarchy,world,scene)==HIERARCHY_OK,"restore legacy camera/light after ortho");
     right_material->tint[3] = .4f;
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     check(renderer3d::render_draw(render3, world, ids3, camera3, sun, lit, nullptr, &error)&&
@@ -411,6 +440,19 @@ int main(int argc,char **argv) {
     glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
     check(renderer3d::render_draw_entities(render3,world,ids3,glass_items,3,glass_view,dark,lit,&error),"opaque first and occludes far glass");
     pixel(32,31,128,128,0);capture_stage("blend-occluded");
+    auto ortho_glass=glass_view;ortho_glass.orthographic_height=2;ortho_glass.vertical_fov=0;
+    for(unsigned reversal=0;reversal<2;++reversal){
+        ortho_glass.eye.z=reversal?-3.f:3.f;
+        for(unsigned order=0;order<2;++order){
+            glass_items[0].entity=order?left:right;glass_items[1].entity=order?right:left;
+            glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+            check(renderer3d::render_draw_entities(render3,world,ids3,glass_items,2,ortho_glass,dark,lit,&error),
+                  "orthographic directional transparent depth order");
+            if(reversal)pixel(32,31,64,0,128);else pixel(32,31,128,0,64);
+        }
+        capture_stage(reversal?"ortho-blend-back":"ortho-blend-front");
+    }
+    glass_items[0].entity=right;glass_items[1].entity=left;
     // Equal sort depths use explicit extraction order even on the same mesh.
     set_position(left,{0,0,0});set_position(right,{0,0,0});
     check(hierarchy_update(hierarchy,world,scene)==HIERARCHY_OK,"equal depth glass");

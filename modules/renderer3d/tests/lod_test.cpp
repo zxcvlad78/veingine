@@ -62,8 +62,35 @@ int main() {
           "invalid bounds rejected");
     world.values[3]=1;
     check(!r::lod_projected_pixels(vp,world,box,800,400,.1f,&pixels),"nonaffine transform rejected");
-    check(s::transform_matrix(position,&world) && r::projection_orthographic(&vp,-2,2,-2,2,.1f,10) &&
-          !r::lod_projected_pixels(vp,world,box,800,400,.1f,&pixels),
-          "orthographic sizing must not use a perspective contract");
-    puts("LOD: perspective size, camera distance, viewport, affine transform and edge cases passed.");
+    check(s::transform_matrix(position,&world) && r::projection_orthographic(&vp,-4,4,-2,2,.1f,100) &&
+          r::lod_projected_pixels(vp,world,box,800,400,.1f,&pixels)&&isinf(pixels),
+          "orthographic near plane conservatively selects finest");
+    position.translation={0,0,-8};
+    check(s::transform_matrix(position,&world)&&r::lod_projected_pixels(vp,world,box,800,400,.1f,&pixels)&&
+          fabs(pixels-400)<.001,"orthographic rectangle has known projected size");
+    position.translation.z=-32;
+    check(s::transform_matrix(position,&world)&&r::lod_projected_pixels(vp,world,box,800,400,.1f,&pixels)&&
+          fabs(pixels-400)<.001,"orthographic distance does not change size");
+    position.rotation={0,.5f,0,.8660254f};position.scale={5,1,2};
+    check(s::transform_matrix(position,&world)&&r::lod_projected_pixels(vp,world,box,800,400,.1f,&pixels)&&
+          fabs(pixels-brute(vp,world,box,800,400))<.002,"ortho affine extent matches eight corners");
+    uint32_t random_state=0x5ca1e123u;
+    const auto random_unit=[&](){random_state=random_state*1664525u+1013904223u;return float(random_state>>8)*(1.f/16777216);};
+    for(unsigned i=0;i<2048;++i){
+        s::Matrix4 model{{1,0,0,0,0,1,0,0,0,0,1,0,0,0,-40,1}};
+        for(unsigned col=0;col<3;++col)for(unsigned row=0;row<3;++row)
+            model.values[col*4+row]=2*random_unit()-1;
+        model.values[12]=3*random_unit();model.values[13]=3*random_unit();
+        check(r::lod_projected_pixels(vp,model,box,800,400,.1f,&pixels)&&
+              fabs(pixels-brute(vp,model,box,800,400))<.003,"2048 arbitrary affine projections match eight corners");
+    }
+    const r::Bounds3D point{{0,0,0},{0,0,0}};
+    position={};position.translation.z=-.1f;
+    check(s::transform_matrix(position,&world)&&r::lod_projected_pixels(vp,world,point,800,400,.1f,&pixels)&&
+          isinf(pixels),"exact near-plane point conservatively retains finest despite matrix rounding");
+    const double previous=pixels;
+    vp.values[15]=0;
+    check(!r::lod_projected_pixels(vp,world,box,800,400,.1f,&pixels)&&pixels==previous,
+          "zero constant W rejects without mutation");
+    puts("LOD: perspective and orthographic size, camera distance, viewport, affine transform and edge cases passed.");
 }
