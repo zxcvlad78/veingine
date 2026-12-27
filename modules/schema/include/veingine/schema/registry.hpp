@@ -36,5 +36,10 @@ bool registry_wire_decode(const RegistryEntry &,const void *wire,size_t size,voi
 bool registry_wire_selected_size(const RegistryEntry &,const uint32_t *fields,uint32_t count,size_t *out);
 bool registry_wire_selected_encode(const RegistryEntry &,const uint32_t *fields,uint32_t count,
     const void *value,void *wire,size_t size);
+// Decode one canonical reflected field to scratch starting at byte zero,
+// not at its native component offset. No whole native object is constructed.
+// The output scratch must be nonaliasing with wire.
+bool registry_wire_field_decode(const RegistryEntry &,uint32_t field,const void *wire,size_t size,
+    void *scratch,size_t scratch_capacity);
 
 } // namespace veingine::schema

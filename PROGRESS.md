@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V198 — ECSDB ABI V3 multi-component and selected-field projections (27.12.2026). Ранее записанные
+Текущий проверенный срез: V199 — scoped Lua multi-component projection (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -25,6 +25,55 @@
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
 - Последний verified build: 96/96 CPU, 96/96 ASan/UBSan с actual .NET;
   3/3 реальный SDL/Mesa GL. Видеокарта владельца и текущий бинарник не затронуты.
+
+### 27 декабря — V199: scoped Lua multi-component projection
+
+- Реальный restricted Lua query над общим V3 kernel без новой Schema authority.
+  Legacy V196 single projection остаётся. Scoped host binding copies explicit
+  component presence grants + all/selected reflected property permissions,
+  mandatory required scope tag/component, host-owned membership. Lua map
+  {component=true or dense field list}, field(i,component,key), canonical
+  selected-field decode via same Schema codec, exact signed/unsigned64.
+  Denied filters/whole projection/unselected field/unknown scope no visitor;
+  no raw pointers, write or nested query. Not an automatic network ACL.
+- Adaptive scratch: metadata and max_columns/max_fields bounded by explicit
+  host budget, wire cache sized to actual row and available scratch; actual
+  batch shrinks when needed. Query cache is VM-owned, no per-row allocation.
+  Drop old cache before larger allocation, errors leave no stale wire pointer;
+  VM counts unreachable buffers until collection. Scope grant/field arrays
+  copied, huge ungranted schema does not govern actual row allocation.
+  Native work includes full custom domain validation width as well as selected
+  encode bytes, before actual work, with protected callbacks/unlock intact.
+- Scoped fixture: copied host grant arrays, missing required scope, denied
+  filter/whole/field/read, malformed selection, adaptive exact metadata
+  792B cap879B and 8→2 actual rows, 12 rows and exact sum, scope-only identity
+  query excludes outsiders, actual Fixed ScriptSystem AssetServer callback,
+  stale accessors/revoke, nested query, OOM, instruction budget, native work
+  repeated reads, row-too-wide and wide ungranted 32KiB component. Legacy
+  100-cycle bind/revoke+GC unchanged tracked memory. Final standalone
+  Release Werror 8/8 without .NET and 9/9 with .NET; full Werror 96/96
+  (17.83s), ASan/UBSan 96/96 (23.27s) with actual CLR. After intentional
+  OOM the test explicitly collects garbage through a protected host task
+  before retrying. Lock release is verified before GC; immediate recovery
+  is not promised if the allocator is still exhausted.
+- Real Lua 100k actual 2 components, rich score 8 fields + sparse mark, 2
+  field accesses/row, full57→selected8 canonical bytes (−86%). Initial
+  two repeats per mode, 3 warmups+12 measured per run: full p50 39.055/39.388ms,
+  selected34.705/36.504ms, p95 full40.036/40.973 and selected40.732/43.339ms.
+  10k full3.901/4.041ms, selected3.636/3.480ms. Exact every row count/sum.
+  Base4848B for batch256, high-water buffer reused (full wire14592B,
+  selected wire2048B), VM peak up to103860B includes cache and closures.
+  Final repeat after cache fix: 100k full p50 43.347/40.547ms vs selected
+  35.719/36.135ms (median 41.947→35.927ms, −14.4%); p95 full119.471/47.815,
+  selected38.285/37.821. 10k full4.076/4.058 vs selected3.831/4.891ms;
+  p95 varies under shared Cloud load. No speedup claim at 10k.
+  These are serial Cloud Release reads, not 60Hz game simulation.
+- Final actual SDL/Mesa GL3/3 (0.33s), 11 skin RGBA images identical to
+  V198, menu25/614400 and game17/1024000 differing RGB pixels. Actual
+  9 timber / 27.70 simulated seconds, extraction9 events/99 particles,
+  121 draw starts cap60 PASS, dedicated60 ticks/2405 entities/0 dropped time
+  (transport disabled). No owner build/GPU/binary or push; CLR binary not
+  instrumented, LSan not claimed, Windows/macOS/WAN unverified.
 
 ### 27 декабря — V198: ECSDB multi-component / selected-field ABI V3
 

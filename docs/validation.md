@@ -48,23 +48,33 @@ System libraries are not necessarily instrumented.
 - Dedicated headless local transport or transport-disabled tests do not
   establish public WAN availability, authentication or attack resistance.
 
-## Latest measured engine snapshot (V198, 27 December 2026)
+## Latest measured engine snapshot (V199, 27 December 2026)
 
 | Check | Result |
 |---|---|
 | CPU aggregate, warnings as errors, Bullet + Box2D + Jolt + real .NET | 96/96; standalone without .NET 8/8 |
 | Same selection ASan/UBSan | 96/96; Jolt SDK instrumented, CoreCLR not instrumented; LSan not verified |
 | Previous standalone Jolt-only physics / comparison demo (V195) | 9/9 and 29/29 |
-| Standalone ECSDB (V198) | 9/9 with .NET; actual Lua ScriptSystem and C# V1/V2/V3, old binary compatibility |
+| Standalone ECSDB (V199) | 8/8 without .NET, 9/9 with .NET; actual scoped Lua ScriptSystem and C# V1/V2/V3 |
 | Actual native/managed demos (V198) | 2/2; 1,000,000 managed ticks = 1,000,000 ECS counter |
 | Previous standalone LuaJIT module (V185) | 3/3 |
-| Actual SDL/Mesa GL (V198) | 3/3; 11 skin RGBA images identical to V196 |
+| Actual SDL/Mesa GL (V199) | 3/3; 11 skin RGBA images identical to V198 |
 | Actual Veinbash smoke | 9 timber / 27.70 simulated seconds; harvest, cargo, skin, fog, audio timing; cap60 retained |
 | Dedicated server | 60 ticks, 2,405 entities, zero dropped time; transport disabled |
 
 V197 restored the official SHA-512 verified .NET SDK 10.0.405 / CoreCLR
 10.0.16 and reran real managed tests on the unchanged V196 code. Windows/macOS
 and owner-GPU performance are not validated; no owner binary replaced.
+
+V199 restricted scoped Lua uses V3 selected-field projection and explicit
+host component/field grants plus a required scope component. Actual 100k
+two-component rows, full57→selected8 bytes per row (−86%). Final two-run
+median of p50s 41.947→35.927ms (−14.4%); p95 full119.471/47.815 and
+selected38.285/37.821ms, variable shared Cloud. Metadata792B and cap879B
+adapted 8→2 rows in the exact fixture; wide ungranted 32KiB component did
+not govern row scratch. Final 96/96 Werror and 96/96 ASan/UBSan with actual
+CLR, real GL3/3. Not full-game simulation performance, nor a network
+authorization/sandbox claim. See [scoped Lua](ecsdb.md#scoped-projected-luajit-queries-v199).
 
 V198 native V3 multi-component selected projection: actual 100k rows,
 same two component values, full 73 -> selected 8 canonical bytes/row,

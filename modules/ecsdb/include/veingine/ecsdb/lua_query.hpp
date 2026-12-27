@@ -25,6 +25,24 @@ struct LuaQueryBinding {script::ScriptRef revoke{};size_t allocated_bytes{};};
 // values/structure remain read-only. Work is metered conservatively.
 script::ScriptStatus lua_query_bind(script::ScriptVm *,const char *name,const Database *,
     LuaQueryLimits,LuaQueryBinding *out,char *error,size_t capacity);
+// Explicit host-scoped projected query. Every grant allows presence filters;
+// its reflected field keys authorize projection unless all_fields is set.
+// Empty list with all_fields=false means filter only. The scope component must
+// be granted and explicitly included in every required filter. Host owns
+// membership; never expose this as automatic network authorization.
+struct LuaQueryGrant {const char *component;const char *const *fields;uint32_t field_count;bool all_fields;};
+struct LuaQueryScope {
+    const LuaQueryGrant *grants;uint32_t grant_count;const char *required_scope;
+    uint32_t max_columns,max_fields;
+};
+// Same query callback/lifetime, but projection is nil or a map
+// {component=true (whole), component={"field",...}}. field(row,component,key).
+// Actual batch size shrinks to fit the fixed cap. The allocated_bytes output
+// describes the initial VM-owned metadata/scratch; adaptive wire scratch is
+// separately bounded by the same max_scratch_bytes for reachable scratch.
+// Unreachable old wire userdata remains VM-accounted until collection.
+script::ScriptStatus lua_query_bind_scoped(script::ScriptVm *,const char *name,const Database *,
+    LuaQueryLimits,const LuaQueryScope &,LuaQueryBinding *out,char *error,size_t capacity);
 // Revoke before destroying the registry/world. Removes its own unchanged global
 // so the owner can bind a new registry at the same name. Captured Lua closures now
 // reject use; their bounded userdata may remain live until Lua collects them.

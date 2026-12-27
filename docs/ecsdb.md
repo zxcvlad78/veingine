@@ -300,9 +300,73 @@ shared traversal.
 
 This is a trusted host capability grant for projected access, not
 per-component permission enforcement or a network sandbox. Lua's existing
-V196 single-column query remains supported; multi-column Lua, scoped host
-component/field grants and adaptive Lua scratch are separate outstanding
-work.
+V196 single-column query remains supported; V199 adds scoped multi-column Lua
+with explicit host component/field grants and adaptive scratch below.
+
+### Scoped projected LuaJIT queries (V199)
+
+The legacy `lua_query_bind` remains unchanged in semantics. The explicit
+`lua_query_bind_scoped` uses the common V3 projection kernel and native
+Schema codec. The host chooses each allowed presence-filter component, and
+whether all its fields or an explicit field-key list may be projected.
+The required scope component must be granted and explicitly included in
+every required filter, even when returning identities only. For a real
+authority boundary, host-owned membership must be maintained externally;
+this is not automatic network/fog authorization.
+
+```cpp
+// Example metadata; the host supplies the actual schema keys and grants.
+const char *const fields[] = {"value", "name"};
+const veingine::ecsdb::LuaQueryGrant grants[] = {
+    {"visible", nullptr, 0, false}, // presence/filter only
+    {"score", fields, 2, false},   // explicit projected fields
+    {"mark", nullptr, 0, true}     // presence + entire reflected component
+};
+const veingine::ecsdb::LuaQueryScope scope{grants, 3, "visible", 2, 3};
+// Same VM, db, limits, empty binding and explicit revocation as the legacy API.
+auto status = veingine::ecsdb::lua_query_bind_scoped(vm, "query", db,
+    limits, scope, &binding, error, error_capacity);
+```
+
+```lua
+local count, stopped = query(
+    {"visible", "score", "mark"}, nil,
+    {score = {"value", "name"}, mark = true},
+    function(n, entity, field)
+        for i = 1, n do
+            local index, generation = entity(i)
+            local score = field(i, "score", "value")
+            local name = field(i, "score", "name")
+        end
+    end)
+```
+
+- Projection nil gives identities within the mandatory scope. A plain map
+  uses component keys; true selects the full reflected row (only an all-fields
+  grant permits this), otherwise a nonempty dense array of field keys requests
+  the chosen fields. Unknown, ungranted, duplicate, malformed or non-required
+  projections are refused. Filter terms themselves must be granted. A
+  field-only grant never implies whole-component projection, even if its list
+  contains every reflected field.
+- Grant metadata is copied into VM-owned userdata at binding. Scoped plans
+  and field ordinal arrays fit caller-chosen max_columns/max_fields.
+  Row width is computed from actual selected properties, not the largest
+  registry component. Available scratch determines effective batch capacity;
+  a too-wide row fails before a visitor or lock. Adaptive wire cache grows
+  only for a larger requested batch and is pinned by the native closure.
+  Initial allocated_bytes excludes growing wire storage, both count toward
+  max_scratch_bytes for reachable scratch. Unreachable Lua allocations remain
+  counted by the VM allocator until collection. No per-row native allocation.
+- Selected field access uses shared canonical field decoding, with exact
+  decimal strings for i64/u64, no native pointer or unreflected field.
+  Work metering includes full native-domain-validator width even when only
+  a subset is projected. Existing protected delivery, instruction/memory
+  limits, epochs and explicit revocation apply unchanged. Lua-local effects
+  are not rolled back; ECS query is read-only. No network-provided executable
+  code or automatic server authority is implied. After an allocation failure,
+  the read lock has already been released, but the VM may still be near its
+  memory limit. A trusted host may collect garbage before retrying; failure
+  does not guarantee immediate available memory.
 
 ### Restricted LuaJIT runtime queries
 

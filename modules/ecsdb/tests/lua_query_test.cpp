@@ -83,11 +83,11 @@ int guard(lua_State *st){
     return 0;
 }
 int observe(lua_State *st){auto *visits=static_cast<uint32_t *>(l::script_native_context(st));++*visits;return 0;}
-void script_system(Fixture &f,l::ScriptVm *vm){
+void script_system(Fixture &f,l::ScriptVm *vm,const char *callback=nullptr){
     uint32_t visits=0;check(l::script_register(vm,nullptr,"observed",observe,&visits,error,sizeof(error))==l::SCRIPT_OK,"observe");
     auto *server=a::asset_server_create({nullptr,8,2,4,1,128,4096,65536,256});
     a::AssetTypeId type{};a::AssetHandle ref{};
-    const char *code="return function(i,g,dt) local sum=0; local n,stopped=query({'score'},{'excluded'},'score',function(n,e,p) for j=1,n do sum=sum+p(j,'value') end end); assert(n==3 and sum==26 and not stopped and dt==1); observed() end";
+    const char *code=callback?callback:"return function(i,g,dt) local sum=0; local n,stopped=query({'score'},{'excluded'},'score',function(n,e,p) for j=1,n do sum=sum+p(j,'value') end end); assert(n==3 and sum==26 and not stopped and dt==1); observed() end";
     check(server&&a::asset_register(server,l::callback_asset_loader(vm),&type)==a::ASSET_OK&&
          a::asset_request_memory(server,type,"test/query.lua",0,code,strlen(code),&ref)==a::ASSET_OK,"asset request");
     for(unsigned i=0;i<2000&&!a::asset_get(server,ref,type);++i){a::asset_pump(server,4);usleep(1000);}
@@ -249,6 +249,129 @@ function good() local n,s=query({'score'},nil,'score',function(n,e,p) assert(p(1
     check(trusted&&d::lua_query_bind(trusted,"query",wide.db,{2,100000,8192},&b,error,sizeof(error))==l::SCRIPT_INVALID,"trusted VM denied");
     l::script_destroy(trusted);destroy(wide);
 }
+void scoped(){
+    auto f=create(32);f.first=spawn(f,1,true,true);
+    for(uint32_t i=2;i<=12;++i)spawn(f,i,true,true);
+    spawn(f,999,false,true);spawn(f,1,false);
+    auto *vm=create_vm();d::LuaQueryBinding binding{},bad{};
+    const char *selected[]{"value","name","signed64","flag","unsigned64"};
+    d::LuaQueryGrant grants[]{{"score",selected,5,false},{"tag",nullptr,0,false},{"mark",nullptr,0,true}};
+    d::LuaQueryScope scope{grants,3,"tag",2,6};
+    const d::LuaQueryLimits generous{8,32,8192};
+    check(d::lua_query_bind_scoped(vm,"sizing",f.db,generous,scope,&binding,error,sizeof(error))==l::SCRIPT_OK,"scoped sizing");
+    const auto base=binding.allocated_bytes;check(d::lua_query_revoke(vm,&binding,error,sizeof(error))==l::SCRIPT_OK,"release sizing");
+    // Score five selected fields 37 bytes, mark 4 bytes; exact adaptive
+    // budget fits two actual rows despite configured batch capacity eight.
+    const d::LuaQueryLimits limits{8,32,base+2*41+5};
+    check(d::lua_query_bind_scoped(vm,"query",f.db,limits,scope,&binding,error,sizeof(error))==l::SCRIPT_OK&&binding.allocated_bytes==base,
+        "scoped adaptive alloc");
+    auto invalid=scope;invalid.required_scope="excluded";
+    check(d::lua_query_bind_scoped(vm,"bad_scope",f.db,generous,invalid,&bad,error,sizeof(error))==l::SCRIPT_RUNTIME&&!bad.revoke.vm_id,
+        "required scope not granted");
+    const char *dups[]{"value","value"};d::LuaQueryGrant bad_grants[]{{"score",dups,2,false},{"tag",nullptr,0,false}};
+    invalid={bad_grants,2,"tag",1,2};
+    check(d::lua_query_bind_scoped(vm,"bad_grant",f.db,generous,invalid,&bad,error,sizeof(error))==l::SCRIPT_RUNTIME&&!bad.revoke.vm_id,
+        "duplicate host fields rejected");
+    check(d::lua_query_bind_scoped(vm,"too_small",f.db,{8,32,1},scope,&bad,error,sizeof(error))==l::SCRIPT_INVALID&&!bad.revoke.vm_id,
+        "scoped metadata cap");
+    // Grant copy must be independent of host caller arrays after bind.
+    selected[0]="hidden";grants[0].component="excluded";
+    check(l::script_register(vm,nullptr,"guard",guard,&f,error,sizeof(error))==l::SCRIPT_OK,"host scope guard");
+    load(vm,R"LUA(
+function scan()
+ local sum=0; local batches=0
+ local n,stopped=query({'mark','tag','score'},nil,{score={'name','flag','unsigned64','value','signed64'},mark=true},function(n,e,p)
+  assert(n==2); batches=batches+1; guard()
+  for i=1,n do
+   local idx,gen=e(i); assert(gen>0 and type(idx)=='number')
+   assert(p(i,'score','name')=='forge' and p(i,'score','flag')==true
+    and p(i,'score','unsigned64')=='18446744073709551615' and p(i,'score','signed64')=='-9223372036854775808')
+   sum=sum+p(i,'score','value')+p(i,'mark','value')
+  end
+ end)
+ assert(n==12 and not stopped and sum==156 and batches==6)
+ local n,s=query({'tag'},nil,nil,function() end); assert(n==12 and not s)
+ local n,s=query({'tag','score'},nil,{score={'value'}},function(n,e,p) assert(n==8); return false end)
+ assert(n==8 and s)
+ assert(bad_scope==nil and bad_grant==nil and too_small==nil)
+end
+function missing_scope() query({'score','mark'},nil,nil,function() error('must not run') end) end
+function denied_filter() query({'tag'},{'excluded'},nil,function() error('must not run') end) end
+function denied_full() query({'tag','score'},nil,{score=true},function() error('must not run') end) end
+function denied_field() query({'tag','score'},nil,{score={'g'}},function() error('must not run') end) end
+function projected_not_required() query({'tag'},nil,{score={'value'}},function() error('must not run') end) end
+function denied_lookup() query({'tag','score'},nil,{score={'value'}},function(n,e,p) p(1,'score','name') end) end
+function denied_column() query({'tag','score'},nil,{score={'value'}},function(n,e,p) p(1,'mark','value') end) end
+function bad_projection() query({'tag','score'},nil,{score={'value','value'}},function() end) end
+function hole() query({'tag','score'},nil,{score={ [1]='value',[3]='name'}},function() end) end
+function stale()
+ local old
+ query({'tag','score'},nil,{score={'value'}},function(n,e,p) if old then old(1,'score','value') end; old=p end)
+end
+function nested() query({'tag'},nil,nil,function() query({'tag'},nil,nil,function() end) end) end
+function boom() query({'tag','score'},nil,{score={'value'}},function() error('projected error') end) end
+old_query=query
+function revoked() old_query({'tag'},nil,nil,function() end) end
+)LUA");
+    call(vm,"scan");free_read(f);
+    const char *const invalid_cases[]{"missing_scope","denied_filter","denied_full","denied_field","projected_not_required",
+        "denied_lookup","denied_column","bad_projection","hole","stale","nested","boom"};
+    for(const char *name:invalid_cases){call(vm,name,l::SCRIPT_RUNTIME);free_read(f);call(vm,"scan");}
+    script_system(f,vm,"return function(i,g,dt) local sum=0; local n,s=query({'tag','mark','score'},nil,{mark=true,score={'value'}},function(n,e,p) for j=1,n do sum=sum+p(j,'score','value')+p(j,'mark','value') end end); assert(n==12 and sum==156 and not s and dt==1); observed() end");
+    check(d::lua_query_revoke(vm,&binding,error,sizeof(error))==l::SCRIPT_OK&&!binding.revoke.vm_id,"scoped revoke");
+    destroy(f);call(vm,"revoked",l::SCRIPT_RUNTIME);l::script_destroy(vm);
+    printf("scoped metadata=%zu cap=%zu, adapted 8 -> 2 rows, grants and actual fixed ScriptSystem PASS\n",base,limits.max_scratch_bytes);
+}
+void scoped_limits(){
+    auto f=create(32);f.first=spawn(f,1,true,true);for(uint32_t i=2;i<=16;++i)spawn(f,i,true,true);
+    const d::LuaQueryGrant grants[]{{"tag",nullptr,0,false},{"score",nullptr,0,true}};
+    const d::LuaQueryScope scope{grants,2,"tag",1,8};d::LuaQueryBinding b{};
+    auto *vm=create_vm(128u<<10,1000000,20000);
+    check(d::lua_query_bind_scoped(vm,"query",f.db,{2,32,8192},scope,&b,error,sizeof(error))==l::SCRIPT_OK,"scoped bounded VM");
+    load(vm,R"LUA(
+function oom() query({'tag','score'},nil,{score={'value'}},function() local t={}; for i=1,1000 do t[i]=string.rep('x',1000)..i end end) end
+function spin() query({'tag','score'},nil,{score={'value'}},function() while true do end end) end
+function good() local n,s=query({'tag','score'},nil,{score={'value'}},function(n,e,p) assert(p(1,'score','value')>0); return false end); assert(n==2 and s) end
+function full() local n,s=query({'tag','score'},nil,{score=true},function(n,e,p)
+ assert(p(1,'score','signed32')==-123 and p(1,'score','f')==1.25 and p(1,'score','g')==2.5
+  and p(1,'score','name')=='forge' and p(1,'score','flag') and p(1,'score','unsigned64')=='18446744073709551615'
+  and p(1,'score','signed64')=='-9223372036854775808'); return false
+ end); assert(n==2 and s) end
+)LUA");
+    call(vm,"oom",l::SCRIPT_MEMORY);free_read(f);
+    check(l::script_protect(vm,collect,nullptr,error,sizeof(error))==l::SCRIPT_OK,"collect after scoped OOM");
+    call(vm,"good");
+    call(vm,"spin",l::SCRIPT_BUDGET);free_read(f);call(vm,"good");call(vm,"full");call(vm,"good");
+    check(d::lua_query_revoke(vm,&b,error,sizeof(error))==l::SCRIPT_OK,"scoped OOM revoke");l::script_destroy(vm);
+    vm=create_vm(1u<<20,500000,100000000);
+    check(d::lua_query_bind_scoped(vm,"query",f.db,{2,32,8192},scope,&b,error,sizeof(error))==l::SCRIPT_OK,"scoped work budget");
+    load(vm,"function spam() query({'tag','score'},nil,{score={'value'}},function(n,e,p) for i=1,100000 do p(1,'score','value') end end) end; function good() local n,s=query({'tag'},nil,nil,function() return false end); assert(n==2 and s) end");
+    call(vm,"spam",l::SCRIPT_BUDGET);free_read(f);call(vm,"good");
+    const auto base=b.allocated_bytes;check(d::lua_query_revoke(vm,&b,error,sizeof(error))==l::SCRIPT_OK,"scoped work revoke");
+    check(d::lua_query_bind_scoped(vm,"query",f.db,{2,32,base+3},scope,&b,error,sizeof(error))==l::SCRIPT_OK,"identity-only capacity");
+    load(vm,"function too_wide() query({'tag','score'},nil,{score={'value'}},function() error('must not run') end) end");
+    call(vm,"too_wide",l::SCRIPT_RUNTIME);free_read(f);call(vm,"good");
+    check(d::lua_query_revoke(vm,&b,error,sizeof(error))==l::SCRIPT_OK,"scoped narrow revoke");l::script_destroy(vm);
+    destroy(f);
+    // Wide ungranted component must not dictate scoped row storage.
+    constexpr s::Property huge_field{"text","Text",s::PropertyType::text,0,32768};
+    const s::Schema huge{"huge","Huge",&huge_field,nullptr,{32768,1,e::ECS_ARCHETYPE},1,false};
+    auto *world=e::ecs_create({8,8,8});e::EcsComponent h{},m{},t{};
+    check(world&&e::ecs_register(world,huge.storage,&h)==e::ECS_OK&&
+        e::ecs_register(world,mark.storage,&m)==e::ECS_OK&&e::ecs_register(world,tag.storage,&t)==e::ECS_OK,"wide registry");
+    const d::Binding bindings[]{{&huge,h},{&mark,m},{&tag,t}};
+    auto *db=d::database_create(world,bindings,3,65536);check(db,"wide schema database");
+    const e::EcsComponent types[]{m,t};e::EcsEntity ent{};
+    check(e::ecs_spawn(world,{types,2},&ent)==e::ECS_OK,"wide scoped entity");
+    const uint32_t v=42;check(e::ecs_set(world,ent,m,&v)==e::ECS_OK,"wide scoped value");
+    vm=create_vm();const d::LuaQueryGrant only[]{{"tag",nullptr,0,false},{"mark",nullptr,0,true}};
+    const d::LuaQueryScope narrow{only,2,"tag",1,1};
+    check(d::lua_query_bind(vm,"legacy",db,{8,16,1024},&b,error,sizeof(error))==l::SCRIPT_INVALID,"legacy largest-row scratch too large");
+    check(d::lua_query_bind_scoped(vm,"query",db,{8,16,1024},narrow,&b,error,sizeof(error))==l::SCRIPT_OK,"wide registry adaptive scope");
+    load(vm,"function scan() local n=query({'tag','mark'},nil,{mark=true},function(n,e,p) assert(p(1,'mark','value')==42) end); assert(n==1); assert(legacy==nil) end");
+    call(vm,"scan");check(d::lua_query_revoke(vm,&b,error,sizeof(error))==l::SCRIPT_OK,"wide scope revoke");
+    l::script_destroy(vm);d::database_destroy(db);e::ecs_destroy(world);
+}
 struct Result{double count,sum;};
 void read_result(lua_State *st,int n,void *opaque){check(n==2,"result count");auto &r=*static_cast<Result *>(opaque);r={lua_tonumber(st,1),lua_tonumber(st,2)};}
 uint64_t now(){timespec ts{};clock_gettime(CLOCK_MONOTONIC,&ts);return uint64_t(ts.tv_sec)*1000000000+uint64_t(ts.tv_nsec);}
@@ -266,8 +389,33 @@ void bench(uint32_t count,uint32_t batch){
         (double(durations[9])+double(durations[10]))/2e6,durations[18]/1e6,b.allocated_bytes,l::script_memory_used(vm),l::script_memory_peak(vm),count*23);
     check(d::lua_query_revoke(vm,&b,error,sizeof(error))==l::SCRIPT_OK,"bench revoke");l::script_destroy(vm);destroy(f);
 }
+void scoped_bench(uint32_t count){
+    auto f=create(count+1);for(uint32_t i=1;i<=count;++i)spawn(f,i,true,true);
+    auto *vm=create_vm(4u<<20);d::LuaQueryBinding b{};
+    const d::LuaQueryGrant grants[]{{"tag",nullptr,0,false},{"score",nullptr,0,true},{"mark",nullptr,0,true}};
+    const d::LuaQueryScope scope{grants,3,"tag",2,9};
+    check(d::lua_query_bind_scoped(vm,"query",f.db,{256,count,1u<<20},scope,&b,error,sizeof(error))==l::SCRIPT_OK,"scoped benchmark bind");
+    load(vm,R"LUA(
+function full() local sum=0; local n=query({'tag','score','mark'},nil,{score=true,mark=true},function(n,e,p) for i=1,n do sum=sum+p(i,'score','value')+p(i,'mark','value') end end); return n,sum end
+function selected() local sum=0; local n=query({'tag','score','mark'},nil,{score={'value'},mark={'value'}},function(n,e,p) for i=1,n do sum=sum+p(i,'score','value')+p(i,'mark','value') end end); return n,sum end
+)LUA");
+    const char *const modes[]{"full","selected","selected","full"};
+    for(const auto *mode:modes){
+        uint64_t durations[12]{};
+        for(uint32_t i=0;i<15;++i){Result r{};const auto start=now();
+            const auto status=l::script_call(vm,mode,nullptr,2,read_result,&r,error,sizeof(error));const auto elapsed=now()-start;
+            check(status==l::SCRIPT_OK&&r.count==count&&r.sum==double(count)*(count+1),"scoped actual benchmark");
+            if(i>=3)durations[i-3]=elapsed;}
+        qsort(durations,12,sizeof(uint64_t),compare);
+        printf("scoped rows=%u mode=%s p50_ms=%.3f p95_ms=%.3f base=%zu vm_peak=%zu validated_rows=%u\n",
+            count,mode,(double(durations[5])+double(durations[6]))/2e6,durations[11]/1e6,
+            b.allocated_bytes,l::script_memory_peak(vm),count*15);
+    }
+    check(d::lua_query_revoke(vm,&b,error,sizeof(error))==l::SCRIPT_OK,"scoped benchmark revoke");l::script_destroy(vm);destroy(f);
+}
+
 }
 int main(int argc,char **argv){
-    if(argc==3){bench(uint32_t(strtoul(argv[1],nullptr,10)),uint32_t(strtoul(argv[2],nullptr,10)));return 0;}
-    correctness();limits();puts("Lua ECSDB query: typed batches, real fixed ScriptSystem, read-barrier, revoked/stale closures, limits PASS");
+    if(argc==3){if(!strcmp(argv[1],"--scoped"))scoped_bench(uint32_t(strtoul(argv[2],nullptr,10)));else bench(uint32_t(strtoul(argv[1],nullptr,10)),uint32_t(strtoul(argv[2],nullptr,10)));return 0;}
+    correctness();limits();scoped();scoped_limits();puts("Lua ECSDB query: typed batches, real fixed ScriptSystem, read-barrier, revoked/stale closures, limits PASS");
 }

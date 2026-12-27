@@ -404,6 +404,16 @@ bool registry_wire_selected_encode(const RegistryEntry &e,const uint32_t *fields
 }
 
 
+bool registry_wire_field_decode(const RegistryEntry &e,uint32_t field,const void *wire,size_t size,
+    void *scratch,size_t capacity){
+    if(!e.binding.schema||field>=e.binding.schema->property_count||!wire||!scratch)return false;
+    const auto &p=e.binding.schema->properties[field];const size_t n=width(p).size;
+    if(size!=n||capacity<n||!wire_field_valid(p,static_cast<const uint8_t *>(wire),n))return false;
+    if(p.type==PropertyType::text)memcpy(scratch,wire,n);
+    else scalar_store(static_cast<uint8_t *>(scratch),n,read_scalar(static_cast<const uint8_t *>(wire),n));
+    return true;
+}
+
 bool property_number(const Property &p,void *component,double value){
     const auto w=width(p);
     if(!component||!w.size||p.offset>SIZE_MAX-w.size||!isfinite(value))return false;

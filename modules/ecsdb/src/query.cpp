@@ -74,7 +74,7 @@ bool encode_rows(const QueryProjection &p,uint32_t row,uint32_t count,uint8_t *w
 }
 template<bool single_full>
 QueryResult query_batches(uint64_t session,ecs::EcsQuery &query,const QueryRequest &request,
-    QueryProjection *projections,uint32_t projection_count,size_t row_bytes,uint32_t property_work,
+    QueryProjection *projections,uint32_t projection_count,size_t row_bytes,size_t byte_work,uint32_t property_work,
     vng_query_visit_v2 visitor,void *user,const QueryControl *control){
     auto *wire=static_cast<uint8_t *>(request.wire);
     ecs::EcsBatch batch{};
@@ -100,7 +100,7 @@ QueryResult query_batches(uint64_t session,ecs::EcsQuery &query,const QueryReque
             const auto count=remaining<available?remaining:available;
             if(control){
                 if(count>control->max_rows-processed)return {VNG_LIMIT,"query row limit exceeded"};
-                if(control->prepare_rows&&!control->prepare_rows(control->user,count,row_bytes,property_work))
+                if(control->prepare_rows&&!control->prepare_rows(control->user,count,byte_work,property_work))
                     return {VNG_LIMIT,"query native work budget exceeded"};
                 processed+=count;
             }
@@ -147,7 +147,7 @@ QueryResult query_execute_projected(const Database *db,uint64_t session,ecs::Ecs
        !map_filter(db,request.excluded,request.excluded_count,excluded))
         return {VNG_INVALID,"unknown or duplicate native query filter"};
     const ecs::EcsTypes include{required,request.required_count},exclude{excluded,request.excluded_count};
-    size_t bytes=0;uint64_t property_work=0;uint32_t previous=0;
+    size_t bytes=0,byte_work=0;uint64_t property_work=0;uint32_t previous=0;
     for(uint32_t i=0;i<projection_count;++i){
         auto &p=projections[i];
         if(!p.entry||!contains(include,p.entry->binding.component))
@@ -163,6 +163,12 @@ QueryResult query_execute_projected(const Database *db,uint64_t session,ecs::Ecs
         bytes+=p.bytes;
         const auto &s=*p.entry->binding.schema;
         property_work+=p.field_count&&!s.validate?p.field_count:s.property_count;
+        // A selected custom-validated component scans its full invariant.
+        // Meter that full canonical width as well as selected encode bytes.
+        const auto extra=p.field_count&&s.validate?p.entry->wire_size:0;
+        if(control&&(p.bytes>SIZE_MAX-byte_work||extra>SIZE_MAX-byte_work-p.bytes))
+            return {VNG_LIMIT,"query byte work overflow"};
+        if(control)byte_work+=p.bytes+extra;
     }
     if(control&&property_work>UINT32_MAX)return {VNG_LIMIT,"query property work overflow"};
     if(bytes&&size_t(request.capacity)>SIZE_MAX/bytes)
@@ -183,9 +189,9 @@ QueryResult query_execute_projected(const Database *db,uint64_t session,ecs::Ecs
         const auto begun=ecs::ecs_query_begin(world,include,exclude,&query);
         if(begun!=ecs::ECS_OK)result={status_from_ecs(begun),"invalid native query composition"};
         else if(!projection_count||(projection_count==1&&!projections[0].field_count))
-            result=query_batches<true>(session,query,request,projections,projection_count,bytes,
+            result=query_batches<true>(session,query,request,projections,projection_count,bytes,byte_work,
                 uint32_t(property_work),visitor,user,control);
-        else result=query_batches<false>(session,query,request,projections,projection_count,bytes,
+        else result=query_batches<false>(session,query,request,projections,projection_count,bytes,byte_work,
             uint32_t(property_work),visitor,user,control);
     }catch(...){result={VNG_BACKEND_ERROR,"native query callback threw an exception"};}
     // No retained borrowed native columns, including aborted/failed visits.
