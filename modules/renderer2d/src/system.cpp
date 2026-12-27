@@ -83,18 +83,17 @@ bool valid_components(const ecs::EcsWorld *w, const RenderComponents &ids) {
 }
 bool project_sprite(const Sprite2D &s, const scene::Matrix4 &m, const View2D &cam, float c, float sn,
                     renderer2d::SpriteInstance *out) {
-    if (!scene::matrix_affine(m) || !detail::sprite_state_valid(s))
+    if(!detail::sprite_state_valid(s))return false;
+    scene::PlaneXY plane{};
+    if(!scene::transform_xy_plane(m,-s.anchor.x*s.size.x,-s.anchor.y*s.size.y,s.size.x,s.size.y,&plane))
         return false;
-    const auto p0 = scene::transform_point(m, {-s.anchor.x * s.size.x, -s.anchor.y * s.size.y, 0});
-    const auto vx = scene::transform_vector(m, {s.size.x, 0, 0}),
-               vy = scene::transform_vector(m, {0, s.size.y, 0});
-    const float x = p0.x - cam.center.x, y = p0.y - cam.center.y;
-    const renderer2d::Point2 origin{cam.viewport_center.x + (x * c + y * sn) * cam.zoom,
-                                    cam.viewport_center.y + (-x * sn + y * c) * cam.zoom};
-    c *= cam.zoom;
-    sn *= cam.zoom;
-    const renderer2d::Point2 ax{vx.x * c + vx.y * sn, -vx.x * sn + vx.y * c},
-        ay{vy.x * c + vy.y * sn, -vy.x * sn + vy.y * c};
+    const float x=plane.origin[0]-cam.center.x,y=plane.origin[1]-cam.center.y;
+    const renderer2d::Point2 origin{cam.viewport_center.x+(x*c+y*sn)*cam.zoom,
+                                    cam.viewport_center.y+(-x*sn+y*c)*cam.zoom};
+    c*=cam.zoom;
+    sn*=cam.zoom;
+    const renderer2d::Point2 ax{plane.axis_x[0]*c+plane.axis_x[1]*sn,-plane.axis_x[0]*sn+plane.axis_x[1]*c},
+        ay{plane.axis_y[0]*c+plane.axis_y[1]*sn,-plane.axis_y[0]*sn+plane.axis_y[1]*c};
     if (!detail::finite_point(origin) || !detail::finite_point(ax) || !detail::finite_point(ay) || !detail::finite_point({origin.x + ax.x, origin.y + ax.y}) ||
         !detail::finite_point({origin.x + ay.x, origin.y + ay.y}) ||
         !detail::finite_point({origin.x + ax.x + ay.x, origin.y + ax.y + ay.y}))

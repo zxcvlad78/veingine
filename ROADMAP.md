@@ -82,6 +82,9 @@
 - [ ] AssetServer: custom types/leases, безопасная загрузка и единая
   schema/codec, async/hot reload diagnostics, зависимые asset references,
   portable mounts, packaged mod pipeline and version compatibility.
+- [x] 2D extraction: exact finite planar projection, no unused Z work; measured
+  math/render timing, differential and real GPU pixel comparisons; unsuccessful
+  alternate texture-cache experiment discarded.
 - [ ] 2D/3D: advance batching, materials, lighting/shadows, culling, animated
   assets, transparent rendering, particles, LOD/streaming, profiling actual
   frame and owner-visible tests only with consent.

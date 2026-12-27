@@ -37,4 +37,9 @@ bool matrix_compose(const Matrix4 &parent, const Matrix4 &local, Matrix4 *);
 // outputs become signed infinity, rather than overflowing intermediate terms.
 Vec3 transform_point(const Matrix4 &, Vec3);
 Vec3 transform_vector(const Matrix4 &, Vec3);
+// Project a local XY plane into the world XY coordinates. The two basis
+// vectors have local lengths sx/sy. Validate a finite affine matrix and
+// finite inputs once; final unrepresentable coordinates become infinity.
+struct PlaneXY {float origin[2],axis_x[2],axis_y[2];};
+bool transform_xy_plane(const Matrix4 &,float x,float y,float sx,float sy,PlaneXY *);
 } // namespace veingine::scene

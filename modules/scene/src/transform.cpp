@@ -198,4 +198,16 @@ static Vec3 apply_transform(const Matrix4 &m,Vec3 v,bool point){
 }
 Vec3 transform_vector(const Matrix4 &m,Vec3 v){return apply_transform(m,v,false);}
 Vec3 transform_point(const Matrix4 &m,Vec3 v){return apply_transform(m,v,true);}
+bool transform_xy_plane(const Matrix4 &m,float x,float y,float sx,float sy,PlaneXY *out){
+    if(!out||!matrix_affine(m)||!isfinite(x)||!isfinite(y)||!isfinite(sx)||!isfinite(sy))return false;
+    PlaneXY plane{};
+    for(unsigned i=0;i<2;++i){
+        // Only the two XY rows and nonzero local terms contribute. As in
+        // transform_point/vector, use binary64 intermediates before narrowing.
+        plane.origin[i]=finite_narrow(double(m.values[i])*x+double(m.values[4+i])*y+m.values[12+i]);
+        plane.axis_x[i]=finite_narrow(double(m.values[i])*sx);
+        plane.axis_y[i]=finite_narrow(double(m.values[4+i])*sy);
+    }
+    *out=plane;return true;
+}
 } // namespace veingine::scene

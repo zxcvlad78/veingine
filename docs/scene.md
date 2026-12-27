@@ -93,6 +93,30 @@ exclusive draw; the cache is discarded at frame end, not a second asset
 manager. Texture reload/release and slot reuse therefore take effect on the
 next draw. `RenderStats::texture_lookups` records actual AssetServer calls.
 
+The 2D extraction uses `scene::transform_xy_plane` for the origin and scaled
+XY basis. It validates the full finite affine matrix once, computes only the
+six coordinates consumed by the renderer with binary64 intermediates, and
+uses the existing finite narrowing policy (out-of-range values are infinities).
+No unused Z projection, extra per-sprite state or allocation. The camera,
+corner validation, culling, painter order, atlas, GPU slot and resource
+lifetime rules are unchanged. Invalid arguments leave the projection output
+untouched. Differential checks cover 20,000 arbitrary finite affine inputs
+and extreme cancellation/overflow; seven actual SDL/Mesa raster captures
+equal the previous path byte for byte.
+
+Measured Release Cloud (100,000 actual projected planes, matched randomized
+reflected/nonuniform rotations, 48 samples per mode after four warmups,
+five counterbalanced runs): math path median 4.957 → 2.067 ms, p95
+5.665 → 2.360 ms; identical XY values for every sample. Full 100,000-sprite
+submission (one draw, 1/4/8/16 textures and matching slot budgets, five
+paired processes, 20 measured frames after ten warmups) p50 respectively
+40.932 → 38.078, 60.207 → 55.402, 60.590 → 58.694, 57.270 → 58.503 ms.
+Software GL tail timings vary; 16-texture median did not improve, and none
+of these is a 60 FPS or owner GPU claim. An experimental per-pass multi-texture
+lookup cache reduced repeated 100,000 accesses to the number of distinct
+textures but did not improve frame submission consistently; it was discarded
+and the existing one-entry lookup retained.
+
 Sorted painter keys index a permutation of the gathered instances. The 2D
 system moves complete instance payloads around permutation cycles, using
 one temporary and the now-unneeded key indices as progress markers. This

@@ -123,6 +123,37 @@ static void numerical_transforms(){
     check(vector.x==0&&vector.y==2&&point.x==FLT_MAX,"representable cancellation without intermediate float overflow");
     check(isinf(transform_vector(extreme,{2,0,0}).x),"unrepresentable coordinate reported as infinity");
 }
+static void plane_projection(){
+    const Matrix4 extreme{{FLT_MAX,0,9,0,-FLT_MAX,1,7,0,4,0,1,0,-FLT_MAX,0,0,1}};
+    PlaneXY out{};
+    check(transform_xy_plane(extreme,2,0,2,-3,&out)&&out.origin[0]==FLT_MAX&&
+          isinf(out.axis_x[0])&&out.axis_x[0]>0&&isinf(out.axis_y[0])&&out.axis_y[0]>0&&
+          out.axis_x[1]==0&&out.axis_y[1]==-3,"plane cancellation and independent basis overflow");
+    const auto preserved=out;
+    auto bad=extreme;bad.values[10]=NAN;
+    check(!transform_xy_plane(bad,1,1,1,1,&out)&&!memcmp(&out,&preserved,sizeof(out))&&
+          !transform_xy_plane(extreme,INFINITY,0,1,1,&out)&&!transform_xy_plane(extreme,0,0,1,1,nullptr),
+          "invalid affine/input/output fails before plane publication");
+    uint32_t rng=0x9e3779b9;
+    auto next=[&](){rng=rng*1664525u+1013904223u;return rng;};
+    auto scalar=[&](){
+        // Generate finite binary32 values over a broad exponent/sign range.
+        uint32_t bits=next();if((bits&0x7f800000u)==0x7f800000u)bits&=~0x00800000u;
+        float value;memcpy(&value,&bits,sizeof(value));return value;
+    };
+    for(unsigned i=0;i<20000;++i){
+        Matrix4 m{};
+        for(unsigned j=0;j<16;++j)if(j%4!=3)m.values[j]=scalar();
+        m.values[15]=1;
+        const float x=scalar(),y=scalar(),sx=scalar(),sy=scalar();
+        check(transform_xy_plane(m,x,y,sx,sy,&out),"valid arbitrary affine plane");
+        const auto origin=transform_point(m,{x,y,0});
+        const auto ax=transform_vector(m,{sx,0,0}),ay=transform_vector(m,{0,sy,0});
+        check(out.origin[0]==origin.x&&out.origin[1]==origin.y&&
+              out.axis_x[0]==ax.x&&out.axis_x[1]==ax.y&&out.axis_y[0]==ay.x&&out.axis_y[1]==ay.y,
+              "plane differential vs 3D point/vector");
+    }
+}
 static void registration_atomic(){
     auto *w=ecs_create({4,3,4});check(w,"scene limited registry");
     SceneComponents ids{91,92,93,94};const auto before=ecs_stats(w);
@@ -317,7 +348,7 @@ int main(int argc, char **argv) {
     hierarchy_destroy(h);
     ecs_destroy(w);
     numerical_transforms();
-    registration_atomic();
+    registration_atomic();plane_projection();
     batch_transactions();
     puts("Scene transform/hierarchy passed");
 }

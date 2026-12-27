@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V206 — shared UI clipboard editing (27.12.2026). Ранее записанные
+Текущий проверенный срез: V207 — finite XY plane projection (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -26,6 +26,55 @@
 - Последний verified build: 97/97 CPU, 97/97 ASan/UBSan с actual .NET;
   16/16 Veinbash transport tests (TCP/TLS, 8/16/32 seats),
   3/3 реальный SDL/Mesa GL. Видеокарта владельца и текущий бинарник не затронуты.
+
+### 27 декабря — V207: finite XY plane projection in 2D extraction
+
+- Сначала проверена гипотеза texture lookup cache: actual 100000 ECS
+  sprites, one multi-texture draw, 1/4/8/16 distinct textures;
+  повторные AssetServer calls 100000→4/8/16, но 5 paired измерений
+  не показали устойчивого улучшения submit. Например 8 textures
+  p50 60.321→61.019ms, 16 61.929→61.820ms. Эксперимент полностью
+  отклонён, старые exact one-entry pass lookup и benchmark source
+  восстановлены; дополнительный кэш не попал в код.
+- Реальный другой hot path: `project_sprite` вызывал
+  `matrix_affine`, `transform_point` и два `transform_vector`
+  для каждого спрайта, вычислял неиспользуемый Z и нулевые слагаемые.
+  Добавлен один общий scene::transform_xy_plane: полная проверка
+  affine/finite, шесть реально используемых координат XY origin/basis,
+  double intermediates и существующая функция finite_narrow.
+  Вне диапазона float — signed infinity; invalid input не публикует
+  output. Renderer сохраняет проверки corner overflow, camera/cull,
+  texture lifetime, atlas, painter order, sorting, instancing.
+  Нет второго состояния, per-sprite памяти/API изменений RenderScratch.
+- Differential 20,000 finite arbitrary binary32 matrices/inputs
+  (включая shear, signed scales, cancellation, subnormal and overflow),
+  проверено численное совпадение всех шести координат с generic
+  3D math. Отдельно FLT_MAX cancellation/axis overflow, invalid affine,
+  nonfinite input/null output do not modify prior result.
+- Isolated actual 100000 XY planes mixed rotated/reflected/nonuniform
+  transforms: 5 counterbalanced pinned single-core runs, 4 warmups/48
+  measurements per mode, every row compared. Median generic p50/p95
+  4.957/5.665→2.067/2.360ms (~58.3% p50 reduction in projection math).
+  Real SDL/Mesa render benchmark matching 100000 sprites and one draw,
+  5 paired two-core processes, 10 warmups/20 measured frames, 1/4/8/16
+  distinct textures and same slot budgets, median submit p50/p95 (ms):
+  40.932/46.273→38.078/40.633; 60.207/62.451→55.402/62.017;
+  60.590/67.092→58.694/62.312; 57.270/67.206→58.503/60.717.
+  16-texture median did not improve, other medians improved ~7.0/8.0/3.1%.
+  Software GL tails vary; no universal speedup or 60FPS claim.
+  Same scratch7600080B, texture lookups/draw counts/checksums.
+- Actual 2D GPU tests11/11 (2.21s), seven exact 256² RGBA baseline
+  images ordinary/scrambled/sparse/slots/limit/animated/affine-overlap,
+  inspected representative captures. Complete Debug Werror97/97
+  (18.00s), ASan/UBSan97/97 (23.63s), real Jolt/Bullet/Box2D/.NET,
+  actual local server16/16 (45.93s).
+- Actual SDL/Mesa GL3/3, 11 skin RGBA images identical, menu
+  17/614400 and game16/1024000 differing RGB pixels versus V206.
+  Actual harvest9 timber/27.70 simulated seconds, cargo/skinning/fog,
+  particles and audio timing pass; 121 starts min471.583ms software GL,
+  frame cap60 retained. Dedicated60 ticks2405 dropped0. Inspected
+  captured world. No new art or general 100k game claim, no owner GPU
+  or stable binary replacement. [Technical contract and benchmark](docs/scene.md#ecs-2d-submission-benchmark).
 
 ### 27 декабря — V206: common clipboard editing for immediate/retained UI
 
