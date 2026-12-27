@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V252 — native Box2D 3.1.1 real solid contacts (27.12.2026). Ранее записанные
+Текущий проверенный срез: V253 — native Box2D 3.1.1 rigid distance/revolute constraints (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -15,7 +15,7 @@
   CSM, UI и пространственный звук. Editor существует, развитие отложено.
 - Опциональные реальные Bullet 3D и Box2D 2.4 2D с query/contacts/sensors,
   constraints/CCD/compound/asset geometry; Box2D 3.1.1 — самостоятельный
-  opt-in 2D backend (native substeps, primitives, loads, ray/sweeps/volumes, sensors, solid contacts, CCD; остальные
+  opt-in 2D backend (native substeps, primitives, loads, ray/sweeps/volumes, sensors, solid contacts, rigid rods/revolute constraints, CCD; остальные
   capabilities ещё не реализованы), Jolt 5.7.0 — opt-in 3D backend, primitive sweeps/volumes/sensors, point/fixed constraints, batched native insertion;
   asset convex hull and explicit static CCW triangle surfaces at zero outward margin;
   actual primitive/zero-margin convex compound roots;
@@ -31,6 +31,44 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V253: нативные 2D joints Box2D3
+
+- Native rigid rod and revolute motor/limits, authored both local anchors
+  and reference angle through existing Constraint2D schema; no synthetic
+  transform changes. Bounded native ID slots allocated only when requested,
+  explicit native dependency retirement; same ECS generation-safe relation
+  lifecycle, body replacement, capacity and failed-publication tests.
+- Native joint destruction alone does not buffer broadphase proxies.
+  Re-enable native collision before destruction to restore actual solid
+  contact discovery; other suppressing joints remain authoritative.
+  Independent native C17 probe confirms a live suppressing joint still
+  gives one exact sensor overlap. Native 3.1.1 sensors ignore joint filtering: apply common authored
+  collide_connected semantics to authentic sensor witnesses through
+  actual native joint adjacency, reusable bounded scratch, no per-body
+  duplicate registry. Reject native rod/angle clamps.
+- Shared actual ECS fixture: rod 2.00018m at authored 2m, reauthor 1.5m,
+  replace body, stale endpoint and exact explicit rebinding. Revolute
+  motor at reference .2 rad hits actual +.70025/-.30025 rad; both local
+  anchors and free impulse checked. Raw native solid suppression with
+  two links, restoration without moving endpoints, slot reuse, sleeping
+  endpoint wake and unrepresentable ranges pass.
+- Actual single-worker Release 10k dynamic +10k anchors+10k rods,180
+  ticks: maximum length error .709mm, full p50/p95 12.098/18.117ms,
+  native solver p50 9.562ms. 100k dynamic+100k anchors+100k joints
+  (300k ECS entities): all verified, max length error .739mm, p50/p95
+  147.682/188.679ms, native solver p50 119.833ms, adapter p50 27.639ms,
+  end-to-end53.300s. 100k core46,000,640B; ECS63,681,672B, excludes
+  native SDK and backend allocations. This active joint workload is not
+  60Hz, and neither core timing nor count means full game scale.
+- Linux Cloud -Werror TLS Release77/77 and ASan/UBSan77/77 native v3
+  (instrumented 3.1.1); standalone v3 demos11/11 both, legacy
+  Bullet/Jolt/Box2D2.4 TLS Release105/105, legacy demos21/21. LSan disabled, native
+  owner GPU and stable binaries not touched. ABI9 unchanged.
+- Next: actual native convex polygon/edge body fixtures, then compound
+  and chain. Do not silently weld authored hull vertices or fabricate
+  multi-shape root witnesses; review high-degree linked-sensor adjacency
+  cost when scaling multi-fixture sensor traversal.
 
 ### 27 декабря — V252: реальный native solid contact в Box2D3
 

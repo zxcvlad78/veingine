@@ -1989,3 +1989,62 @@ Release and9/9 ASan/UBSan (7.58s). Legacy Bullet/Jolt/Box2D2.4
 root103/103 (14.80s), demos21/21 (2.17s). Relocated SDK consumer
 included, CPU preset selects new fixture. LSan disabled; no owner build,
 GPU, native Windows/macOS or game FPS claim.
+
+
+## V253 — native rigid distance and revolute constraints, Box2D 3.1.1
+
+Pinned SDK actual [joint.c](https://github.com/erincatto/box2d/blob/8c661469c9507d3ad6fbd2fea3f1aa71669c2fe3/src/joint.c)
+constructors, distances with spring disabled (rigid rest length), native
+revolute local anchors/reference/ordered limits/motor torque. Native reference
+clamp ±pi and enabled limit bounds ±0.99pi are rejected outside the SDK range;
+no silent conversion to a different authored joint. A 5mm linear slop is
+the native SI minimum rod length. One native joint ID per configured slot,
+none when disabled, bounded reusable sensor adjacency scratch only as needed.
+Body removal must retire actual native joints before slot reuse.
+Creation wakes sleeping endpoints. Public native collision setter buffers
+potential proxies before deletion of a suppressing joint; remaining joint
+filters remain effective. Native v3 sensor overlap queries do not consider
+joint filtering (independent C17 probe: live suppressing joint, one
+actual overlap with exact dynamic endpoint); common Constraint2D engine policy excludes a genuine
+native sensor witness if an actual native joint suppresses that pair.
+No fake native contact or second authoritative relation registry.
+
+Shared fixture (v2 and v3) exercises exact authored endpoint/replacement/
+orphan/rebind, descriptor replacement, preflight capacities, atomic ECS
+publication failure, multiple suppressors and sensor End/Begin. In native v3,
+the measured 2m rod ends at 2.00018m, reauthored 1.5m verified; revolute with
+both authored local anchors and .2 rad reference reaches .70025/-.30025
+rad under actual motor direction/limits, then freely spins after removing
+limits and motor. Additional native raw fixture checks joint/endpoint slot
+bounds and reuse, rejection of silent length/reference/limit clamps,
+solid native contact restoration without an endpoint edit, and sleeping
+endpoint waking under a newly inserted actual rod.
+
+Actual Cloud Linux Werror Release one worker / four native substeps,
+180 ticks, same authored independent rod fixture:
+
+| Dynamic bodies / anchors / rods | 10,000 each | 100,000 each |
+|---|---:|---:|
+| Verified final rod distances and dynamic transforms | 10,000 | 100,000 |
+| Maximum distance error | 0.000709 m | 0.000739 m |
+| Fixed-step p50 | 12.098 ms | 147.682 ms |
+| Fixed-step p95 | 18.117 ms | 188.679 ms |
+| Actual native solver p50 | 9.562 ms | 119.833 ms |
+| Adapter p50 | 2.412 ms | 27.639 ms |
+| Full process wall time | 2.796 s | 53.300 s |
+| Core allocated B | 4,600,640 | 46,000,640 |
+| ECS allocated B | 7,327,576 | 63,681,672 |
+
+These core/ECS counters exclude SDK and backend buffers. Native joint slots
+consume 8 B per configured slot on this SDK/platform; sensor adjacency
+scratch is independent and only grows when needed. The 100k scene has
+200k native bodies, 100k relations and 300k ECS entities. Neither this
+independent rod fixture nor the 10k median establishes stable 60Hz or
+active full-game scale. No physics-major numerical-equivalence claim.
+
+Final Linux TLS Release -Werror77/77 (22.42s); ASan/UBSan77/77 (36.44s)
+with separately instrumented 3.1.1 SDK. Standalone v3 demos11/11 Release
+(1.26s) and11/11 ASan/UBSan (18.94s). Legacy Bullet/Jolt/Box2D2.4 with
+TLS enabled105/105 (27.79s), standalone legacy21/21 (2.64s), relocated SDK consumer included. CPU preset
+allowlist includes the shared native joint fixture. LSan disabled; no
+owner hardware test, Windows/macOS or game FPS claim. ABI9 unchanged.

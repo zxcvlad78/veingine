@@ -66,7 +66,10 @@
   native solver feature IDs; nonpositive final separation, stored normal
   impulse, canonical ECS contact pair history. Real primitive oracle and
   100k contact-history workload; no fake first-CCD-frame event.
-- [ ] Box2D3: constraints, edges/compound/polygon/chain body fixtures.
+- [x] Box2D3: native rigid rods and revolute motor/limits, exact ECS
+  relation lifecycle, native solid filtering and linked sensor witness
+  filtering, bounded slots and admission rejection of native clamps.
+- [ ] Box2D3: edges/compound/polygon/chain body fixtures.
   Validate shared job budget and active-world scale; no fabricated manifolds
   or compatibility fallback. Stable60Hz is still unproven.
 - [ ] Jolt: расширять заявленные capabilities только реальными операциями

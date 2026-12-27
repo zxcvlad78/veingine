@@ -27,7 +27,7 @@ void destroy(void *opaque){
         b2DestroyWorld(c->world);
         threading::require_sync(threading::mutex_unlock(&registry_mutex),"Box2D3 world registry");
     }
-    free(c->contact_hits);free(c->contact_slots);free(c->sensor_hits);free(c->sensor_slots);free(c->bodies);free(c);
+    free(c->sensor_joints);free(c->joints);free(c->contact_hits);free(c->contact_slots);free(c->sensor_hits);free(c->sensor_slots);free(c->bodies);free(c);
 }
 void *create(const PhysicsConfig2D &cfg){
     const auto version=b2GetVersion();
@@ -35,11 +35,12 @@ void *create(const PhysicsConfig2D &cfg){
     // Pinned SDK constants: src/constants.h B2_LINEAR_SLOP = .005m,
     // B2_MAX_ROTATION = pi/4 per fixed step, B2_HUGE = 100000m.
     // Do not change global length scale or silently clamp authored bounds.
-    constexpr float linear_slop=.005f,maximum_rotation=.25f*B2_PI,huge=100000.f;
+    constexpr float maximum_rotation=.25f*B2_PI,huge=100000.f;
     const double seconds=double(cfg.fixed_step_ns)*1e-9;
     if(version.major!=3||version.minor!=1||version.revision!=1||b2GetLengthUnitsPerMeter()!=1||
        !cfg.max_bodies||cfg.max_bodies>INT_MAX||uint64_t(cfg.max_bodies)*sizeof(b2BodyId)>SIZE_MAX||!cfg.native_substeps||cfg.native_substeps>INT_MAX||
-       cfg.velocity_iterations||cfg.position_iterations||cfg.limits.min_extent<linear_slop||
+       cfg.velocity_iterations||cfg.position_iterations||cfg.limits.min_extent<native_linear_slop||
+       cfg.max_constraints>INT_MAX||uint64_t(cfg.max_constraints)*sizeof(b2JointId)>SIZE_MAX||
        cfg.limits.max_linear_speed>def.maximumLinearSpeed||cfg.limits.max_angular_speed*seconds>maximum_rotation||
        double(cfg.limits.max_position)+2*double(cfg.limits.max_extent)>=huge)return nullptr;
     auto *c=static_cast<Context *>(calloc(1,sizeof(Context)));
@@ -47,6 +48,11 @@ void *create(const PhysicsConfig2D &cfg){
     c->capacity=cfg.max_bodies;c->substeps=cfg.native_substeps;c->contact_tracking=cfg.max_contact_pairs!=0;
     c->bodies=static_cast<b2BodyId *>(calloc(c->capacity,sizeof(b2BodyId)));
     if(!c->bodies){destroy(c);return nullptr;}
+    c->joint_capacity=cfg.max_constraints;
+    if(c->joint_capacity){
+        c->joints=static_cast<b2JointId *>(calloc(c->joint_capacity,sizeof(b2JointId)));
+        if(!c->joints){destroy(c);return nullptr;}
+    }
     def.gravity=native(cfg.gravity);
     // SDK default continuous collision is on; null application task callbacks
     // use one worker. No separate per-world thread pool is created.
@@ -77,7 +83,8 @@ void wake_near(Context &c,b2BodyId body){
 }
 bool remove(void *opaque,uint32_t slot){
     auto &c=*static_cast<Context *>(opaque);
-    if(!live(c,slot)||!remove_sensor(c,slot)||!remove_contact(c,slot))return false;
+    if(!live(c,slot)||(c.joint_count&&b2Body_GetJointCount(c.bodies[slot]))||
+       !remove_sensor(c,slot)||!remove_contact(c,slot))return false;
     wake_near(c,c.bodies[slot]);
     b2DestroyBody(c.bodies[slot]);c.bodies[slot]={};
     return true;
@@ -195,10 +202,11 @@ bool configure_ccd(void *opaque,uint32_t slot,bool enabled){
 Backend2D box2d3_backend(){
     Backend2D b{};
     b.version=physics_backend2d_abi;b.size=sizeof(b);
-    b.capabilities=physics2d_substep_solver|physics2d_rays|physics2d_loads|physics2d_ccd|physics2d_sweeps|physics2d_volume_queries|physics2d_sensors|physics2d_contacts;
+    b.capabilities=physics2d_substep_solver|physics2d_rays|physics2d_loads|physics2d_ccd|physics2d_sweeps|physics2d_volume_queries|physics2d_sensors|physics2d_contacts|physics2d_constraints;
     b.create=create;b.destroy=destroy;b.add=add;b.remove=remove;b.write=write;b.read=read;b.step=step;
     b.raycast=box2d3_detail::raycast;b.apply_load=apply;b.configure_ccd=configure_ccd;
     b.overlaps=box2d3_detail::overlaps;b.contacts=box2d3_detail::contacts;
+    b.add_constraint=box2d3_detail::add_constraint;b.remove_constraint=box2d3_detail::remove_constraint;
     b.sweep=box2d3_detail::sweep;b.query_overlap=box2d3_detail::query_overlap;
     return b;
 }

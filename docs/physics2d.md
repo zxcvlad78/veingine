@@ -57,7 +57,8 @@ bodies; exact body mass/inertia, authored velocity, loads, ray queries,
 fixed-orientation convex shape casts and fixed-pose volume queries (V250),
 native non-response sensors with final-pose overlaps and shared ECS pair
 history (V251), native solid final-pose contact witnesses matched to
-stored solver features and shared solid history (V252), native continuous collision (static default and dynamic
+stored solver features and shared solid history (V252), native rigid distance
+and revolute constraints (V253), native continuous collision (static default and dynamic
 bullet opt-in).
 The solver runs on one caller worker, without a second worker pool. World
 creation/destruction synchronizes the process-wide native registry; distinct
@@ -70,7 +71,7 @@ not replace the SDK allocator or recovery policy for native allocation failures.
 Native 3.1.1 bullet behavior is not identical to 2.4, e.g. continuous impact
 can stop a body before the next discrete impulse solve.
 
-Constraints, edges, compound, polygon body fixtures and chains are not
+Edges, compound, polygon body fixtures and chains are not
 yet exposed by this backend. Requested unsupported capabilities fail before native ECS body
 sync. The shared primitive demo verifies actual final transforms and native
 solid contact witnesses, not fictitious contact counts.
@@ -145,7 +146,30 @@ contact adjacency is enumerated per dynamic root, with dynamic/dynamic
 pairs visited once. Shared ECS transaction stages and deduplicates
 multipoint pairs; contact and overlap budgets remain independent.
 
+V253 uses actual rigid `b2DistanceJointDef` (spring disabled) and
+`b2RevoluteJointDef` (local anchors, reference, ordered limits and
+optional torque-limited motor). No artificial pose correction. Native
+3.1.1 cannot represent unwrapped angular limits: reference must lie
+within ±pi and enabled limit bounds within ±0.99pi; a backend admission
+outside these ranges fails, rather than silently clamping. The common
+ECS config/descriptor preflight remains backend independent; backend
+admission failure faults the world without publishing partial poses
+or consuming queued loads. The pinned SI minimum rod length is 5mm.
 
+A configured joint budget allocates exactly the native joint-ID slots;
+ordinary worlds without constraints allocate no joint slots. Native
+body removal requires dependent joint slots retired first. ECS uses
+its existing generation-qualified relation/replacement lifecycle.
+Native creation wakes linked bodies, and disabling collision uses native
+joint filtering. On removal, the SDK collision setter buffers one
+endpoint so potential solid contacts are rediscovered; another
+suppressing joint still wins. The native v3 sensor query itself ignores
+linked-body filters: shared Constraint2D semantics are preserved by
+excluding actual native sensor witnesses with a suppressing native
+joint on the same pair. A reusable native adjacency scratch grows only
+for sensors with overlaps and linked joints; no per-body secondary
+registry. This is a filter of authentic geometric witnesses, not a
+fabricated sensor or contact.
 
 ## Build and run
 

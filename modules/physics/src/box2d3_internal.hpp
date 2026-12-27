@@ -3,10 +3,16 @@
 #include <box2d/box2d.h>
 #include <stdlib.h>
 namespace veingine::physics::box2d3_detail {
+// Pinned 3.1.1 src/constants.h, SI length units (no global scale changes).
+inline constexpr float native_linear_slop=.005f;
 struct Context {
     b2WorldId world{};
     b2BodyId *bodies{};
     uint32_t capacity{},substeps{};
+    b2JointId *joints{};
+    uint32_t joint_capacity{},joint_count{};
+    b2JointId *sensor_joints{};
+    uint32_t sensor_joint_capacity{};
     // Only sensors consume dense index entries; shared scratch follows the
     // high-water mark of one native neighbourhood, not all body slots.
     uint32_t *sensor_slots{};
@@ -41,6 +47,8 @@ inline uint32_t body_slot(const Context &c,b2BodyId id){
     const auto slot=uint32_t(key-1);
     return live(c,slot)&&B2_ID_EQUALS(c.bodies[slot],id)?slot:UINT32_MAX;
 }
+bool add_constraint(void *,uint32_t slot,uint32_t a,uint32_t b,const Constraint2D &);
+bool remove_constraint(void *,uint32_t slot);
 bool reserve_sensor(Context &);
 bool reserve_contact(Context &);
 bool remove_contact(Context &,uint32_t slot);
