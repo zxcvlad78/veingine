@@ -82,7 +82,7 @@ bool remove_contact(Context &c,uint32_t slot){
     }
     --c.contact_count;return true;
 }
-bool contacts(void *opaque,BackendContactVisitor2D visitor,void *user){
+template<bool pair_only> bool visit_contacts(void *opaque,BackendContactVisitor2D visitor,void *user){
     auto &c=*static_cast<Context *>(opaque);
     if(!visitor||!track_contacts(c))return false;
     for(uint32_t i=0;i<c.contact_count;++i){
@@ -102,6 +102,8 @@ bool contacts(void *opaque,BackendContactVisitor2D visitor,void *user){
         if(!reserve_buffer(c.contact_hits,c.contact_hit_capacity,uint32_t(cap),limit))return false;
         const int count=b2Body_GetContactData(body,c.contact_hits,cap);
         if(count<0||count>cap)return false;
+        const bool dedup=pair_only&&c.multi_shape_bodies&&count>1;
+        if(dedup&&!begin_seen(c))return false;
         for(int j=0;j<count;++j){
             const auto &native=c.contact_hits[j];
             if(!b2Shape_IsValid(native.shapeIdA)||!b2Shape_IsValid(native.shapeIdB)||
@@ -111,6 +113,7 @@ bool contacts(void *opaque,BackendContactVisitor2D visitor,void *user){
             if(a==UINT32_MAX||b==UINT32_MAX||a==b||(a!=slot&&b!=slot))return false;
             const auto other=a==slot?b:a;
             if(other<slot&&b2Body_GetType(c.bodies[other])==b2_dynamicBody)continue;
+            if(dedup&&seen(c,other))continue;
             // Native stored manifold is generated before integration and
             // can be separated/speculative. Re-evaluate the exact native
             // primitives at final poses, and publish only solved feature IDs.
@@ -118,6 +121,7 @@ bool contacts(void *opaque,BackendContactVisitor2D visitor,void *user){
             if(!final_manifold(native.shapeIdA,native.shapeIdB,body_a,body_b,&final))return false;
             const auto &stored=native.manifold;
             if(final.pointCount<0||final.pointCount>2||stored.pointCount<0||stored.pointCount>2)return false;
+            [[maybe_unused]] bool emitted=false;
             for(int k=0;k<final.pointCount;++k){
                 const auto &point=final.points[k];
                 if(point.separation>0)continue;
@@ -129,11 +133,19 @@ bool contacts(void *opaque,BackendContactVisitor2D visitor,void *user){
                     // A newly appearing unsolved feature has no impulse
                     // witness; do not fabricate one.
                     if(!visitor(user,{a,b,engine(point.point),engine(final.normal),point.separation,impulse.normalImpulse}))return true;
+                    if constexpr(pair_only){emitted=true;if(dedup)mark_seen(c,other);}
                     break;
                 }
+                if constexpr(pair_only){if(emitted)break;}
             }
         }
     }
     return true;
+}
+bool contacts(void *opaque,BackendContactVisitor2D visitor,void *user){
+    return visit_contacts<false>(opaque,visitor,user);
+}
+bool contact_pairs(void *opaque,BackendContactVisitor2D visitor,void *user){
+    return visit_contacts<true>(opaque,visitor,user);
 }
 } // namespace veingine::physics::box2d3_detail

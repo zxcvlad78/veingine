@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V256 — native Box2D 3.1.1 terrain chains (27.12.2026). Ранее записанные
+Текущий проверенный срез: V257 — native Box2D 3.1.1 root-pair history (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -31,6 +31,46 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V257: pair-only 2D contact history
+
+- Backend2D ABI10: optional `contact_pairs` capability with raw callback
+  prerequisite; Box2D2.4 and custom backends without it use ordinary raw
+  traversal. Shared native feature evaluation; after an exact matching
+  stored solver feature at nonpositive final separation, skip remaining
+  witnesses for the same root. Public raw geometry/normal/impulse remains
+  complete. The existing lazy root epoch map is reused (one uint32 per
+  configured root only when needed), no extra per-body storage; table +8B
+  on the tested 64-bit platform. No 3D or component ABI change.
+- Real primitive, edge, compound and chain native oracles compare every
+  pair to an actual full solved witness, including generation wrap in
+  the epoch map. Twin worlds exact for 300 ticks, including reuse of
+  entity generation, sensor toggle and motion: Begin 5, Persist 593,
+  End 3, 897 raw points and 905 overlap events. Both raw and pair-only
+  paths preserve positive speculative rejection and atomic overflow.
+- Identical executable, raw fallback vs pair-only, AB/BA repeated four
+  scenarios, each 100,000 dynamic bodies for 180 ticks. All raw point
+  counts, exact ordered event digests and core/ECS byte totals match.
+  Mean of two measured p50/p95 values (ms), **not game FPS**:
+
+  | Fixture | p50 raw → pair | p95 raw → pair |
+  |---|---:|---:|
+  | Edge + octagons | 99.387 → 98.732 | 161.834 → 166.754 |
+  | Chain + octagons | 103.328 → 98.753 | 185.923 → 172.788 |
+  | Compound octagons | 235.711 → 236.270 | 399.568 → 434.916 |
+  | Circles + 20k sensors | 89.287 → 93.996 | 133.480 → 175.665 |
+
+  Mixed performance: no general speedup claim. Chain improved; circle
+  and compound tails worsened on this noisy Cloud run. Investigate
+  isolated history cost before adopting more aggressive optimization.
+  Raw final points respectively 199683, 199810, 227262, 100000;
+  100000 generation-qualified final roots in each. 60Hz remains open.
+- Release Linux Werror/TLS: 83/83 core (24.98s), standalone 24/24
+  (2.47s). Actual instrumented native SDK ASan/UBSan core 83/83
+  (41.89s), standalone 24/24 (43.61s), LeakSanitizer disabled.
+  Legacy Box2D2.4/Bullet/Jolt Werror/TLS aggregate 105/105 and independent
+  physics2d CMake 21/21.
+  No owner GPU/native build, binary or push; no Windows/macOS/WAN claim.
 
 ### 27 декабря — V256: native terrain chains Box2D3
 

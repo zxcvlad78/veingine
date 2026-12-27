@@ -79,9 +79,13 @@
   geometry/ghost semantics, shape/adjacency budgets and real witnesses.
   Native loop minimum4, ray one-sided versus v2 two-sided, explicit
   representation limits (no fake compatibility fallback).
-- [ ] Box2D3: measure and optimize exact root-pair contact-history traversal
-  without reducing raw manifold fidelity; shared job budget and
-  active-world scale still need work. Stable60Hz is unproven.
+- [x] Box2D3: optional exact root-pair contact-history traversal (ABI10),
+  raw fidelity unchanged, actual native and twin-world differential, paired
+  100k results mixed. Do not equate this with a general performance gain.
+- [ ] Profile common pair-history/native capture in isolation; keep only
+  measured improvements. Shared job budget and active-world scale still
+  need work; stable60Hz is unproven. Reprioritize broader core quality after
+  this scoped comparison.
 - [ ] Jolt: расширять заявленные capabilities только реальными операциями
   (additional CCD source geometry/rotational semantics, positive outward hull margin).
   Public solid contacts/actual normal impulses are explicitly unsupported by

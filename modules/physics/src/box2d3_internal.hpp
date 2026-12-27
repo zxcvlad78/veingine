@@ -71,7 +71,7 @@ inline int root_shapes(Context &c,b2BodyId body,b2ShapeId *single,b2ShapeId **ou
     return b2Body_GetShapes(body,*out,count)==count?count:0;
 }
 // Native traversal is synchronous/non-reentrant. One lazy epoch map is
-// shared for root-level volume and sensor dedup only with multi-proxies.
+// shared for root-level volume, sensor and contact-pair dedup with multi-proxies.
 inline bool begin_seen(Context &c){
     if(!c.multi_shape_bodies)return true;
     if(!c.seen_slots){
@@ -82,10 +82,15 @@ inline bool begin_seen(Context &c){
     if(++c.seen_epoch==0){memset(c.seen_slots,0,size_t(c.capacity)*sizeof(uint32_t));c.seen_epoch=1;}
     return true;
 }
+inline bool seen(const Context &c,uint32_t slot){
+    return c.multi_shape_bodies&&c.seen_slots[slot]==c.seen_epoch;
+}
+inline void mark_seen(Context &c,uint32_t slot){
+    if(c.multi_shape_bodies)c.seen_slots[slot]=c.seen_epoch;
+}
 inline bool duplicate(Context &c,uint32_t slot){
-    if(!c.multi_shape_bodies)return false;
-    if(c.seen_slots[slot]==c.seen_epoch)return true;
-    c.seen_slots[slot]=c.seen_epoch;return false;
+    if(seen(c,slot))return true;
+    mark_seen(c,slot);return false;
 }
 b2BodyId create_native_body(Context &,uint32_t,const RigidBody2D &,const BodyState2D &,RootKind);
 void set_native_velocity(b2BodyId,Motion,const Velocity2D &);
@@ -100,6 +105,7 @@ bool reserve_sensor(Context &);
 bool reserve_contact(Context &);
 bool remove_contact(Context &,uint32_t slot);
 bool contacts(void *,BackendContactVisitor2D,void *);
+bool contact_pairs(void *,BackendContactVisitor2D,void *);
 bool remove_sensor(Context &,uint32_t slot);
 bool overlaps(void *,BackendOverlapVisitor2D,void *);
 bool raycast(void *,const Ray2D &,BackendHit2D *);

@@ -53,9 +53,10 @@ bool config_valid2(const PhysicsConfig2D &c,uint32_t capabilities){
 }
 bool physics2d_backend_valid(const Backend2D &b){
     return b.version==physics_backend2d_abi&&b.size==sizeof(Backend2D)&&
-        !(b.capabilities&~(physics2d_rays|physics2d_contacts|physics2d_loads|physics2d_sensors|physics2d_ccd|physics2d_constraints|physics2d_edges|physics2d_compound|physics2d_polygons|physics2d_chains|physics2d_sweeps|physics2d_volume_queries|physics2d_substep_solver))&&b.create&&b.destroy&&b.add&&
+        !(b.capabilities&~(physics2d_rays|physics2d_contacts|physics2d_loads|physics2d_sensors|physics2d_ccd|physics2d_constraints|physics2d_edges|physics2d_compound|physics2d_polygons|physics2d_chains|physics2d_sweeps|physics2d_volume_queries|physics2d_substep_solver|physics2d_contact_pairs))&&b.create&&b.destroy&&b.add&&
         b.remove&&b.write&&b.read&&b.step&&bool(b.capabilities&physics2d_rays)==bool(b.raycast)&&
-        bool(b.capabilities&physics2d_contacts)==bool(b.contacts)&&bool(b.capabilities&physics2d_loads)==bool(b.apply_load)&&
+        bool(b.capabilities&physics2d_contacts)==bool(b.contacts)&&
+        bool(b.capabilities&physics2d_contact_pairs)==bool(b.contact_pairs)&&(!b.contact_pairs||b.contacts)&&bool(b.capabilities&physics2d_loads)==bool(b.apply_load)&&
         bool(b.capabilities&physics2d_sensors)==bool(b.overlaps)&&bool(b.capabilities&physics2d_ccd)==bool(b.configure_ccd)&&
         bool(b.capabilities&physics2d_constraints)==bool(b.add_constraint)&&bool(b.capabilities&physics2d_constraints)==bool(b.remove_constraint)&&
         bool(b.capabilities&physics2d_compound)==bool(b.add_compound)&&bool(b.capabilities&physics2d_polygons)==bool(b.add_polygon)&&bool(b.capabilities&physics2d_chains)==bool(b.add_chain)&&bool(b.capabilities&physics2d_sweeps)==bool(b.sweep)&&bool(b.capabilities&physics2d_volume_queries)==bool(b.query_overlap);

@@ -59,7 +59,8 @@ PhysicsResult capture_pairs2(PhysicsWorld2D &w){
     if(!w.contacts&&!w.overlaps)return {};
     Capture2D contacts{&w,{w.contacts}},overlaps{&w,{w.overlaps}};
     if(w.contacts){
-        const bool ok=w.backend.contacts(w.context,capture_contact,&contacts);
+        const auto visit=w.backend.contact_pairs?w.backend.contact_pairs:w.backend.contacts;
+        const bool ok=visit(w.context,capture_contact,&contacts);
         pair_capture_clear_hash(contacts.pairs);
         if(contacts.result.status!=PhysicsStatus::ok)return contacts.result;
         if(!ok||!pair_capture_can_commit(contacts.pairs))return fault2(w);

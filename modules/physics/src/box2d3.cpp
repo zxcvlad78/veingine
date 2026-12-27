@@ -135,10 +135,10 @@ bool configure_ccd(void *opaque,uint32_t slot,bool enabled){
 Backend2D box2d3_backend(){
     Backend2D b{};
     b.version=physics_backend2d_abi;b.size=sizeof(b);
-    b.capabilities=physics2d_substep_solver|physics2d_rays|physics2d_loads|physics2d_ccd|physics2d_sweeps|physics2d_volume_queries|physics2d_sensors|physics2d_contacts|physics2d_constraints|physics2d_edges|physics2d_polygons|physics2d_compound|physics2d_chains;
+    b.capabilities=physics2d_substep_solver|physics2d_rays|physics2d_loads|physics2d_ccd|physics2d_sweeps|physics2d_volume_queries|physics2d_sensors|physics2d_contacts|physics2d_constraints|physics2d_edges|physics2d_polygons|physics2d_compound|physics2d_chains|physics2d_contact_pairs;
     b.create=create;b.destroy=destroy;b.add=box2d3_detail::add;b.add_polygon=box2d3_detail::add_polygon;b.add_compound=box2d3_detail::add_compound;b.add_chain=box2d3_detail::add_chain;b.remove=remove;b.write=write;b.read=read;b.step=step;
     b.raycast=box2d3_detail::raycast;b.apply_load=apply;b.configure_ccd=configure_ccd;
-    b.overlaps=box2d3_detail::overlaps;b.contacts=box2d3_detail::contacts;
+    b.overlaps=box2d3_detail::overlaps;b.contacts=box2d3_detail::contacts;b.contact_pairs=box2d3_detail::contact_pairs;
     b.add_constraint=box2d3_detail::add_constraint;b.remove_constraint=box2d3_detail::remove_constraint;
     b.sweep=box2d3_detail::sweep;b.query_overlap=box2d3_detail::query_overlap;
     return b;

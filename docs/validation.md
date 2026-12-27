@@ -2253,3 +2253,16 @@ Final Release TLS -Werror 83/83, instrumented ASan/UBSan 83/83;
 standalone native examples 24/24 in both; legacy Bullet/Jolt/Box2D2.4
 TLS 105/105 and standalone legacy 21/21. LSan disabled, no owner GPU
 or cross-platform runtime check.
+
+
+### V257 — actual contact-pair history
+
+Box2D3.1.1 native exact primitive/edge/compound/chain witness comparison and
+300-tick twin ECS raw-fallback/pair-only test (generation reuse, sensor
+toggle, exact event ordering and raw manifold equality). Release Werror/TLS
+83/83; independent physics2d CMake 24/24. Actual instrumented native SDK
+ASan/UBSan 83/83 + standalone 24/24 (LSan disabled). Legacy
+Box2D2.4/Bullet/Jolt Werror/TLS 105/105 + standalone 21/21. 16 actual 100k-body, 180-tick
+benchmarks in an AB/BA control, identical event digests and raw point counts.
+See PROGRESS for mixed p50/p95 data. No stable 60Hz, LSan, owner GPU or
+cross-platform validation claim.

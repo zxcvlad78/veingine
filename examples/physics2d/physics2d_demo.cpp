@@ -36,14 +36,14 @@ void configure_substeps(p::PhysicsConfig2D &config,uint32_t substeps){
     config.limits.max_angular_speed=40; // authored fixture, below native angular cap
 }
 struct Expected {e::EcsEntity body{},floor{},sensor{};float x{},y{},z{};uint32_t contacts{},overlaps{},expected_contacts{},support_mask{};};
-struct EventCounts {uint64_t begin{},persist{},end{};};
+struct EventCounts {uint64_t begin{},persist{},end{},digest{14695981039346656037ull};};
 struct Demo {
     e::EcsWorld *ecs{};p::PhysicsWorld2D *physics{};sch::Schedule *schedule{};s::Hierarchy *hierarchy{};
     a::AssetServer *assets{};a::AssetHandle chain_asset{};a::ChainImportLimits2D chain_import{};
     Expected *expected{};uint64_t *samples{},*solver{},*adapter{},*sweep_samples{},*volume_samples{},step_ns{};
     p::PhysicsVolumeHit2D *volume_hits{};
     uint32_t count{},capacity{},ticks{},sensors{},sweep_count{},volume_count{};
-    EventCounts contact_events{},overlap_events{};bool track_contacts{},compound{},events_valid{true};
+    EventCounts contact_events{},overlap_events{};bool track_contacts{},compound{},events_valid{true},event_digest{};
 };
 uint64_t solver_ns{};
 bool measured_step(void *context,float seconds){
@@ -86,6 +86,10 @@ const Expected *expected_pair(const Demo &d,e::EcsEntity a,e::EcsEntity b,bool s
 bool event(Demo &d,const p::PhysicsContactEvent2D &e,bool sensor){
     if(!expected_pair(d,e.a,e.b,sensor)){d.events_valid=false;return false;}
     auto &counts=sensor?d.overlap_events:d.contact_events;
+    if(d.event_digest){
+        const uint32_t words[]{d.count,e.a.index,e.a.generation,e.b.index,e.b.generation,uint32_t(e.phase)};
+        for(const auto word:words){counts.digest^=word;counts.digest*=1099511628211ull;}
+    }
     switch(e.phase){case p::ContactPhase::begin:++counts.begin;break;case p::ContactPhase::persist:++counts.persist;break;
     case p::ContactPhase::end:++counts.end;break;}
     return true;
@@ -307,7 +311,7 @@ int grid_queries(uint32_t side,uint32_t probes,bool volume,uint32_t substeps){
 
 }
 int main(int argc,char **argv){
-    uint32_t bodies=64,ticks=180,sensor_stride=0,ccd_stride=0,polygon_stride=0,sweep_probes=0,long_chain_segments=0,diagonal_side=0,volume_probes=0,substeps=0;bool profile=false,track_contacts=false,joints=false,compound=false,polygon_reorder=false,chain_floor=false,edge_floor=false,volume_bench=false;
+    uint32_t bodies=64,ticks=180,sensor_stride=0,ccd_stride=0,polygon_stride=0,sweep_probes=0,long_chain_segments=0,diagonal_side=0,volume_probes=0,substeps=0;bool profile=false,track_contacts=false,joints=false,compound=false,polygon_reorder=false,chain_floor=false,edge_floor=false,volume_bench=false,raw_history=false,event_digest=false;
     for(int i=1;i<argc;++i){
         if(!strcmp(argv[i],"--bodies")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&bodies)||!bodies)return 2;}
         else if(!strcmp(argv[i],"--ticks")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],1000,&ticks)||ticks<180)return 2;}
@@ -327,6 +331,8 @@ int main(int argc,char **argv){
         else if(!strcmp(argv[i],"--chain-floor"))chain_floor=true;
         else if(!strcmp(argv[i],"--edge-floor"))edge_floor=true;
         else if(!strcmp(argv[i],"--contact-events"))track_contacts=true;
+        else if(!strcmp(argv[i],"--raw-history"))raw_history=true;
+        else if(!strcmp(argv[i],"--event-digest"))event_digest=true;
         else if(!strcmp(argv[i],"--profile-solver"))profile=true;else return 2;
     }
     const auto capabilities=selected_backend().capabilities;
@@ -356,7 +362,7 @@ int main(int argc,char **argv){
     const float spacing=compound?3.f:2.f;
     constexpr float lane=6,spawn_height=3,layer=7,child_offset=.6f;
     const float extent=float(columns)*spacing*.5f+1;
-    Demo d{};d.capacity=total;d.step_ns=16666667;d.ticks=ticks;d.sensors=sensors;d.track_contacts=track_contacts;d.compound=compound;d.sweep_count=sweep_probes;d.volume_count=volume_probes;
+    Demo d{};d.capacity=total;d.step_ns=16666667;d.ticks=ticks;d.sensors=sensors;d.track_contacts=track_contacts;d.event_digest=event_digest;d.compound=compound;d.sweep_count=sweep_probes;d.volume_count=volume_probes;
     d.ecs=e::ecs_create({total,s::scene_component_count+p::physics_component_count,24});d.hierarchy=s::hierarchy_create(total);
     d.expected=static_cast<Expected *>(calloc(total,sizeof(Expected)));d.samples=static_cast<uint64_t *>(calloc(ticks,sizeof(uint64_t)));
     if(sweep_probes)d.sweep_samples=static_cast<uint64_t *>(calloc(sweep_probes,sizeof(uint64_t)));
@@ -380,7 +386,7 @@ int main(int argc,char **argv){
         }
         if(joints){config.max_constraints=bodies;config.max_constraint_anchor=2;config.max_constraint_length=2;config.max_constraint_angle=4;}
         configure_substeps(config,substeps);
-        auto backend=selected_backend();if(profile)backend.step=measured_step;
+        auto backend=selected_backend();if(raw_history){backend.capabilities&=~p::physics2d_contact_pairs;backend.contact_pairs=nullptr;}if(profile)backend.step=measured_step;
         d.physics=p::physics2d_create(d.ecs,scene,ids,config,backend);if(!d.physics)break;
         const p::RigidBody2D ground{p::Motion2D::static_body,0,.7f,0,0,0,1,1};
         // Filter sensor regions from other static scenery in both solvers;
@@ -551,6 +557,7 @@ int main(int argc,char **argv){
             sensors,overlaps.contacts,(unsigned long long)d.contact_events.begin,(unsigned long long)d.contact_events.persist,
             (unsigned long long)d.contact_events.end,(unsigned long long)d.overlap_events.begin,
             (unsigned long long)d.overlap_events.persist,(unsigned long long)d.overlap_events.end);
+        if(event_digest)printf("Event digest: contact=%016llx overlap=%016llx\n",(unsigned long long)d.contact_events.digest,(unsigned long long)d.overlap_events.digest);
         if(native_contacts)printf("Physics2D demo: dynamic=%u floors=%u ticks=%u floor_contacts=%u verified=%u core_bytes=%zu ECS_allocated_bytes=%zu fixed_step_p50_us=%.2f p95_us=%.2f\n",
             bodies,rows,ticks,c.contacts,checked,stats.core_allocated_bytes,e::ecs_stats(d.ecs).allocated_bytes,percentile(d.samples,ticks,50),percentile(d.samples,ticks,95));
         else printf("Physics2D substeps=%u: dynamic=%u floors=%u ticks=%u floor_contacts=unsupported supporting_rays=%u verified=%u core_bytes=%zu ECS_allocated_bytes=%zu fixed_step_p50_us=%.2f p95_us=%.2f max_us=%.2f max_x_error=%.6f max_y_error=%.6f max_speed=%.6f\n",

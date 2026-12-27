@@ -48,11 +48,11 @@ using BackendContactVisitor2D=bool (*)(void *,const BackendContact2D &);
 // A real sensor pair, no fictitious manifold, normal, or impulse.
 using BackendOverlap2D=BackendOverlap;
 using BackendOverlapVisitor2D=BackendOverlapVisitor;
-inline constexpr uint32_t physics2d_rays=1u,physics2d_contacts=2u,physics2d_loads=4u,physics2d_sensors=8u,physics2d_ccd=16u,physics2d_constraints=32u,physics2d_edges=64u,physics2d_compound=128u,physics2d_polygons=256u,physics2d_chains=512u,physics2d_sweeps=1024u,physics2d_volume_queries=2048u,physics2d_substep_solver=4096u;
+inline constexpr uint32_t physics2d_rays=1u,physics2d_contacts=2u,physics2d_loads=4u,physics2d_sensors=8u,physics2d_ccd=16u,physics2d_constraints=32u,physics2d_edges=64u,physics2d_compound=128u,physics2d_polygons=256u,physics2d_chains=512u,physics2d_sweeps=1024u,physics2d_volume_queries=2048u,physics2d_substep_solver=4096u,physics2d_contact_pairs=8192u;
 // Exact authored field changes: unselected fields remain native-owned.
 // Velocity-only edits never reset an unwrapped native rotation.
 inline constexpr uint32_t physics2d_write_position=1u,physics2d_write_rotation=2u,physics2d_write_velocity=4u;
-inline constexpr uint32_t physics_backend2d_abi=9;
+inline constexpr uint32_t physics_backend2d_abi=10;
 // Trusted synchronous in-process native solver. No ECS handles cross the ABI.
 // Failure must leave a destroyable context. No callbacks may reenter ECS.
 struct Backend2D {
@@ -79,6 +79,8 @@ struct Backend2D {
     bool (*add_chain)(void *,uint32_t,const RigidBody2D &,const BodyState2D &,const assets::ChainData2D &){};
     bool (*sweep)(void *,const Sweep2D &,uint32_t ignored_slot,BackendHit2D *){};
     bool (*query_overlap)(void *,const OverlapQuery2D &,uint32_t ignored_slot,BackendVolumeVisitor2D,void *){};
+    // Optional one actual solved witness per root pair; raw contacts remain complete.
+    bool (*contact_pairs)(void *,BackendContactVisitor2D,void *){};
 };
 bool physics2d_backend_valid(const Backend2D &);
 } // namespace veingine::physics

@@ -1,4 +1,5 @@
 #include "fixture2d.hpp"
+#include "native_contact_pairs.hpp"
 #include "veingine/physics/box2d3.hpp"
 #if defined(VEINGINE_PHYSICS_HAS_BOX2D3)
 #include "../src/box2d3_internal.hpp"
@@ -349,6 +350,7 @@ void native_chain_contact_oracle(bool slope=false){
             }
         }
         check(backend.contacts(w,exact_contact,&expected)&&expected.matched==expected.count,"all real chain feature witnesses exactly matched");
+        verify_native_pairs(backend,w,expected.values,expected.count);
     }
     check(circles&&polygons&&(!slope||sloped_features),"actual chain/circle and chain/polygon contacts observed, including slope");
     printf("Box2D3 chain native oracle slope=%d: %u circle and %u polygon exact witnesses, %u sloped features, %u positive excluded, %u unmatched excluded\n",int(slope),circles,polygons,sloped_features,positive,unmatched);

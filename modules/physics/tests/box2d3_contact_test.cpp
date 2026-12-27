@@ -1,4 +1,5 @@
 #include "fixture2d.hpp"
+#include "native_contact_pairs.hpp"
 #include "veingine/physics/box2d3.hpp"
 #include "../src/box2d3_internal.hpp"
 
@@ -90,6 +91,7 @@ void actual_native_oracle(bool edge=false,bool below=false){
             }
         }
         check(backend.contacts(opaque,compare,&expected)&&expected.matched==expected.count,"all native contact feature witnesses exactly matched");
+        verify_native_pairs(backend,opaque,expected.points,expected.count);
         total+=expected.count;
     }
     check(context.contact_tracking&&context.contact_count==3&&context.contact_capacity==3&&
@@ -141,6 +143,8 @@ void compound_oracle(){
             }
         }
         check(backend.contacts(w,compare,&expected)&&expected.matched==expected.count,"all real compound shape-pair witnesses once");
+        if(tick==60)c.seen_epoch=UINT32_MAX;
+        verify_native_pairs(backend,w,expected.points,expected.count);
         total+=expected.count;
     }
     check(total&&dynamic&&max_adjacency>roots-1&&c.contact_hit_capacity>=max_adjacency,"actual compound adjacency exceeds root count");
@@ -185,11 +189,65 @@ void actual_ecs_contacts(){
     check(!raw(w).count&&events(w).end==1&&e::ecs_alive(f.ecs,gap),"no fabricated contact for sensor");
     p::physics2d_destroy(w);e::ecs_destroy(f.ecs);
 }
-void speculative_and_capacity(){
+void compare_events(const Events &a,const Events &b){
+    check(a.count==b.count,"twin event count");
+    for(uint32_t i=0;i<a.count;++i)
+        check(a.values[i].a==b.values[i].a&&a.values[i].b==b.values[i].b&&a.values[i].phase==b.values[i].phase,"exact ordered generation-qualified event");
+}
+void twin_history(){
+    Fixture f[2]{fixture(),fixture()};
+    p::PhysicsWorld2D *w[2]{};
+    e::EcsEntity floor[2]{},mover[2]{};
+    auto cfg=config2_v3(4);cfg.max_contact_pairs=8;cfg.max_overlap_pairs=8;
+    for(uint32_t i=0;i<2;++i){
+        floor[i]=spawn2(f[i],body(p::Motion2D::static_body),rectangle({5,.5f}),{0,-.5f});
+        mover[i]=spawn2(f[i],body(p::Motion2D::dynamic_body),rectangle({.5f,.5f}),{0,.45f});
+        spawn2(f[i],body(p::Motion2D::dynamic_body),circle(.4f),{2,.35f});
+        auto sensor=spawn2(f[i],body(p::Motion2D::static_body),rectangle({4,2}),{0,1});
+        check(e::ecs_add(f[i].ecs,sensor,f[i].ids.sensor2d,nullptr)==e::ECS_OK,"twin sensor");
+        auto backend=p::box2d3_backend();
+        if(i){backend.capabilities&=~p::physics2d_contact_pairs;backend.contact_pairs=nullptr;}
+        w[i]=p::physics2d_create(f[i].ecs,f[i].scene,f[i].ids,cfg,backend);check(w[i],"twin world");
+    }
+    uint32_t begin=0,persist=0,end=0,raw_count=0,overlap_count=0;
+    for(uint32_t tick=0;tick<300;++tick){
+        for(uint32_t i=0;i<2;++i){
+            if(tick==70){
+                const auto old=mover[i];check(e::ecs_despawn(f[i].ecs,old)==e::ECS_OK,"twin despawn");
+                mover[i]=spawn2(f[i],body(p::Motion2D::dynamic_body),rectangle({.5f,.5f}),{0,.45f});
+                check(mover[i].index==old.index&&mover[i].generation!=old.generation,"twin generation reuse");
+            }
+            if(tick==140)check(e::ecs_add(f[i].ecs,floor[i],f[i].ids.sensor2d,nullptr)==e::ECS_OK,"twin floor becomes sensor");
+            if(tick==141)check(e::ecs_remove(f[i].ecs,floor[i],f[i].ids.sensor2d)==e::ECS_OK,"twin floor becomes solid");
+            steps2(w[i],1);
+        }
+        const auto a=events(w[0]),b=events(w[1]);compare_events(a,b);
+        begin+=a.begin;persist+=a.persist;end+=a.end;
+        Events overlaps[2]{};
+        for(uint32_t i=0;i<2;++i)check(p::physics2d_visit_overlap_events(w[i],record_event,&overlaps[i]).status==p::PhysicsStatus::ok,"twin overlap events");
+        compare_events(overlaps[0],overlaps[1]);overlap_count+=overlaps[0].count;
+        const auto x=raw(w[0]),y=raw(w[1]);check(x.count==y.count,"twin raw count");raw_count+=x.count;
+        for(uint32_t j=0;j<x.count;++j){
+            const auto &u=x.contacts[j],&v=y.contacts[j];
+            check(u.a==v.a&&u.b==v.b&&u.point.x==v.point.x&&u.point.y==v.point.y&&
+                u.normal_a_to_b.x==v.normal_a_to_b.x&&u.normal_a_to_b.y==v.normal_a_to_b.y&&
+                u.separation==v.separation&&u.normal_impulse==v.normal_impulse,"twin raw feature exactly equal");
+        }
+        const auto t0=pose(f[0],mover[0]),t1=pose(f[1],mover[1]);
+        const auto v0=velocity2(f[0],mover[0]),v1=velocity2(f[1],mover[1]);
+        check(t0.translation.x==t1.translation.x&&t0.translation.y==t1.translation.y&&v0.linear.x==v1.linear.x&&v0.linear.y==v1.linear.y&&v0.angular==v1.angular,"twin motion equal");
+    }
+    check(begin&&persist&&end&&raw_count&&overlap_count,"twin real event coverage");
+    printf("Pair history twin: begin=%u persist=%u end=%u raw=%u overlaps=%u\n",begin,persist,end,raw_count,overlap_count);
+    for(uint32_t i=0;i<2;++i){p::physics2d_destroy(w[i]);e::ecs_destroy(f[i].ecs);}
+}
+void speculative_and_capacity(bool fallback){
+    auto backend=p::box2d3_backend();
+    if(fallback){backend.capabilities&=~p::physics2d_contact_pairs;backend.contact_pairs=nullptr;}
     auto f=fixture();auto cfg=config2_v3(2);cfg.gravity={};cfg.max_contact_pairs=1;
     spawn2(f,body(p::Motion2D::static_body),rectangle({4,.5f}),{0,-.5f});
     spawn2(f,body(p::Motion2D::dynamic_body),circle(.5f),{0,.502f});
-    auto *w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,p::box2d3_backend());check(w,"speculative positive gap");
+    auto *w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,backend);check(w,"speculative positive gap");
     steps2(w,1);check(!raw(w).count&&!events(w).count,"positive speculative point not a solved penetration");
     p::physics2d_destroy(w);e::ecs_destroy(f.ecs);
     f=fixture();cfg=config2_v3(3);cfg.max_contact_pairs=1;
@@ -197,7 +255,7 @@ void speculative_and_capacity(){
     const auto b=spawn2(f,body(p::Motion2D::dynamic_body),circle(.5f),{-2,.45f});
     spawn2(f,body(p::Motion2D::dynamic_body),circle(.5f),{2,.45f});
     p::Load2D load{};load.impulse={.1f,0};check(e::ecs_add(f.ecs,b,f.ids.load2d,&load)==e::ECS_OK,"pending authored load");
-    w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,p::box2d3_backend());check(w,"bounded contact history");
+    w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,backend);check(w,"bounded contact history");
     const auto before=pose(f,b);const auto result=p::physics2d_step(w);const auto stats=p::physics2d_stats(w);
     const auto *pending=static_cast<const p::Load2D *>(e::ecs_get_const(f.ecs,b,f.ids.load2d));
     check(result.status==p::PhysicsStatus::contact_capacity&&stats.faulted&&!stats.contact_step&&!stats.contact_pairs&&
@@ -205,4 +263,4 @@ void speculative_and_capacity(){
     p::physics2d_destroy(w);e::ecs_destroy(f.ecs);
 }
 }
-int main(){actual_native_oracle();actual_native_oracle(true,false);actual_native_oracle(true,true);compound_oracle();actual_ecs_contacts();speculative_and_capacity();puts("Box2D3 contact feature semantics PASS");}
+int main(){actual_native_oracle();actual_native_oracle(true,false);actual_native_oracle(true,true);compound_oracle();actual_ecs_contacts();twin_history();speculative_and_capacity(false);speculative_and_capacity(true);puts("Box2D3 contact feature semantics PASS");}

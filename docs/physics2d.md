@@ -4,10 +4,10 @@ The physics module has a separate planar rigid-body contract and an actual
 Box2D **2.4.x** backend and an optional **3.1.1** backend. Neither is
 a constrained Bullet 3D scene, a hand-written AABB collision substitute, or
 automatically enabled in Veinbash. Default engine/game configuration remains
-unchanged. The versioned in-process `Backend2D` ABI 9 table explicitly
+unchanged. The versioned in-process `Backend2D` ABI 10 table explicitly
 distinguishes legacy iterations from native substeps.
 
-**Backend status:** Box2D 2.4.x (Backend2D ABI 9) implements the
+**Backend status:** Box2D 2.4.x (Backend2D ABI 10) implements the
 independent planar solver with the full capability set described below. Box2D 3.1.1 supports a smaller [verified set](#optional-box2d-311-backend). Bullet and [Jolt](physics-jolt.md) are separate optional 3D backends; neither
 replaces this 2D implementation.
 
@@ -471,7 +471,7 @@ counting-scatter/sorted child order, staged/active ownership, and scratch
 allocation. Validate each exact parent/root once per staged group (edge motion remains checked where needed), then reuse its existing hash bucket; no repeated string/parent lookup per sibling or extra per-body group data. The actual native compound
 capability is `physics2d_compound` (synchronous borrowed
 `BackendCompoundChild2D` descriptors); `physics2d_edges` is separate and
-required for edge shapes. ABI 3 introduced joints, ABI 4 introduced edges/compounds; ABI 5 introduced polygons, ABI 6 terrain chains, ABI 7 sweeps; ABI 8 added volume queries; ABI 9 adds explicit native substeps to the config and is version-checked.
+required for edge shapes. ABI 3 introduced joints, ABI 4 introduced edges/compounds; ABI 5 introduced polygons, ABI 6 terrain chains, ABI 7 sweeps; ABI 8 added volume queries; ABI 9 adds explicit native substeps to the config; ABI 10 appends optional contact-pair traversal. The table is version-checked.
 Canonical child order and exact authored geometry comparison avoid root
 recreation when the sparse pool order changes. Real edit, removal or
 reparent retires existing native joints before body/fixture destruction,
@@ -1024,3 +1024,18 @@ not just headline speeds. Upstream [Box2D 2.4.1 dynamics manual](https://github.
 [native contact update](https://github.com/erincatto/box2d/blob/v2.4.1/src/dynamics/b2_contact.cpp),
 [native world step](https://github.com/erincatto/box2d/blob/v2.4.1/src/dynamics/b2_world.cpp),
 [MIT license](https://github.com/erincatto/box2d/blob/v2.4.1/LICENSE).
+
+
+### Pair-only contact history (ABI 10)
+
+Backends may advertise `physics2d_contact_pairs` and supply the synchronous
+`contact_pairs` callback alongside the full `contacts` callback. History
+captures one genuine final-pose, nonpositive, solved feature per root pair.
+The public raw contact visitor still emits all actual feature witnesses.
+When the capability is absent, history uses the raw contact traversal.
+The Box2D 3 adapter shares native traversal and final geometry with raw
+contacts; in multi-fixture worlds, a lazy root epoch map is reused by
+contacts, sensor and volume queries. Only after a real stored feature is
+found does traversal skip remaining shape witnesses for that root pair.
+This is not a full integrity audit of skipped trusted SDK geometry.
+The optional table entry adds one pointer; no per-body duplicated storage.
