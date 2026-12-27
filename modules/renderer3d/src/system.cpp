@@ -1,5 +1,6 @@
 #include "veingine/renderer3d/system.hpp"
 #include "render_resources.hpp"
+#include "depth_order.hpp"
 #include "lit_pass.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/query.hpp"
@@ -355,6 +356,18 @@ bool collect_mesh(RenderScratch *r, const MeshRenderer &m, const scene::Matrix4 
     memcpy(r->mesh_instances[slot].transform, mat.values, sizeof(mat.values));
     return true;
 }
+void sort_transparent_keys(RenderScratch *r,uint32_t begin){
+    const uint32_t count=r->max-begin;
+    if(count<2)return;
+    // Existing upload staging: full depth array, compact sortable keys and
+    // two permutations. All sorting ends before staging reuse by uploads.
+    static_assert(sizeof(Instance3D)>=sizeof(double)+sizeof(uint64_t)+2*sizeof(uint32_t));
+    static_assert(sizeof(double)%alignof(uint64_t)==0);
+    const auto *depths=static_cast<const double *>(r->batch)+begin;
+    auto *keys=reinterpret_cast<uint64_t *>(static_cast<unsigned char *>(r->batch)+size_t(r->max)*sizeof(double));
+    auto *scratch=reinterpret_cast<uint32_t *>(keys+count);
+    detail::sort_depth_tail(r->meshes+begin,depths,count,keys,scratch);
+}
 bool draw_collected(RenderScratch *r,uint32_t opaque_count,uint32_t transparent_begin,detail::MaterialCache &material_cache,
                     const Matrix4 &vp, Vec3 eye, const DirectionalLightParams &lighting,
                     const LitProgram &program, const DirectionalShadow *shadow,
@@ -362,15 +375,7 @@ bool draw_collected(RenderScratch *r,uint32_t opaque_count,uint32_t transparent_
     const bool sorted = algorithm::group_sort(
         r->meshes, opaque_count, [](const MeshKey &a, const MeshKey &b) { return compare(a, b); });
     const uint32_t transparent_count=r->max-transparent_begin;
-    auto *transparent=r->meshes+transparent_begin;
-    if(transparent_count>1){
-        const auto *depths=static_cast<const double *>(r->batch);
-        algorithm::group_sort(transparent,transparent_count,[depths](const MeshKey &a,const MeshKey &b){
-            if(depths[a.index]!=depths[b.index])return compare_value(depths[b.index],depths[a.index]);
-            // High slot IDs were extracted first; deterministic ties within the pass.
-            return compare_value(b.index,a.index);
-        });
-    }
+    sort_transparent_keys(r,transparent_begin);
     scene::Matrix4 identity{};
     scene::transform_matrix(scene::Transform{}, &identity);
     const float camera_position[]{eye.x, eye.y, eye.z};

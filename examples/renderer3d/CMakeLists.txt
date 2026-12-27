@@ -29,6 +29,8 @@ if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS) AND VE
     add_test(NAME veingine_ecs_scene3d_transparent COMMAND veingine_ecs_scene3d --instances 1024 --frames 10 --size 256 --materials 8 --alpha-blend)
     add_test(NAME veingine_ecs_scene3d_transparent_shared COMMAND veingine_ecs_scene3d --instances 1024 --frames 10 --size 256 --materials 1 --alpha-blend)
     add_test(NAME veingine_ecs_scene3d_transparent_runs COMMAND veingine_ecs_scene3d --instances 1024 --frames 10 --size 256 --materials 8 --material-run 16 --alpha-blend)
+    add_test(NAME veingine_ecs_scene3d_transparent_depth COMMAND veingine_ecs_scene3d --instances 1024 --frames 5 --size 256 --materials 1 --depth-layers 64 --alpha-blend)
+    add_test(NAME veingine_ecs_scene3d_transparent_overlap COMMAND veingine_ecs_scene3d --instances 1024 --frames 5 --size 256 --materials 1 --depth-layers 64 --depth-overlap 8 --alpha-blend)
     add_test(NAME veingine_ecs_scene3d_pbr_collision COMMAND veingine_ecs_scene3d --instances 1024 --frames 10 --size 256 --materials 8 --cache-entries 2)
     add_test(NAME veingine_ecs_scene3d_mixed COMMAND veingine_ecs_scene3d --instances 1024 --frames 10 --size 256 --variants 8 --legacy-texture)
     add_test(NAME veingine_ecs_scene3d_mixed_shadow COMMAND veingine_ecs_scene3d --instances 1024 --frames 10 --size 256 --variants 8 --legacy-texture --shadow)
@@ -37,7 +39,7 @@ if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS) AND VE
     add_test(NAME veingine_ecs_scene3d_atlas_two COMMAND veingine_ecs_scene3d --instances 1024 --visible 100 --variants 8 --legacy-texture --mixed-pose --shadow --cascades 2 --frames 10 --size 256)
     add_test(NAME veingine_ecs_scene3d_atlas_four COMMAND veingine_ecs_scene3d --instances 1024 --visible 100 --variants 8 --legacy-texture --mixed-pose --shadow --cascades 4 --frames 10 --size 256)
     set_tests_properties(veingine_ecs_scene3d_atlas_two veingine_ecs_scene3d_atlas_four PROPERTIES TIMEOUT 20)
-    set_tests_properties(veingine_ecs_scene3d_culling veingine_ecs_scene3d_culling_shadow veingine_ecs_scene3d_mixed_shadow veingine_ecs_scene3d_mixed veingine_ecs_scene3d veingine_ecs_scene3d_uniform veingine_ecs_scene3d_pbr veingine_ecs_scene3d_pbr_collision veingine_ecs_scene3d_transparent veingine_ecs_scene3d_transparent_shared veingine_ecs_scene3d_transparent_runs PROPERTIES TIMEOUT 20)
+    set_tests_properties(veingine_ecs_scene3d_culling veingine_ecs_scene3d_culling_shadow veingine_ecs_scene3d_mixed_shadow veingine_ecs_scene3d_mixed veingine_ecs_scene3d veingine_ecs_scene3d_uniform veingine_ecs_scene3d_pbr veingine_ecs_scene3d_pbr_collision veingine_ecs_scene3d_transparent veingine_ecs_scene3d_transparent_shared veingine_ecs_scene3d_transparent_runs veingine_ecs_scene3d_transparent_depth veingine_ecs_scene3d_transparent_overlap PROPERTIES TIMEOUT 20)
 endif()
 
 # Independent actual authored level-to-native-render integration fixture.

@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V210 — order-preserving transparent instancing (27.12.2026). Ранее записанные
+Текущий проверенный срез: V211 — compact stable transparent depth ordering (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -26,6 +26,62 @@
 - Последний verified build: 97/97 CPU, 97/97 ASan/UBSan с actual .NET;
   16/16 Veinbash transport tests (TCP/TLS, 8/16/32 seats),
   3/3 реальный SDL/Mesa GL. Видеокарта владельца и текущий бинарник не затронуты.
+
+### 27 декабря — V211: stable compact transparent depth ordering
+
+- V210 one draw for 100k homogeneous transparent objects still spent time
+  sorting whole MeshKeys by depth/extraction tie. Physical transparent tail
+  starts in reverse extraction order. V211 first detects an already ordered
+  extraction (including all identical depths), reverses in place; otherwise
+  stable-sort compact source indices, then apply one inverse permutation by
+  source-to-destination cycles (at most count-1 whole-record swaps). No new
+  allocation or per-entity state. Existing upload scratch fits full double
+  depth array, uint64 sortable keys and two uint32 permutations (<=24 B per
+  visible slot); sorting completes before transform/appearance/skin uploads.
+- Private shared `depth_order.hpp` uses stable LSD byte distribution on finite
+  binary64 depth, descending unsigned representation with signed-zero
+  canonicalization, skip uniform bytes, ties remain extraction order. Native
+  value model + actual +/-1 bit representation checked; other layouts use
+  exact finite comparison fallback. Input depths never modified. Opaque keys,
+  sorted adjacency batching, alpha state, shared materials and skin pose
+  streams unchanged. Not per-triangle/OIT sorting.
+- Alternatives measured rather than retained: reverse-tail-only, compact
+  comparison indices, and hybrid fast-path/indices. Five paired actual 100k
+  software GL processes (5 warmup/12 measured), equal submit p50 baseline
+  91.481ms vs reverse66.781/index70.725/hybrid69.032; depth64
+  88.153 vs87.737/84.758/84.542; requested100k depth layers
+  87.680 vs90.763/87.933/86.766. Radix vs hybrid paired follow-up:
+  equal69.411 vs68.828 (essentially comparable), depth64 75.246 vs85.523,
+  requested100k depth layers76.512 vs86.214ms. Measured diverse-depth
+  improvement justified retaining radix + ordered fast path; other prototypes
+  not shipped. Existing draw/scratch counts unchanged.
+- Final production helper five paired pinned two-core processes, actual 100000
+  transparent visible meshes and one draw, 5 warmup/15 measured frames.
+  Median submit p50/p95 then complete p50/p95 (ms) V210→V211:
+  equal88.281/96.495→69.768/80.907, complete89.768/100.137→71.709/82.655;
+  depth64 85.970/102.347→73.711/94.669, complete92.643/109.872→78.235/96.790;
+  requested100000 layers87.725/108.183→72.910/85.621,
+  complete96.765/116.889→80.802/93.312. Submit medians -21.0/-14.3/-16.9%.
+  Same scratch20800200B, 100000 visible, one draw, 19404 covered pixels.
+  Actual 100000 depth-layer objects with 8 overlaps per screen cell exceed
+  60Hz on Mesa; exact one draw, 19090 covered pixels, scratch20800200B.
+  No general gameplay FPS or owner GPU claim.
+- Deterministic reference `qsort` verifies 3,220,290 complete records across
+  empty/singleton/small/100003 rows, finite extreme signed depths, signed zero,
+  subnormal values, repeated/random/monotonic groups, exact payload permutation,
+  unchanged depth storage, guard canaries around key/index/record scratch.
+  Actual scene diagnostic depth layers and overlaps, five full RGBA captures
+  equal1024/depth64/overlap10k/depth100k/overlap100k byte-identical to V210;
+  existing rigid/skinned sorted reference and alpha state checks preserved.
+  Werror CPU 97/97 (18.37s), ASan/UBSan 97/97 (25.10s), actual
+  SDL/Mesa raster 39/39 (5.99s), GPU sanitizer 9/9 (5.04s; LSan
+  disabled), eight ordinary render captures exact, forced GL3.3 ARB
+  and shared six captures exact. Transport16/16 (46.09s), game SDL/GL3/3
+  (0.27s), 11 skin RGBA exact, menu21/614400 and game51/1024000
+  RGB pixels differ. Actual 9 timber/27.70s, cap60, 121 starts minimum
+  549.713ms software GL. Dedicated60 ticks2405 entities/dropped0.
+  No owner GPU/binary replacement, WAN or actual Windows/macOS claim.
+  Next pivot to developer SDK install/export and remaining core roadmap.
 
 ### 27 декабря — V210: adjacent transparent instancing without reordering
 

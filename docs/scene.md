@@ -731,8 +731,14 @@ The ECS draw extracts opaque/masked keys at the front of the existing scratch
 array and blended keys at its tail. It first sorts opaque batch keys exactly
 as before, then orders the tail back-to-front using camera clip W at each
 transformed mesh bounds center (origin if unbounded). Equal depths follow
-extraction order. Both ranges sort before reusing upload staging, so transparent
-sort depths need no extra allocation. Adjacent equivalent draw keys only may
+extraction order. The physical tail begins in reverse extraction order; if it
+is already depth-ordered, reverse once. Otherwise use stable LSD byte sorting
+of compact source indices on exact finite binary64 keys (signed zeros canonical,
+uniform bytes skipped); non-native layout uses exact comparison with slot ties.
+Apply one source-to-destination permutation to whole records after sorting.
+Both ranges sort before reusing upload staging; depth, sortable keys and two
+index arrays fit within existing staging (at most 24 bytes per visible slot),
+so transparent depth ordering adds no allocation. Adjacent equivalent draw keys only may
 share an instanced draw: transforms, per-instance tint/team and skin pose are
 uploaded in the already sorted order. No regrouping across an intervening
 material. OpenGL instancing is semantically ordered ([OpenGL 3.3 core spec](https://registry.khronos.org/OpenGL/specs/gl/glspec33.core.pdf));

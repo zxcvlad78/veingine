@@ -47,7 +47,7 @@ bool spawn(e::EcsWorld *w,const s::SceneComponents &scene,e::EcsComponent compon
 }
 int main(int argc,char **argv){
     uint32_t count=4096,frames=30,side=512,material_count=0,cache_entries=0,variant_count=1,visible_count=0,cascade_count=1;
-    uint32_t material_run=1;bool run_explicit=false;
+    uint32_t material_run=1,depth_layers=1,depth_overlap=1;bool run_explicit=false,depth_explicit=false,overlap_explicit=false;
     const char *capture=nullptr;bool uniform=false,legacy_texture=false,cache_explicit=false,shadow_mode=false,depth_capture=false,visible_explicit=false,mixed_pose=false,profile_culling=false,alpha_blend=false;
     for(int i=1;i<argc;++i){
         if(!strcmp(argv[i],"--uniform"))uniform=true;
@@ -64,6 +64,8 @@ int main(int argc,char **argv){
             visible_explicit=true;
         }
         else if(!strcmp(argv[i],"--variants")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&variant_count))return 2;}
+        else if(!strcmp(argv[i],"--depth-overlap")&&i+1<argc&&!overlap_explicit){if(!ex::bounded_decimal(argv[++i],100000,&depth_overlap)||depth_overlap<2)return 2;overlap_explicit=true;}
+        else if(!strcmp(argv[i],"--depth-layers")&&i+1<argc&&!depth_explicit){if(!ex::bounded_decimal(argv[++i],100000,&depth_layers)||depth_layers<2)return 2;depth_explicit=true;}
         else if(!strcmp(argv[i],"--material-run")&&i+1<argc&&!run_explicit){if(!ex::bounded_decimal(argv[++i],100000,&material_run)||!material_run)return 2;run_explicit=true;}
         else if(!strcmp(argv[i],"--materials")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&material_count))return 2;}
         else if(!strcmp(argv[i],"--cache-entries")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&cache_entries))return 2;cache_explicit=true;}
@@ -77,7 +79,7 @@ int main(int argc,char **argv){
     if(!visible_count||visible_count>count||variant_count>visible_count||material_count>visible_count)return 2;
     if((capture&&depth_capture!=shadow_mode)||!count||!frames||!side||!variant_count||variant_count>count||
        (variant_count>1&&material_count)||material_count>count||(material_count&&(legacy_texture||shadow_mode))||
-       (cache_explicit&&!material_count)||(profile_culling&&material_count)||(alpha_blend&&!material_count)||(run_explicit&&(!alpha_blend||mixed_pose||uint64_t(material_run)*material_count>visible_count))||
+       (cache_explicit&&!material_count)||(profile_culling&&material_count)||(alpha_blend&&!material_count)||(depth_explicit&&(!alpha_blend||mixed_pose||depth_layers>visible_count||material_count!=1))||(overlap_explicit&&(!depth_explicit||depth_overlap>visible_count))||(run_explicit&&(!alpha_blend||mixed_pose||uint64_t(material_run)*material_count>visible_count))||
        (cascade_count>1&&(!shadow_mode||profile_culling||visible_count<cascade_count)))return 2;
     if(!cache_explicit)cache_entries=material_count;
     p::Window window{};p::WindowError we{};g::RenderError error{};
@@ -167,7 +169,8 @@ int main(int argc,char **argv){
         if(!spawn(world,scene,ids.camera,&camera_value,{0,0,3},&camera)||
            !spawn(world,scene,ids.light,&light,{0,0,0},&sun))break;
         failure="bulk spawn and hierarchy";
-        const uint32_t width=uint32_t(ceil(sqrt(double(visible_count))));const float spacing=2.8f/width;
+        const uint32_t projected_cells=(visible_count+depth_overlap-1)/depth_overlap;
+        const uint32_t width=uint32_t(ceil(sqrt(double(projected_cells))));const float spacing=2.8f/width;
         r::MeshRenderer appearance{};appearance.mesh=meshes[0];
         const void *values[]{&appearance};
         if(e::ecs_spawn_many_values(world,{&ids.mesh,1},values,count,entities)!=e::ECS_OK)break;
@@ -175,8 +178,19 @@ int main(int argc,char **argv){
         for(uint32_t i=0;i<count;++i){
             s::Transform transform{};
             const uint32_t cell=i%visible_count;
-            transform.translation={(float(cell%width)+.5f)*spacing-1.4f,(float(cell/width)+.5f)*spacing-1.4f,0};
+            const uint32_t projected_cell=cell/depth_overlap;
+            transform.translation={(float(projected_cell%width)+.5f)*spacing-1.4f,(float(projected_cell/width)+.5f)*spacing-1.4f,0};
             transform.scale={spacing*.9f,spacing*.9f,1};
+            // Diagnostic depth distribution: retain projected grid footprint
+            // so the workload changes sorting pressure, not drawn pixel area.
+            if(depth_explicit){
+                uint32_t hash=cell;hash^=hash>>16;hash*=0x7feb352du;hash^=hash>>15;hash*=0x846ca68bu;hash^=hash>>16;
+                const float depth=1.5f+6.f*float(hash%depth_layers)/float(depth_layers-1);
+                const float scale=depth/3.f;
+                transform.translation.x*=scale;transform.translation.y*=scale;
+                transform.translation.z=view.eye.z-depth;
+                transform.scale.x*=scale;transform.scale.y*=scale;
+            }
             if(mixed_pose&&i%3){
                 const float half_angle=.2f+float(i%7)*.07f;
                 transform.rotation={i%3==1?sinf(half_angle):0,0,i%3==2?sinf(half_angle):0,cosf(half_angle)};
@@ -292,10 +306,10 @@ int main(int argc,char **argv){
         qsort(samples,frames,sizeof(uint64_t),ex::compare_samples<uint64_t>);
         qsort(complete,frames,sizeof(uint64_t),ex::compare_samples<uint64_t>);
         const auto stats=shadow_mode?r::shadow_stats(shadow):r::render_stats(scratch);
-        printf("ECS 3D: shadow=%u instances=%u visible=%u culled=%u mixed_pose=%u frames=%u uniform=%u materials=%u cache_entries=%u variants=%u legacy_texture=%u alpha_blend=%u material_run=%u draws=%u appearance_instances=%u appearance_bytes=%llu covered_pixels=%u scratch_bytes=%zu "
+        printf("ECS 3D: shadow=%u instances=%u visible=%u culled=%u mixed_pose=%u frames=%u uniform=%u materials=%u cache_entries=%u variants=%u legacy_texture=%u alpha_blend=%u material_run=%u depth_layers=%u depth_overlap=%u draws=%u appearance_instances=%u appearance_bytes=%llu covered_pixels=%u scratch_bytes=%zu "
             "mesh_lookups=%llu albedo_lookups=%llu material_lookups=%llu palette_lookups=%llu material_resolutions=%llu material_dependency_lookups=%llu "
             "submit_p50_ms=%.3f p95_ms=%.3f complete_p50_ms=%.3f p95_ms=%.3f\n",
-            unsigned(shadow_mode),count,stats.submitted,stats.culled,unsigned(mixed_pose),frames,unsigned(uniform),material_count,cache_entries,variant_count,unsigned(legacy_texture),unsigned(alpha_blend),material_run,stats.draw_calls,stats.appearance_instances,(unsigned long long)stats.appearance_bytes,colored,stats.allocated_bytes,
+            unsigned(shadow_mode),count,stats.submitted,stats.culled,unsigned(mixed_pose),frames,unsigned(uniform),material_count,cache_entries,variant_count,unsigned(legacy_texture),unsigned(alpha_blend),material_run,depth_layers,depth_overlap,stats.draw_calls,stats.appearance_instances,(unsigned long long)stats.appearance_bytes,colored,stats.allocated_bytes,
             (unsigned long long)stats.mesh_lookups,(unsigned long long)stats.albedo_lookups,(unsigned long long)stats.material_lookups,
             (unsigned long long)stats.palette_lookups,(unsigned long long)stats.material_resolutions,(unsigned long long)stats.material_dependency_lookups,
             double(samples[ex::percentile_index(frames,50)])/1e6,double(samples[ex::percentile_index(frames,95)])/1e6,

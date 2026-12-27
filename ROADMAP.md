@@ -93,6 +93,9 @@
   skinned, Lua authoring, real GL color/depth and failure checks.
 - [x] 3D: ordered adjacent transparent instancing without reordering, exact
   rigid/skinned overlap, material gaps and measured real mixed workloads.
+- [x] 3D: exact compact stable transparent depth order, ordered fast path,
+  inverse permutation without allocation; real 100k varied depths/overlap and
+  differential signed/tie tests.
 - [ ] 3D: further LOD/particles and advanced material/lighting features.
 - [ ] 2D/3D: advance batching, materials, lighting/shadows, culling, animated
   assets, transparent rendering, particles, LOD/streaming, profiling actual
