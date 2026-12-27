@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V230 — exact weighted segment queries (27.12.2026). Ранее записанные
+Текущий проверенный срез: V231 — exact crowd sweeps (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -29,6 +29,38 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V231: exact crowd sweeps
+
+- Actual 100k dense 20 active ticks: 1,646,578 boolean sweeps,
+  2,013,782 detailed. Boolean-only sweeps no longer enumerate after a
+  proven overlap; detailed repair still chooses stationary-first and
+  lowest stable arbitration key among every overlapping actor.
+  Actual boolean visited callbacks4,142,464→2,676,435 (−1,466,029),
+  detailed2,157,422 unchanged. Simple500,828→358,466. Same query counts.
+- Shared exact swept projection with finite comparisons; stationary
+  queries reuse relative velocity and speed², no changed radius or
+  collision boundary, no persistent bytes. 100,000 independent numerical
+  comparisons (74,682 overlaps), exact tangency and next-float boundaries.
+- Actual production `sweep_actors` baseline/candidate with a 100k body
+  grid, 15 samples per variant of 300k queries on one pinned core.
+  Boolean median197.742→91.854ms, detailed191.865→183.122ms; 263,509
+  blocked, exact decisions and actual selected blockers/classification,
+  same grid9,988,692B. Instrumented dense detour time across 20 active
+  ticks (summed threads)392.71→313.69ms; profiling code removed.
+- Full 100k MatchRuntime seven strict serial paired runs: simple active
+  p50/p95 37.821/53.316→37.291/52.815ms, first92.349→77.061ms;
+  dense52.927/138.352→54.268/131.279ms, first156.804→170.089ms,
+  group184.051→176.665ms. Exact fog/movement/health/stock/moved and
+  tracked bytes. Dense median/first regressions remain; no stable20Hz.
+- Standalone Werror54/54 (7.31s); actual sanitizer/GL final verification
+  passed: ASan/UBSan5/5 (5.82s) + both actual 100k modes exact hashes/
+  stock/health/moved counts, LSan disabled in Cloud. SDL/Mesa GL2/2 (2.63s),
+  verified196 assets, packed game9 timber/27.70s, 9 events/99 particles,
+  756 visible25 draw calls, 121 starts min593.412ms cap60, inspected
+  actual1280×800 frame52/1024000 differing RGB versus V230.
+  No intentional art changes, no owner build/GPU/binary.
+  [Validation](docs/validation.md#v231-exact-crowd-collision-queries).
 
 ### 27 декабря — V230: exact weighted segment queries
 

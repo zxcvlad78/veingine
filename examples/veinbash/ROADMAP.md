@@ -19,7 +19,9 @@ Veingine ([план движка](../../ROADMAP.md)); игра остаётся 
   in 100k fixture; full dense p95/first not improved. V230 exact
   weighted LOS query ~2× faster; dense first active tick281→143ms,
   p95 146→130ms, p50 53→55ms. Collision tail latency and stable
-  full 20Hz dense remain open.
+  full 20Hz dense remain open. V231 avoids 1.47M redundant dense sweep
+  callbacks, exact blocker decisions; dense p95 138→131ms, p50 53→54ms.
+  Further detour and scheduling tails require profiling.
 - [ ] Data-driven расы (люди и нечеловеческие существа), навыки/магия,
   командиры, мораль, фракции, множество типов урона/сопротивлений; никаких
   специальных ActorDef/BuildingDef или hardcoded категорий.

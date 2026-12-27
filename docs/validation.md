@@ -763,3 +763,65 @@ counts. Leak checking disabled on Cloud. Actual SDL/Mesa GL2/2 (2.32s),
 756 visible meshes/25 draw calls, 121 starts min583.674ms cap60.
 Inspected1280×800 RGB frame93/1024000 differing pixels versus V229. No
 intentional art change, owner GPU/build, LSan, Windows/macOS or FPS claim.
+
+## V231 exact crowd collision queries
+
+The actual dense 100k MatchRuntime profile (20 active ticks) invokes
+1,646,578 boolean-only sweeps and 2,013,782 detailed sweeps. Boolean
+callers only need a clear/obstructed result, so continuing after any exact
+intersection did unnecessary work. Preserve detailed stationary-first,
+lowest arbitration-key blocker selection for repair. Reuse stationary
+relative velocity/speed² and share the finite swept-circle clamp; exact
+strict tangency and trajectory math unchanged. No persistent allocation.
+100k independent binary32-scaled numerical oracle cases, 74,682 overlaps,
+including exact tangent/adjacent representable float and zero-speed cases.
+
+Temporary actual instrumentation, same movement/fog/stock/health/moved
+hashes: dense boolean callbacks4,142,464→2,676,435, exactly 1,466,029
+removed (after-first callbacks1,466,029→0), detailed2,157,422 unchanged.
+Simple boolean500,828→358,466 (142,362 removed). Instrumented actual dense
+boolean sweeps summed thread time237.58→166.88ms, detailed191.43→193.12ms,
+detour392.71→313.69ms, route324.23→287.52ms, phase median plan25.770→25.341ms,
+max133.449→126.300ms. These are instrumentation timings, not the clean
+benchmark. Source restored; rebuilt Release executable exact byte match.
+
+Isolated actual production `sweep_actors` compiled into fixture, real
+100k-row spatial grid and 300k queries per mode, three alternating runs
+of five samples each on one pinned core:
+
+| Query | V230 median ms | V231 median ms | Outcome digest |
+| --- | ---: | ---: | --- |
+| Boolean only | 197.742 | 91.854 | 1e3805484edc6ab2 |
+| Detailed blocker | 191.865 | 183.122 | 101815f91634334a |
+
+Both modes exactly263,509 obstructed; detailed blocker identity and
+classification identical, storage9,988,692B. Boolean time range
+152.795–344.527→72.012–140.240ms, detailed140.223–312.609→128.663–304.302ms.
+Actual production function, isolated crowd fixture, not full game FPS.
+
+Full unchanged 100k MatchRuntime fixture, seven strictly serial alternating
+pairs per map, median milliseconds:
+
+| Full tick | Simple 512² before → after | Weighted 1024² before → after |
+| --- | ---: | ---: |
+| Idle p50 | 4.186 → 4.413 | 4.823 → 4.852 |
+| Fog-stable p50 | 2.493 → 2.483 | 3.039 → 3.009 |
+| First active | 92.349 → 77.061 | 156.804 → 170.089 |
+| Active p50 | 37.821 → 37.291 | 52.927 → 54.268 |
+| Active p95 | 53.316 → 52.815 | 138.352 → 131.279 |
+| Group issue | 131.698 → 139.368 | 184.051 → 176.665 |
+
+All hashes, stock conservation, target health81, moved counts and tracked
+memory exactly match. Dense median/first and simple issue regressions
+reported; isolated queries and actual callback count clearly improve, not
+stable20Hz dense or production 100k. A prior five-pair early-exit-only
+measurement had dense p50/p95 53.701/115.494→54.926/124.759ms, first
+138.058→159.871ms; host variance substantial. Detour static checks and
+remaining tail latency next. Standalone Werror54/54 (7.31s).
+Targeted ASan/UBSan5/5 (5.82s) plus both actual 100k modes with exact
+hashes/stock/movement/health. Leak detection disabled on Cloud. Actual
+SDL/Mesa GL2/2 (2.63s), 196 packed assets verified, actual game9 timber/
+27.70s, 9 events/99 particles, 756 visible meshes/25 draw calls, 121 starts
+min593.412ms cap60. Inspected1280×800 frame52/1024000 differing RGB
+pixels versus V230; no intentional art change. No owner GPU/build, LSan,
+Windows/macOS or whole-game FPS claim.

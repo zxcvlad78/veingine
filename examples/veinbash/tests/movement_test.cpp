@@ -875,8 +875,39 @@ static void weighted_segment_differential(){
     check(passed>1000&&passed<tested,"exercise both traversable and blocked segments");
     printf("Weighted segment differential: %u exact raster comparisons, %u successful\n",tested,passed);
 }
+static void swept_circle_differential(){
+    // Strict non-overlap at exact tangency, including parallel and
+    // coincident trajectories. Compare independent unclipped expression
+    // on actual finite binary32 coordinates at many physical scales.
+    auto reference=[](double x,double z,double vx,double vz,double r){
+        const double speed2=vx*vx+vz*vz;
+        const double t=speed2>0?fmax(0.,fmin(1.,-(x*vx+z*vz)/speed2)):0.;
+        const double cx=x+vx*t,cz=z+vz*t;
+        return cx*cx+cz*cz<r*r;
+    };
+    auto actual=[](double x,double z,double vx,double vz,double r){
+        return v::detail::relative_paths_overlap(x,z,vx,vz,vx*vx+vz*vz,r);
+    };
+    check(!actual(-2,1,4,0,1)&&actual(-2,nextafterf(1,0),4,0,1)&&
+          !actual(-2,nextafterf(1,INFINITY),4,0,1)&&!actual(1,0,0,0,1)&&
+          actual(0,0,0,0,1)&&actual(-2,0,4,0,1),"strict swept circle tangent and stationary boundaries");
+    const int scales[]{-100,-20,0,20,100};
+    uint32_t seed=UINT32_C(0x1c8974b3),hits=0;
+    auto next=[&](){seed^=seed<<13;seed^=seed>>17;seed^=seed<<5;return seed;};
+    for(int scale:scales)for(uint32_t i=0;i<20000;++i){
+        auto coordinate=[&](){return ldexpf(float(int(next()%2049)-1024),scale);};
+        const float ax=coordinate(),az=coordinate(),bx=coordinate(),bz=coordinate();
+        const float aex=coordinate(),aez=coordinate(),bex=i%2?coordinate():bx,bez=i%2?coordinate():bz;
+        const double x=double(ax)-bx,z=double(az)-bz;
+        const double vx=(double(aex)-ax)-(double(bex)-bx),vz=(double(aez)-az)-(double(bez)-bz);
+        const double r=double(fabsf(coordinate()))+fabsf(coordinate());
+        const bool ok=actual(x,z,vx,vz,r);check(ok==reference(x,z,vx,vz,r),"precomputed sweep projection preserves exact overlap");hits+=ok;
+    }
+    check(hits>1000&&hits<99000,"swept circle oracle covers both outcomes");
+    printf("Swept circle differential: 100000 exact comparisons, %u overlaps\n",hits);
+}
 int main(int argc,char **argv){
-    if(argc==1){weighted_segment_differential();swept_graph_cost();partial_uniform_los();partial_uniform_segment_los();shared_clearance_cache();exact_corridor(nextafterf(.5f,0),true);exact_corridor(.5f,true);exact_corridor(nextafterf(.5f,INFINITY),false);straight_targets();access_near_side();actual_body_scale();equal_cost_corner();logic();elevated();stationary_detour();retained_detour_repair();physical_detour_radius();blocked_player_click();formation_through_gap();return 0;}
+    if(argc==1){swept_circle_differential();weighted_segment_differential();swept_graph_cost();partial_uniform_los();partial_uniform_segment_los();shared_clearance_cache();exact_corridor(nextafterf(.5f,0),true);exact_corridor(.5f,true);exact_corridor(nextafterf(.5f,INFINITY),false);straight_targets();access_near_side();actual_body_scale();equal_cost_corner();logic();elevated();stationary_detour();retained_detour_repair();physical_detour_radius();blocked_player_click();formation_through_gap();return 0;}
     check(argc==3 && (!strcmp(argv[1],"--scale")||!strcmp(argv[1],"--formation-scale")||!strcmp(argv[1],"--addressed-formation-scale")),"usage: movement_test [--scale|--formation-scale|--addressed-formation-scale count]");
     char *end{}; unsigned long n=strtoul(argv[2],&end,10); check(*argv[2]&&!*end&&n<=UINT32_MAX,"unit count");
     scale(uint32_t(n),strcmp(argv[1],"--scale")!=0,!strcmp(argv[1],"--addressed-formation-scale"));

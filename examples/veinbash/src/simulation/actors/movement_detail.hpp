@@ -8,6 +8,16 @@ constexpr uint32_t no_waypoint = UINT32_MAX; // sentinel, never a valid terrain 
 // and squared sum are far inside binary64 range; no hypot overflow scaling
 // is needed in this hot loop.
 inline double length(double x, double z) { return sqrt(x * x + z * z); }
+// Exact swept-circle overlap for two relative trajectories over one tick.
+// Coordinates/velocities and radius originate as finite binary32 values
+// or their differences/sums; binary64 intermediates remain finite. The
+// caller may reuse vx*vx+vz*vz for a moving circle vs stationary bodies.
+inline bool relative_paths_overlap(double x,double z,double vx,double vz,double speed2,double radius){
+    const double projection=speed2>0?-(x*vx+z*vz)/speed2:0;
+    const double t=projection<=0?0:projection>=1?1:projection;
+    const double cx=x+vx*t,cz=z+vz*t;
+    return cx*cx+cz*cz<radius*radius;
+}
 inline RouteSlot *route_slot(Actors *a, RouteHandle handle) {
     if (!handle.generation || handle.index >= a->config.max_routes) return nullptr;
     auto &s = a->routes[handle.index];
