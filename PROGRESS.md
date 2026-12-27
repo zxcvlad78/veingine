@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V250 — native Box2D 3.1.1 shape casts and volumes (27.12.2026). Ранее записанные
+Текущий проверенный срез: V251 — native Box2D 3.1.1 non-response sensors (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -15,7 +15,7 @@
   CSM, UI и пространственный звук. Editor существует, развитие отложено.
 - Опциональные реальные Bullet 3D и Box2D 2.4 2D с query/contacts/sensors,
   constraints/CCD/compound/asset geometry; Box2D 3.1.1 — самостоятельный
-  opt-in 2D backend (native substeps, primitives, loads, ray/sweeps/volumes, CCD; остальные
+  opt-in 2D backend (native substeps, primitives, loads, ray/sweeps/volumes, sensors, CCD; остальные
   capabilities ещё не реализованы), Jolt 5.7.0 — opt-in 3D backend, primitive sweeps/volumes/sensors, point/fixed constraints, batched native insertion;
   asset convex hull and explicit static CCW triangle surfaces at zero outward margin;
   actual primitive/zero-margin convex compound roots;
@@ -31,6 +31,45 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V251: настоящие нативные 2D-сенсоры Box2D3
+
+- Actual native non-response shapes, both sensor/visitor event flags,
+  native final-pose overlap snapshot, shared canonical ECS Begin/Persist/End.
+  Native 3.1.1 permits static/static, static/kinematic and sensor/sensor
+  pairs; no artificial v2 eligibility fallback. Bilateral filters,
+  dynamic sensor mass/inertia, no physical response or sensor CCD,
+  non-waking edit/removal of sleeping neighbour, native generation reuse
+  and faulted history capacity without partial ECS pose/load commit tested.
+- Lazy adaptive dense uint32 sensor slots, one shared native shape-ID
+  scratch with short-read fast path and exact refill on truncation. No
+  ordinary per-body cache, no world walk for raw overlaps. Cold swap
+  removal validates actual native dense index; invalid native shape
+  generations skipped, live root identity exact. Native SDK memory
+  separately owned; bounded ECS history does not cap SDK internal allocations.
+- Actual independent geometry differential: 64 final-pose snapshots,
+  91,648 eligible native candidate pairs, 1,615 exact matches (172
+  sensor/sensor), no duplicate emissions. 10k casts (7,111 hits/2,889
+  misses) and 10k volumes (2,174 matching roots), all three sensor modes
+  tested against native exhaustive geometry.
+- Actual lane tests 100,000 dynamic circle bodies +316 floors, 180 ticks,
+  including 10,000 and 100,000 real sensor fixtures, no fake manifold or
+  contact history. Every committed transform and every actual overlap pair
+  validated; max lateral drift0, max vertical error0.244mm, final speed0.
+  Begin10,000/100,000, Persist1.48m/14.8m, End0. Active 60Hz still not
+  reached; controlled before/after details in validation.
+- Isolated alternating raw snapshot benchmark, 100,000 actual native
+  pairs ×128 scans per run, 6 runs with exact root sequence checks:
+  median p50 14.532→5.870ms (−59.6%), p95 19.589→8.285ms. No extra
+  per-body query state. Full scheduled scene does not show speedup:
+  median core p50 108.657→115.396ms, p95 191.277→202.969ms;
+  adapter p50 49.118→49.316ms, native solver variability.
+  Do not extrapolate raw enumeration timing to whole frame.
+- Final 10k-region scene tick p50/p95 33.357/112.030ms; 100k-region
+  final maximum ticks392.158–458.235ms. Final cloud Release Werror
+  with TLS75/75, ASan/UBSan75/75; demos8/8 both, legacy103/103 and21/21.
+  Instrumented native SDK, LSan disabled. No owner build/GPU/new push.
+  Следующий этап: точная семантика реального solid contact / impulse.
 
 ### 27 декабря — V250: реальные query shape cast и volume в Box2D3
 

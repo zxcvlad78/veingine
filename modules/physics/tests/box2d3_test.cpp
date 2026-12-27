@@ -7,39 +7,32 @@ namespace p=veingine::physics;
 namespace e=veingine::ecs;
 using namespace veingine::physics::test;
 namespace {
-p::PhysicsConfig2D config3(uint32_t count){
-    auto c=config2(count);
-    c.velocity_iterations=c.position_iterations=0;c.native_substeps=4;
-    c.limits.max_angular_speed=40;
-    return c;
-}
 void config_contract(){
     auto f=fixture();
     const auto backend=p::box2d3_backend();
     check(p::physics2d_backend_valid(backend)&&backend.capabilities==
-        (p::physics2d_substep_solver|p::physics2d_loads|p::physics2d_rays|p::physics2d_ccd|p::physics2d_sweeps|p::physics2d_volume_queries),"exact implemented capability mask");
+        (p::physics2d_substep_solver|p::physics2d_loads|p::physics2d_rays|p::physics2d_ccd|p::physics2d_sweeps|p::physics2d_volume_queries|p::physics2d_sensors),"exact implemented capability mask");
     const auto reject=[&](const p::PhysicsConfig2D &c){check(!p::physics2d_create(f.ecs,f.scene,f.ids,c,backend),"reject incompatible solver configuration");};
     reject(config2(2));
-    auto cfg=config3(2);auto bad=cfg;bad.position_iterations=3;reject(bad);
+    auto cfg=config2_v3(2);auto bad=cfg;bad.position_iterations=3;reject(bad);
     bad=cfg;bad.native_substeps=0;reject(bad);
     bad=cfg;bad.limits.max_angular_speed=80;reject(bad);
     bad=cfg;bad.limits.max_linear_speed=1000;reject(bad);
-    bad=cfg;bad.max_overlap_pairs=1;reject(bad);
     bad=cfg;bad.max_contact_pairs=1;reject(bad);
     auto old=backend;--old.version;
     check(!p::physics2d_create(f.ecs,f.scene,f.ids,cfg,old),"old ABI rejected");
     auto *w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,backend);check(w,"actual native v3 world");
     p::PhysicsHit2D hit{};
-    check(p::physics2d_raycast(w,{{0,1},{0,-1},1,1,p::SensorRayMode::include},&hit).status==p::PhysicsStatus::unsupported,"sensor queries unsupported");
+    check(p::physics2d_raycast(w,{{0,1},{0,-1},1,1,p::SensorRayMode::include},&hit).status==p::PhysicsStatus::ok&&!hit.hit,"empty sensor-inclusive query");
     auto ent=spawn2(f,body(p::Motion2D::static_body),{p::Shape2D::edge,{1,0}},{});
     check(p::physics2d_step(w).status==p::PhysicsStatus::unsupported&&!p::physics2d_stats(w).bodies,"edge unsupported before native sync");
     check(e::ecs_despawn(f.ecs,ent)==e::ECS_OK,"remove unsupported body");
     ent=spawn2(f,body(p::Motion2D::static_body),circle(.4f),{});
-    check(e::ecs_add(f.ecs,ent,f.ids.sensor2d,nullptr)==e::ECS_OK&&p::physics2d_step(w).status==p::PhysicsStatus::unsupported&&!p::physics2d_stats(w).bodies,"sensor unsupported before native sync");
+    check(e::ecs_add(f.ecs,ent,f.ids.sensor2d,nullptr)==e::ECS_OK&&p::physics2d_step(w).status==p::PhysicsStatus::ok&&p::physics2d_stats(w).sensors==1,"native sensor supported");
     p::physics2d_destroy(w);e::ecs_destroy(f.ecs);
 }
 void floor_rays_and_lifecycle(){
-    auto f=fixture();auto cfg=config3(4);
+    auto f=fixture();auto cfg=config2_v3(4);
     auto floor=spawn2(f,body(p::Motion2D::static_body),rectangle({8,.5f}),{0,-.5f});
     auto ball=spawn2(f,body(p::Motion2D::dynamic_body),circle(.5f),{0,3},12);
     auto filtered=spawn2(f,body(p::Motion2D::dynamic_body,2,2),circle(.4f),{4,3});
@@ -71,7 +64,7 @@ void floor_rays_and_lifecycle(){
     p::physics2d_destroy(w);e::ecs_destroy(f.ecs);
 }
 void loads_and_motion(){
-    auto f=fixture();auto cfg=config3(2);cfg.gravity={};
+    auto f=fixture();auto cfg=config2_v3(2);cfg.gravity={};
     const auto rotor=spawn2(f,body(p::Motion2D::dynamic_body),circle(.5f),{0,0},33);
     const auto mover=spawn2(f,body(p::Motion2D::kinematic_body),rectangle({.4f,.4f}),{-5,-5},2,0,{{2,0},.5f});
     auto *w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,p::box2d3_backend());check(w,"v3 load world");
@@ -105,7 +98,7 @@ void loads_and_motion(){
     p::physics2d_destroy(w);e::ecs_destroy(f.ecs);
 }
 void ccd(){
-    auto f=fixture();auto cfg=config3(2);cfg.gravity={};
+    auto f=fixture();auto cfg=config2_v3(2);cfg.gravity={};
     const auto wall=spawn2(f,body(p::Motion2D::static_body),rectangle({.0051f,.6f}),{0,0});
     const auto shot=spawn2(f,body(p::Motion2D::dynamic_body),circle(.1f),{-.5f,0},7,0,{{70,0},0});
     cfg.limits.min_extent=.0051f;
@@ -124,7 +117,7 @@ void ccd(){
     p::physics2d_destroy(w);e::ecs_destroy(f.ecs);
 }
 void dynamic_ccd(){
-    auto f=fixture();auto cfg=config3(2);cfg.gravity={};cfg.native_substeps=1;
+    auto f=fixture();auto cfg=config2_v3(2);cfg.gravity={};cfg.native_substeps=1;
     auto heavy=body(p::Motion2D::dynamic_body);heavy.mass=100;
     const auto target=spawn2(f,heavy,rectangle({.02f,.6f}),{0,0});
     const auto mover=spawn2(f,body(p::Motion2D::dynamic_body),circle(.06f),{-.6f,0},7,0,{{90,0},0});
@@ -151,7 +144,7 @@ void dynamic_ccd(){
 }
 
 void native_slot_and_ray_tie(){
-    const auto backend=p::box2d3_backend();const auto cfg=config3(2);
+    const auto backend=p::box2d3_backend();const auto cfg=config2_v3(2);
     void *context=backend.create(cfg);check(context,"native handle fixture");
     const auto b=body(p::Motion2D::static_body,32768,32768);
     const p::BodyState2D state{{{0,0},.3f},{}};
@@ -171,7 +164,7 @@ void native_slot_and_ray_tie(){
 }
 
 void ecs_queries(){
-    auto f=fixture();auto cfg=config3(5);cfg.gravity={};cfg.max_query_hits=3;
+    auto f=fixture();auto cfg=config2_v3(5);cfg.gravity={};cfg.max_query_hits=3;
     const auto a=spawn2(f,body(p::Motion2D::static_body),circle(.5f),{-4,0});
     const auto b=spawn2(f,body(p::Motion2D::dynamic_body),circle(.5f),{0,0});
     const auto c=spawn2(f,body(p::Motion2D::kinematic_body),rectangle({.2f,.6f}),{4,0},7,.6f);
@@ -232,7 +225,7 @@ namespace th=veingine::threading;
 struct Owners {th::AtomicWord32 ready[2]{},done[2]{};};
 void world_owner(Owners &o,uint32_t index){
     for(uint32_t round=1;round<=8;++round){
-        auto f=fixture();auto cfg=config3(1);
+        auto f=fixture();auto cfg=config2_v3(1);
         auto *w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,p::box2d3_backend());check(w,"independent v3 world");
         const auto ent=spawn2(f,body(p::Motion2D::dynamic_body),circle(.4f),{float(index),4});
         th::atomic_store_release(o.ready[index],round);
@@ -251,7 +244,7 @@ void world_lifecycle(){
     Owners o{};th::Thread thread{};
     check(!th::thread_start(&thread,worker,&o),"parallel native world owner");
     world_owner(o,0);check(!th::thread_join(&thread),"join native world owner");
-    const auto backend=p::box2d3_backend();const auto cfg=config3(1);
+    const auto backend=p::box2d3_backend();const auto cfg=config2_v3(1);
     // Pinned SDK world registry has 128 slots. Exhaustion is a recoverable
     // null-world result, not a partially admitted context or a leaked slot.
     constexpr uint32_t native_world_limit=128;

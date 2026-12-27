@@ -58,8 +58,12 @@
   volumes, circle/box/strict polygon query sources, shared ECS result
   transaction, external/native tolerance, global visitor termination and
   independent exhaustive differential tests (20k). Actual 100k queries.
-- [ ] Box2D3: sensor final-pose semantics, public contact/manifold/impulse
-  semantics, constraints, edges/compound/polygon/chain body fixtures.
+- [x] Box2D3: native non-response sensors and final-pose overlap snapshots,
+  generation-qualified ECS history, native static/static and sensor/sensor
+  eligibility, three query modes, bounded adaptive sensor index and scratch.
+  Actual 64 native differential snapshots and 100k-sensor workload.
+- [ ] Box2D3: public contact/manifold/impulse semantics, constraints,
+  edges/compound/polygon/chain body fixtures.
   Validate shared job budget and active-world scale; no fabricated manifolds
   or compatibility fallback. Stable60Hz is still unproven.
 - [ ] Jolt: расширять заявленные capabilities только реальными операциями

@@ -27,17 +27,22 @@ bool make_proxy(const Collider2D &shape,const Polygon2D *polygon,Pose2D pose,b2S
     }else return false;
     return true;
 }
+bool query_matches(const Context &c,SensorRayMode mode,b2ShapeId shape){
+    return mode==SensorRayMode::include||(!c.sensor_count?mode==SensorRayMode::exclude:
+        sensor_ray_matches(mode,b2Shape_IsSensor(shape)));
+}
 struct CastQuery {
     const Context *context{};
     BackendHit2D *out{};
     uint32_t ignored{UINT32_MAX};
+    SensorRayMode mode{};
     bool valid{true};
 };
 float cast_candidate(b2ShapeId shape,b2Vec2 point,b2Vec2 normal,float fraction,void *opaque){
     auto &query=*static_cast<CastQuery *>(opaque);
     // Initial overlap has no native surface witness. Both ray and sweep
     // skip it, rather than invent a fraction-zero contact normal.
-    if(fraction==0)return -1;
+    if(fraction==0||!query_matches(*query.context,query.mode,shape))return -1;
     const auto slot=body_slot(*query.context,b2Shape_GetBody(shape));
     if(slot==UINT32_MAX){query.valid=false;return 0;}
     if(slot==query.ignored)return -1;
@@ -51,6 +56,7 @@ struct VolumeQuery {
     BackendVolumeVisitor2D visitor{};
     void *user{};
     uint32_t ignored{};
+    SensorRayMode mode{};
     bool valid{true},stopped{};
 };
 bool volume_candidate(b2ShapeId shape,void *opaque){
@@ -58,6 +64,7 @@ bool volume_candidate(b2ShapeId shape,void *opaque){
     // Native 3.1.1 stops the current tree on false but still visits the
     // remaining body-type trees. The caller's stop is global.
     if(query.stopped)return false;
+    if(!query_matches(*query.context,query.mode,shape))return true;
     const auto slot=body_slot(*query.context,b2Shape_GetBody(shape));
     if(slot==UINT32_MAX){query.valid=false;query.stopped=true;return false;}
     if(slot==query.ignored)return true;
@@ -69,8 +76,9 @@ bool volume_candidate(b2ShapeId shape,void *opaque){
 }
 bool raycast(void *opaque,const Ray2D &ray,BackendHit2D *out){
     const auto &c=*static_cast<Context *>(opaque);
-    if(!out||ray.sensors!=SensorRayMode::exclude)return false;
-    *out={};CastQuery query{&c,out};
+    if(!out||!sensor_ray_valid(ray.sensors))return false;
+    *out={};if(!c.sensor_count&&ray.sensors==SensorRayMode::only)return true;
+    CastQuery query{&c,out,UINT32_MAX,ray.sensors};
     b2World_CastRay(c.world,native(ray.from),{ray.to.x-ray.from.x,ray.to.y-ray.from.y},
         {ray.group,ray.mask},cast_candidate,&query);
     return query.valid;
@@ -78,8 +86,9 @@ bool raycast(void *opaque,const Ray2D &ray,BackendHit2D *out){
 bool sweep(void *opaque,const Sweep2D &s,uint32_t ignored,BackendHit2D *out){
     const auto &c=*static_cast<Context *>(opaque);
     b2ShapeProxy proxy{};
-    if(!out||s.sensors!=SensorRayMode::exclude||!make_proxy(s.shape,s.polygon,{s.from,s.angle},&proxy))return false;
-    *out={};CastQuery query{&c,out,ignored};
+    if(!out||!sensor_ray_valid(s.sensors)||!make_proxy(s.shape,s.polygon,{s.from,s.angle},&proxy))return false;
+    *out={};if(!c.sensor_count&&s.sensors==SensorRayMode::only)return true;
+    CastQuery query{&c,out,ignored,s.sensors};
     b2World_CastShape(c.world,&proxy,{s.to.x-s.from.x,s.to.y-s.from.y},
         {s.group,s.mask},cast_candidate,&query);
     return query.valid;
@@ -87,8 +96,9 @@ bool sweep(void *opaque,const Sweep2D &s,uint32_t ignored,BackendHit2D *out){
 bool query_overlap(void *opaque,const OverlapQuery2D &s,uint32_t ignored,BackendVolumeVisitor2D visitor,void *user){
     const auto &c=*static_cast<Context *>(opaque);
     b2ShapeProxy proxy{};
-    if(!visitor||s.sensors!=SensorRayMode::exclude||!make_proxy(s.shape,s.polygon,s.pose,&proxy))return false;
-    VolumeQuery query{&c,visitor,user,ignored};
+    if(!visitor||!sensor_ray_valid(s.sensors)||!make_proxy(s.shape,s.polygon,s.pose,&proxy))return false;
+    if(!c.sensor_count&&s.sensors==SensorRayMode::only)return true;
+    VolumeQuery query{&c,visitor,user,ignored,s.sensors};
     b2World_OverlapShape(c.world,&proxy,{s.group,s.mask},volume_candidate,&query);
     return query.valid;
 }

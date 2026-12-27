@@ -1856,3 +1856,85 @@ Exact native 3.1.1 Release/instrumented Debug SDKs from V248/V249;
 relocated installed SDK exercised by both root suites. CPU preset list
 includes the new query differential. LSan disabled; no owner build,
 GPU, native Windows/macOS or game FPS claim.
+
+## V251 — native Box2D3 sensor snapshots
+
+Pinned [sensor.c](https://github.com/erincatto/box2d/blob/8c661469c9507d3ad6fbd2fea3f1aa71669c2fe3/src/sensor.c)
+tests actual radii-aware native distance < 10 × FLT_EPSILON metres after
+integration; both sensor and visitor must enable sensor events. The SDK
+queries all motion-type trees (including static/static and sensor/sensor).
+Native snapshot APIs return shape IDs with generations. Current adapter
+uses actual native IDs, rejects invalid generations, emits one sensor/sensor
+pair and delegates lifecycle to the common ECS history. The upstream SDK's
+native allocations are separate; an ECS history budget does not cap them.
+No synthetic collision impulse or swept sensor event.
+
+Independent native narrow-phase oracle: 64 post-step mixed native scene
+snapshots, 91,648 eligible pair candidates, 1,615 actual pairs (172
+sensor/sensor), exact unordered pair matches and no duplicates. On the
+same mixed sensor/solid scene: 10,000 actual casts (7,111 hits, 2,889
+misses), 10,000 volumes (2,174 matching roots), all three modes.
+Native final-pose first-tick entry and exit, true non-response, sensor
+mass and inertia, sleeping-body sensor edit, native stale shape ID and
+ECS generation reuse, disabled raw-history mode, transient passage with
+no fabricated event, capacity-fault atomicity, adaptive scratch full
+buffer/refill and visitor early stop exercised.
+
+### Sensor snapshot adapter profile
+
+A controlled A/B experiment compares the first implementation (exact
+native capacity read and full source identity check for every sensor)
+against the final implementation (cold index invariant, actual short
+read, full-buffer count/refill). One SDK Release build; same other
+adapter objects; isolated benchmark 100,000 static sensors and 100,000
+static native visitors, exactly one allowed pair per sensor, one committed
+native step. 128 raw snapshot scans per run, warmup8 excluded. Every scan
+verifies the entire creation-order root sequence, no duplicate/missing
+pair; raw enumeration only, not a game or ECS tick.
+
+| Run | Baseline p50/p95 (ms) | Final p50/p95 (ms) |
+|---|---:|---:|
+| 1 | 14.5321 / 19.5889 | 5.8699 / 8.0273 |
+| 2 | 13.8850 / 18.4633 | 5.8702 / 8.2846 |
+| 3 | 14.7793 / 20.7386 | 6.6991 / 8.9146 |
+| Median | 14.5321 / 19.5889 | 5.8702 / 8.2846 |
+
+Raw p50 reduction about 59.6% (2.48×). Exact native IDs, dense index,
+scratch capacity and root membership tests are unchanged in meaning;
+the short-read scratch reserves one detection slot before amortized
+growth, capped by the number of possible other roots.
+
+The corresponding whole scheduled ECS scene is much heavier:
+100,000 dynamic circles, 316 floors and 100,000 native sensor regions
+(200,316 native bodies), 180 ticks, one worker, four native substeps.
+All six alternate baseline/final runs verify actual 100,000 transforms
+and overlaps; Begin100,000 / Persist14,800,000 / End0;
+maximum lateral0, vertical .000244m and final speed0.
+Core39,103,576B and ECS39,516,120B exclude native SDK storage.
+
+| Run | Baseline core p50/p95 (ms) | Final core p50/p95 (ms) |
+|---|---:|---:|
+| 1 | 110.507 / 215.076 | 118.423 / 203.613 |
+| 2 | 108.657 / 191.277 | 115.396 / 202.969 |
+| 3 | 105.714 / 182.656 | 113.244 / 183.933 |
+| Median | 108.657 / 191.277 | 115.396 / 202.969 |
+
+Median adapter p50 49.118→49.316ms; independently measured native
+solver p50 55.597→60.218ms. Variable native broad-phase/sensor workloads
+and scheduler overhead dominate. This comparison does **not** show
+improved full-tick time; the raw enumeration gain is not a game FPS claim.
+Final maximum ticks392.158–458.235ms. Full active 60Hz remains open.
+
+Final 10,000-region lane run: 100,000 dynamic circles +316 floors,
+180 ticks with 10,000 sensor regions. All 100,000 bodies and10,000
+final native sensor pairs verified, Begin10,000/Persist1,480,000/End0,
+p50/p95 33.357/112.030ms, max322.564ms; core19,466,072B and ECS
+21,317,912B. End-to-end10.827s. No unsupported solid contacts counted.
+
+Final cloud Linux Release -Werror with TLS 75/75 (22.91s), ASan/UBSan
+75/75 (37.09s) with separately instrumented 3.1.1 SDK, standalone v3
+demos8/8 Release and8/8 ASan/UBSan (6.68s). Legacy 2.4/Bullet/Jolt
+root103/103 (16.49s), standalone legacy21/21 (2.71s). The CPU preset
+allowlist includes the new native sensor fixture. Relocated SDK consumer
+passes. Leak detection disabled, no leak-free, owner build/GPU, Windows/
+macOS, stable60Hz, new push or full-game claim.

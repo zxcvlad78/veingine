@@ -380,7 +380,11 @@ int main(int argc,char **argv){
         auto backend=selected_backend();if(profile)backend.step=measured_step;
         d.physics=p::physics2d_create(d.ecs,scene,ids,config,backend);if(!d.physics)break;
         const p::RigidBody2D ground{p::Motion2D::static_body,0,.7f,0,0,0,1,1};
-        const p::RigidBody2D ball{p::Motion2D::dynamic_body,2,.7f,0,.02f,.02f,1,1};
+        // Filter sensor regions from other static scenery in both solvers;
+        // Box2D3 can generate static/static sensory overlaps.
+        constexpr uint32_t region_group=2;
+        const p::RigidBody2D region{p::Motion2D::static_body,0,.7f,0,0,0,region_group,1};
+        const p::RigidBody2D ball{p::Motion2D::dynamic_body,2,.7f,0,.02f,.02f,1,sensors?1u|region_group:1u};
         failure="spawn actual ECS bodies and independent lanes";
         uint32_t spawned=0,spawned_sensors=0;e::EcsEntity first_polygon{};
         if(joints){
@@ -434,7 +438,7 @@ int main(int argc,char **argv){
                     // Exactly one native non-response fixture for each selected
                     // lane body. Its authored half-extents enclose the resting
                     // circle, without reaching neighbouring circles.
-                    if(!spawn(d,scene,ids,ground,{p::Shape2D::box,{radius+.1f,radius+.1f}},
+                    if(!spawn(d,scene,ids,region,{p::Shape2D::box,{radius+.1f,radius+.1f}},
                         {px,floor_y+radius,layer},&zone)||e::ecs_add(d.ecs,zone,ids.sensor2d,nullptr)!=e::ECS_OK)break;
                     ++spawned_sensors;
                 }

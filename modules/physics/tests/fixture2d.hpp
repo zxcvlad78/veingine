@@ -7,6 +7,12 @@ namespace veingine::physics::test {
 inline p::PhysicsConfig2D config2(uint32_t count){
     return {count,16666667,{0,-9.81f},8,3,{1000,.01f,100,.01f,10000,100,80,100,4,1000,100,100,100}};
 }
+inline p::PhysicsConfig2D config2_v3(uint32_t count){
+    auto c=config2(count);
+    c.velocity_iterations=c.position_iterations=0;c.native_substeps=4;
+    c.limits.max_angular_speed=40;
+    return c;
+}
 inline p::Collider2D circle(float radius){return {p::Shape2D::circle,{radius,0}};}
 inline p::Collider2D rectangle(p::Vec2 extents){return {p::Shape2D::box,extents};}
 inline e::EcsEntity spawn2(Fixture &f,const p::RigidBody2D &b,const p::Collider2D &c,p::Vec2 at,float z=7,float angle=0,p::Velocity2D v={}){

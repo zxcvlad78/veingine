@@ -40,6 +40,7 @@ cmake -S examples/physics2d -B out/physics2d-v3 -G Ninja \
 cmake --build out/physics2d-v3 -j2
 ctest --test-dir out/physics2d-v3 --output-on-failure --no-tests=error
 ./out/physics2d-v3/veingine_physics2d_demo --bodies 100000 --ticks 180 --substeps 4 --profile-solver
+./out/physics2d-v3/veingine_physics2d_demo --bodies 100000 --ticks 180 --substeps 4 --sensor-stride 10 --profile-solver
 ```
 
 For the complete engine, additionally use `-DVEINGINE_PHYSICS=ON`.
@@ -54,7 +55,9 @@ No ECS component, schema, asset or network wire format changes.
 Implemented capabilities: native box/circle static, kinematic and dynamic
 bodies; exact body mass/inertia, authored velocity, loads, ray queries,
 fixed-orientation convex shape casts and fixed-pose volume queries (V250),
-native continuous collision (static default and dynamic bullet opt-in).
+native non-response sensors with final-pose overlaps and shared ECS pair
+history (V251), native continuous collision (static default and dynamic
+bullet opt-in).
 The solver runs on one caller worker, without a second worker pool. World
 creation/destruction synchronizes the process-wide native registry; distinct
 world owners can step independently. Native radians are represented as
@@ -66,7 +69,7 @@ not replace the SDK allocator or recovery policy for native allocation failures.
 Native 3.1.1 bullet behavior is not identical to 2.4, e.g. continuous impact
 can stop a body before the next discrete impulse solve.
 
-Sensor/solid manifolds, history, constraints, edges, compound, polygon
+Solid contact manifolds/history, constraints, edges, compound, polygon
 body fixtures and chains are not yet exposed by this backend. Requested unsupported capabilities fail before native ECS body
 sync. The shared primitive demo verifies actual final transforms and native
 surface rays to each sphere and its floor, not fictitious contact counts.
@@ -86,7 +89,34 @@ result rejection use the common engine path. The current native body has
 one shape, so there is no per-body query deduplication array; compound
 support will need to deduplicate actual native shape hits.
 The global visitor stop is tracked across the SDK's three body-type trees.
-No fabricated AABB-only verdict, native sensors or contact manifolds.
+No fabricated AABB-only verdict or contact manifolds.
+
+V251 exposes actual native `b2ShapeDef.isSensor` fixtures, with
+`enableSensorEvents` enabled on both sensing shapes and visitors.
+`b2Shape_GetSensorOverlaps` returns the SDK's final-pose geometry
+snapshot after each step; the native sensor threshold is
+10 × FLT_EPSILON metres, **not** the 0.5mm fixed-pose volume tolerance.
+Both native filter directions apply. Unlike Box2D 2.4 contact eligibility,
+3.1.1 sensors may overlap static/static, static/kinematic and sensor/sensor
+pairs. No artificial dynamic-only restriction. Dynamic sensors have
+ordinary authored mass, inertia and load semantics, but no contact
+response; CCD marker on a sensor fails preflight. There is no swept
+sensor event between committed poses.
+
+Only actual sensors own entries in the adaptive dense root-slot list
+(uint32, native shape user-data owns its dense index). The list and one
+bounded reusable native shape-ID scratch grow on demand, retained until
+world destruction. Ordinary bodies have no extra per-body sensor cache.
+A short native overlap read is exact, a full read checks the SDK count
+and refills only if necessary; destroyed native shape IDs never alias a
+new generation. A sensor/sensor pair is emitted once at the lower slot,
+then the shared ECS history produces canonical generation-qualified
+Begin/Persist/End. Moving a static sensor does not wake sleeping bodies.
+The same native sensor filter modes (exclude/include/only) apply to rays,
+sweeps and volumes. The engine's history capacity bounds publication,
+not the upstream SDK's internal sensor allocation; a capacity failure
+faults the world without publishing pose/load/history.
+
 
 
 ## Build and run
@@ -183,10 +213,10 @@ check the complete generational identity; no per-body storage grows.
   Adding/removing it changes actual native fixture behaviour at the
   next successful fixed step. The ordinary Collider2D layout, property
   schema and portable fields are unchanged. Static, kinematic or dynamic
-  sensors use the same material/mass rules; native Box2D contact eligibility
-  still requires at least one dynamic body (no static-static,
-  static-kinematic or kinematic-kinematic contact pair). Collision group/mask
-  applies to overlaps too.
+  sensors use the same material/mass rules. Legacy Box2D 2.4 native
+  contact eligibility requires at least one dynamic body; the optional
+  Box2D 3.1.1 native sensor query supports all motion-type combinations.
+  Collision group/mask applies to overlaps in both versions.
 
 Body requires its collider, velocity and existing scene local Transform,
 which transitively requires the scene global and Parent. Loads, sensors and CCD tags require body. A joint requires only the shared relation, not a body.
@@ -790,7 +820,7 @@ returns busy. Do not mutate ECS/backend from callbacks.
   are not swept sensor events: a very fast object passing entirely through
   a thin sensor between committed poses does not produce a fabricated
   begin/end. That limitation is tested; continuous sensor queries are future work.
-- The backend lazily allocates a bounded dense uint32 sensor-slot index
+- The legacy Box2D 2.4 backend lazily allocates a bounded dense uint32 sensor-slot index
   (4 bytes per configured body when the first sensor is created, retained
   for reuse until world destruction). It visits native contact edges of
   those sensors instead of scanning unrelated solid contacts. Swap removal
