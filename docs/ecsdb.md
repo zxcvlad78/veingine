@@ -27,6 +27,7 @@ Typed RPC (`rpc/typed.hpp`) is an opt-in data-driven layer over the existing bou
 
 - [Runtime status](#runtime-status)
 - [Bounded snapshot encoding (V262)](#bounded-snapshot-encoding-v262)
+- [Compact draft presence (V263)](#compact-draft-presence-v263)
 - [Authored component diagnostics](#authored-component-diagnostics)
 - [Trusted native C ABI (v1)](#trusted-native-c-abi-v1)
   - [Native composition queries (ABI v2)](#native-composition-queries-abi-v2)
@@ -65,8 +66,7 @@ size, and dense/active-sparse candidate work is capped at half its size.
 These are technical performance cutoffs, not component, world or wire
 limits. If either budget is exceeded, or a scheduler access scope is checked,
 the original declared-component scan is used. Domain validators remain
-unchanged. Draft encoding still scans the catalog; it is a separate
-measured future optimization candidate.
+unchanged. Draft encoding uses the separate [compact presence traversal](#compact-draft-presence-v263).
 
 Reproduce with standalone `examples/ecsdb` CMake project or root example
 `veingine_ecsdb_snapshot_demo <schemas> <entities> <present> <foreign>`.
@@ -93,6 +93,50 @@ FNV-1a digests and requested ECS allocation bytes agree across all runs;
 6,510,052 ECS bytes. Small/full-composition cases have modest measured
 regressions (p50 +6.4%/+5.0%), so this is not a universal acceleration.
 No claim of full game FPS, WAN throughput or hardware cache counters.
+
+## Compact draft presence (V263)
+
+A reusable Draft stores one bit per canonical registry ordinal instead of
+a byte flag. The last partial word is zero-initialized and only registered
+ordinals are ever marked. A single word cursor skips untouched groups and
+visits set bits in canonical order. The shared encoder accepts the next
+ordinal from either live membership projection, direct scan or the draft
+cursor; validation, wire signature and format are unchanged. The same
+cursor traverses reflected values for both passes of draft composition;
+actual native IDs are still sorted and resolved through existing ECS
+services. No parallel presence/index list, no per-row allocation.
+GCC/Clang use a nonzero native trailing-bit index; portable narrowing is
+the fallback. Standalone native Windows/macOS remain unverified.
+
+Requested presence storage is now `8 * ceil(schema_count / 64)` bytes:
+4096 → 512 B for 4096 schemas, 64 → 8 B for 64 schemas; the smallest
+4-schema registry uses 8 rather than 4 B. On Cloud x86-64, `sizeof(Draft)`
+remains 48 B / alignment 8; native payload and ECS requested bytes unchanged.
+The bitmap is reset as one reusable allocation, not recreated per row.
+
+Reproduce `veingine_ecsdb_draft_demo <schemas> <rows> <present>` in
+standalone `examples/ecsdb` or root build. 100k actual rows, 3 paired
+AB/BA GCC14 Release processes pinned CPU1, 3 timed/1 warm-up:
+`snapshot_encode_drafts`, validated `snapshot_visit`, and the same visitor
+with actual draft_spawn per row (pre-reserved storage, all native payloads
+verified after timing; despawn between rounds). Median p50/p95:
+
+| Catalog / reflected | Encode p50/p95 before → after (ms) | Visit p50/p95 before → after (ms) | Visit + spawn p50/p95 before → after (ms) |
+|---|---:|---:|---:|
+| 4 / 4 | 12.365→12.475 /14.096→13.860 | 30.119→30.056 /42.247→30.414 | 60.576→60.912 /65.901→61.919 |
+| 64 / 4 | 26.097→11.973 /28.061→12.487 | 30.669→30.043 /35.763→37.776 | 66.208→58.641 /69.431→59.455 |
+| 256 / 32 | 151.544→89.011 /154.514→93.360 | 224.382→223.324 /230.871→256.464 | 507.670→465.304 /558.497→515.810 |
+| 1024 / 4 | 286.637→13.972 /286.817→16.612 | 31.233→31.572 /34.396→31.966 | 146.830→67.786 /160.418→70.928 |
+| 4096 / 4 | 1014.148→16.958 /1018.473→17.206 | 36.341→31.941 /36.875→32.394 | 391.119→74.112 /421.185→74.652 |
+| 64 / 63 | 174.767→181.881 /198.366→187.959 | 424.579→457.008 /448.185→478.764 | 904.124→940.642 /977.750→971.886 |
+
+Exact sizes, digests, decoded row contents and world allocation bytes agree.
+4096 / 4: 6,000,040 wire B, digest 8146ba0ddd4cb190, 6,509,864 ECS B.
+Almost full composition has measured p50 regressions (~4/8/4%), and
+256 / 32 visit p95 is higher; no general decode speedup claim. Separate
+V262 vs V263 live snapshot comparisons at 4/64/4096 schemas and dense
+64/63 retained exact data/digests and no median p50 regression.
+Real game FPS, WAN throughput and hardware cache counters were not measured.
 
 ## Authored component diagnostics
 

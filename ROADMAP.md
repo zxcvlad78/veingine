@@ -139,9 +139,13 @@
   canonical shared encoding, no new per-row allocation, checked-scope and
   dense/foreign fallback. Real 100k rows/4096 schemas p50 3162.839→15.158ms,
   exact size/digest/data, modest small/dense tradeoffs recorded.
-- [ ] Profile draft-only presence reset/encoding/composition at large
-  schema catalogs; validate actual draft snapshots and authored builds,
-  preserve one canonical codec and avoid additional resident data.
+- [x] ECSDB Draft: compact canonical presence bitmap, shared set-bit
+  traversal for encoding and native composition, exact native/canonical
+  wire, real 100k rows/4096 schemas draft encode 1014.148→16.958ms,
+  visit+spawn 391.119→74.112ms, 4096→512 flag bytes, dense caveats recorded.
+- [ ] Profile Level V3 actual save membership scans and preserve required
+  schemas, authored order, runtime-only exclusion, stable parent identity.
+  Optimize only measured bottlenecks using shared ECS/schema primitives.
 - [ ] ECS: уменьшение cache miss/памяти, профилирование реальных запросов,
   безопасные structural phases, typed system access, scheduler/jobs и
   нагрузочные тесты без fake work.

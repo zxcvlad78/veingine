@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V262 — ECSDB bounded actual composition encoding (27.12.2026). Ранее записанные
+Текущий проверенный срез: V263 — ECSDB compact draft presence (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -31,6 +31,66 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V263: ECSDB — компактная битовая карта Draft
+
+- Профилирование actual `snapshot_encode_drafts`, `snapshot_visit`
+  и composed spawn показало повторный проход по полному registry
+  при кодировании Draft и два при создании native composition.
+  Draft хранит одну bitmap presence по canonical schema ordinal вместо
+  одного byte на тип, без второго списка IDs или per-row allocation.
+  Один cursor проходит только ненулевые слова и установленные биты,
+  повторно используется в обоих passes composition и shared codec.
+  `draft_reset` очищает только bitmap. Native IDs по-прежнему
+  сортируются для ECS, required validation и stable wire unchanged.
+  GCC/Clang bit-index intrinsic, portable six-step fallback (исходный
+  portable candidate тоже измерен и дал exact data).
+- Память flags: 4096 → 512 B (−87.5%), 64 → 8 B; маленький каталог
+  4 types: 4 → 8 B, явно отмечено. Actual compiled sizeof(Draft)
+  48/align8 both versions, остальное native storage unchanged.
+  Ни отдельного mutable registry scratch, ни второго authority.
+- `draft_presence_test`: native IDs reversed, actual sparse/dense
+  across 63/64/65,127/128/129,192 including tags, neighboring absence,
+  overwritten native value/duplicate rejection, invalid validator,
+  actual reserve/spawn, catalog-only Draft, all short wire boundaries,
+  full reset and reuse after dense, exact live/draft/catalog wire.
+  `examples/ecsdb/draft_demo.cpp` uses actual draft snapshot encode,
+  validated visit and visit+spawn, presized world; every decoded row
+  and actual spawned native payload is verified, then despawn.
+- 100k actual rows, 3 paired AB/BA Cloud GCC14 Release processes CPU1,
+  3 samples+warmup; median per-run p50/p95 before→after (ms):
+  - 4096 schemas/4 reflected: encode 1014.148→16.958 /
+    1018.473→17.206 (59.80×), visit 36.341→31.941 /
+    36.875→32.394, visit+spawn 391.119→74.112 /
+    421.185→74.652 (5.28×).
+  - 1024/4: encode 286.637→13.972 /286.817→16.612,
+    visit+spawn 146.830→67.786 /160.418→70.928.
+  - 64/4: encode 26.097→11.973, 256/32: 151.544→89.011,
+    4/4: 12.365→12.475 (near parity).
+  - 64/63 near-full: encode 174.767→181.881,
+    visit 424.579→457.008, visit+spawn 904.124→940.642;
+    p50 +4%, +8%, +4% tradeoffs; 256/32 visit p95 increased.
+    All wire sizes/digests, real values and requested ECS allocation
+    bytes identical (4096/4: 6,000,040 B, 8146ba0ddd4cb190,
+    world 6,509,864 B). Separate live V262/V263 tests at 4/64/4096
+    and 64/63: same data/digests, no median p50 regression.
+    [Full measurements and caveats](docs/ecsdb.md#compact-draft-presence-v263).
+- Root Cloud GCC14 Werror Release incremental 170 jobs, actual Bullet,
+  Jolt5.7.0/Box2D3.1.1 + SDL/Mesa render/audio/TLS/examples/client ON,
+  editor OFF. Exact named allowlist 244/244 (46.90s), relocated SDK
+  12/12 inner native checks, procedural_style, module_boundaries.
+  Standalone examples 5/5 (0.97s); Debug Werror ASan/UBSan standalone
+  ECSDB checked access 10/10 (0.24s, LSan disabled).
+  Actual SDL/Mesa GL 5/5 (125.49s): render/UI, inventory interaction,
+  Scarred Roads native combat/limb replacement + exact MatchSave reload,
+  client smoke. Fresh inventory/restored frames inspected. Software GL,
+  not owner GPU, no art change, FPS, .NET rerun, Win/macOS or WAN claim.
+  Owner build/GPU and stable binary untouched.
+- Next: profile real Level V3 writer's two schema-wide membership scans;
+  preserve required-component admission, exact file order and stable
+  parent adaptation, runtime-only exclusion. Reuse shared ECS projection
+  only if measured; no second serializer. Full roadmap and subsequent
+  honest review remain open.
 
 ### 27 декабря — V262: ECSDB — кодирование фактических компонентов
 

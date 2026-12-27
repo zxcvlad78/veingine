@@ -27,7 +27,8 @@ Draft *draft_create(const Database *d){
     a->db=d;const size_t bytes=schema::registry_native_bytes(d);
     a->bytes=static_cast<uint8_t *>(memory::allocate_aligned(bytes?bytes:1,schema::registry_native_alignment(d)));
     if(!a->bytes){draft_destroy(a);return nullptr;}
-    a->present=static_cast<uint8_t *>(calloc(count,1));
+    a->presence_words=presence_word_count(count);
+    a->present=static_cast<uint64_t *>(calloc(a->presence_words,sizeof(*a->present)));
     a->component_capacity=world?capacity:0;
     if(world){a->components=static_cast<ecs::EcsComponent *>(malloc(size_t(capacity)*sizeof(ecs::EcsComponent)));
         a->initials=static_cast<const void **>(malloc(size_t(capacity)*sizeof(void *)));}
@@ -35,13 +36,13 @@ Draft *draft_create(const Database *d){
     return a;
 }
 void draft_destroy(Draft *a){if(a){memory::free_aligned(a->bytes);free(a->present);free(a->components);free(a->initials);free(a);}}
-void draft_reset(Draft *a){if(a)memset(a->present,0,database_count(a->db));}
+void draft_reset(Draft *a){if(a)memset(a->present,0,size_t(a->presence_words)*sizeof(*a->present));}
 bool draft_add_entry(Draft *a,const Entry *e){
     if(!a||!e)return false;
-    const size_t i=size_t(schema::registry_index(a->db,e));if(i>=database_count(a->db)||a->present[i])return false;
+    const uint32_t i=schema::registry_index(a->db,e);if(i>=database_count(a->db)||draft_present(a,i))return false;
     const auto &s=*e->binding.schema;
     if(s.storage.size){if(s.initial)memcpy(a->bytes+e->native_offset,s.initial,s.storage.size);else memset(a->bytes+e->native_offset,0,s.storage.size);}
-    a->present[i]=1;return true;
+    draft_mark_present(a,i);return true;
 }
 bool draft_add(Draft *a,const char *key,DraftDiagnostic *diagnostic){
     if(diagnostic)*diagnostic={};
@@ -56,7 +57,7 @@ bool draft_property(Draft *a,const char *key,const char *field,const char *value
     if(!a||!key||!*key||!field||!*field||!value){diagnose(diagnostic,DraftError::invalid_argument,key,field);return false;}
     const auto *e=find_entry(a->db,key);
     if(!e){diagnose(diagnostic,DraftError::unknown_component,key);return false;}
-    if(!a->present[schema::registry_index(a->db,e)]){diagnose(diagnostic,DraftError::component_not_present,key);return false;}
+    if(!draft_present(a,schema::registry_index(a->db,e))){diagnose(diagnostic,DraftError::component_not_present,key);return false;}
     const auto *property=find_property(*e->binding.schema,field);
     if(!property){diagnose(diagnostic,DraftError::unknown_field,key,field);return false;}
     if(!schema::property_parse(*property,a->bytes+e->native_offset,value)){
@@ -69,10 +70,10 @@ bool draft_set_native(Draft *a,uint32_t i,const void *value){
     const auto &e=*schema::registry_entry(a->db,i);const auto &s=*e.binding.schema;
     if((s.storage.size&&(!value||(uintptr_t(value)&(s.storage.alignment-1))))||!schema::schema_value_valid(s,value))return false;
     if(s.storage.size)memmove(a->bytes+e.native_offset,value,s.storage.size);
-    a->present[i]=1;return true;
+    draft_mark_present(a,i);return true;
 }
 const void *draft_value(const Draft *a,uint32_t i){
-    if(!a||i>=database_count(a->db)||!a->present[i])return nullptr;
+    if(!a||i>=database_count(a->db)||!draft_present(a,i))return nullptr;
     const auto &e=*schema::registry_entry(a->db,i);const auto *value=a->bytes+e.native_offset;
     return schema::schema_value_valid(*e.binding.schema,e.binding.schema->storage.size?value:nullptr)?value:nullptr;
 }
@@ -104,8 +105,8 @@ ecs::EcsStatus draft_composition(Draft *a,ecs::EcsTypes extra,ecs::EcsTypes *com
     if(extra.count>a->component_capacity)return ecs::ECS_LIMIT;
     for(uint32_t i=1;i<extra.count;++i)if(extra.ids[i]<=extra.ids[i-1])return ecs::ECS_INVALID;
     auto *world=schema::registry_world(a->db);if(!world)return ecs::ECS_INVALID;
-    const auto total=database_count(a->db);uint32_t n=0;
-    for(uint32_t i=0;i<total;++i)if(a->present[i]){
+    uint32_t n=0;PresenceCursor cursor{a,0,0};
+    for(uint32_t i=next_present(cursor);i!=UINT32_MAX;i=next_present(cursor)){
         const auto &e=*schema::registry_entry(a->db,i);
         if(!schema::schema_value_valid(*e.binding.schema,e.binding.schema->storage.size?a->bytes+e.native_offset:nullptr)){
             diagnose(diagnostic,DraftError::invalid_component_value,e.binding.schema->key);return ecs::ECS_INVALID;
@@ -122,7 +123,8 @@ ecs::EcsStatus draft_composition(Draft *a,ecs::EcsTypes extra,ecs::EcsTypes *com
     qsort(a->components,n,sizeof(*a->components),id_compare);
     for(uint32_t i=1;i<n;++i)if(a->components[i]==a->components[i-1])return ecs::ECS_INVALID;
     memset(a->initials,0,size_t(n)*sizeof(*a->initials));
-    for(uint32_t i=0;i<total;++i)if(a->present[i]){
+    cursor={a,0,0};
+    for(uint32_t i=next_present(cursor);i!=UINT32_MAX;i=next_present(cursor)){
         const auto &e=*schema::registry_entry(a->db,i);
         uint32_t lo=0,hi=n;while(lo<hi){const uint32_t mid=lo+(hi-lo)/2;if(a->components[mid]<e.binding.component)lo=mid+1;else hi=mid;}
         if(lo>=n||a->components[lo]!=e.binding.component)return ecs::ECS_INVALID;
