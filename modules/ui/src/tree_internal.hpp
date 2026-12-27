@@ -96,6 +96,7 @@ void publish_virtual_bindings(UiTree *);
 bool virtual_list_valid(const VirtualList &);
 TreeStatus virtual_list_layout(UiTree *,Record &);
 bool virtual_list_seek(UiTree *,Record &,uint32_t item);
+bool collect_optional(UiTree *);
 TreeStatus layout(UiTree *);
 float length(const UiTree *, Val, float available, float automatic);
 bool text_scale(const TextFont *, float *);

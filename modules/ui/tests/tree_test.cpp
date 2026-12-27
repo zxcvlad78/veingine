@@ -68,6 +68,60 @@ static void retained_frame(){
           "invalid authored frame rejected before publishing layout");
     ui_destroy(ctx);ui_tree_destroy(t);ecs_destroy(w);
 }
+static void sparse_capability_collection() {
+    auto *w = ecs_create({16, ui_component_count(), 8});
+    UiComponents ids{};
+    auto *tree = ui_tree_create({2, 4, 0});
+    check(w && tree && ui_register_components(w, &ids) == ECS_OK, "optional pool fixture");
+    Node n{};
+    n.width = px(25); n.height = px(25); n.position_type = PositionType::Absolute;
+    auto first = spawn(w, ids, n);
+    n.left = px(40);
+    auto second = spawn(w, ids, n);
+    const Visibility hidden{false}, visible{true};
+    const Interaction pointer{};
+    EcsEntity outside[4]{};
+    for (auto &e : outside)
+        check(ecs_spawn(w, {}, &e) == ECS_OK, "non-UI entity");
+    // Sparse path: skip an actual non-node member; node with no member is visible.
+    check(ecs_add(w, outside[0], ids.visibility, &hidden) == ECS_OK &&
+          ecs_add(w, first, ids.visibility, &hidden) == ECS_OK &&
+          ecs_add(w, second, ids.interaction, &pointer) == ECS_OK &&
+          ui_tree_layout(tree, w, ids, {0, 0, 100, 100}) == TREE_OK &&
+          !computed(w, ids, first).visible && computed(w, ids, second).visible, "dense optional pool");
+    // Larger pool: probing tree rows is cheaper than scanning unrelated members.
+    for (uint32_t i = 1; i < 4; ++i)
+        check(ecs_add(w, outside[i], ids.visibility, &hidden) == ECS_OK, "larger shared pool");
+    check(ecs_set(w, first, ids.visibility, &visible) == ECS_OK &&
+          ecs_add(w, second, ids.visibility, &hidden) == ECS_OK &&
+          ui_tree_layout(tree, w, ids, {0, 0, 100, 100}) == TREE_OK &&
+          computed(w, ids, first).visible && !computed(w, ids, second).visible, "larger optional pool");
+    // Remove and relocate dense rows. Next layout must rebuild exact pointers.
+    check(ecs_remove(w, second, ids.visibility) == ECS_OK &&
+          ecs_remove(w, outside[0], ids.visibility) == ECS_OK &&
+          ecs_remove(w, outside[1], ids.visibility) == ECS_OK &&
+          ecs_remove(w, outside[2], ids.visibility) == ECS_OK &&
+          ecs_remove(w, outside[3], ids.visibility) == ECS_OK &&
+          ui_tree_layout(tree, w, ids, {0, 0, 100, 100}) == TREE_OK &&
+          computed(w, ids, second).visible, "sparse pool relocation");
+    UiTreeRoute route{};
+    check(ui_tree_interact(tree, {{45, 5}, 0, true, true, false, 0, nullptr, 0}, &route) == TREE_OK &&
+          route.pointer_consumed && static_cast<const Interaction *>(ecs_get_const(w, second, ids.interaction))->pressed,
+          "actual sparse mutable state");
+    // Invalid optional frame on a non-node is outside the tree. The same
+    // invalid value on a Node fails before replacing its published geometry.
+    Frame invalid{}; invalid.texture = 0;
+    check(ecs_add(w, outside[0], ids.frame, &invalid) == ECS_OK &&
+          ui_tree_layout(tree, w, ids, {0, 0, 100, 100}) == TREE_OK, "ignore non-node frame");
+    const auto old = computed(w, ids, second).rect;
+    check(ecs_add(w, second, ids.frame, &invalid) == ECS_OK &&
+          ui_tree_layout(tree, w, ids, {0, 0, 200, 200}) == TREE_INVALID &&
+          rect(computed(w, ids, second).rect, old.x, old.y, old.width, old.height), "invalid node frame stays atomic");
+    check(ecs_remove(w, second, ids.frame) == ECS_OK &&
+          ui_tree_layout(tree, w, ids, {0, 0, 100, 100}) == TREE_OK, "optional pool reuse");
+    ui_tree_destroy(tree);
+    ecs_destroy(w);
+}
 static void layout_tests() {
     auto *w = ecs_create({100, 64, 16});
     UiComponents ids{};
@@ -629,7 +683,7 @@ int main(int argc, char **argv) {
           ecs_stats(small).components==before.components&&ecs_stats(small).allocated_bytes==before.allocated_bytes,
           "atomic UI bundle exhausted without consuming IDs");
     ecs_destroy(small);
-    registry_capacity();retained_frame();
+    registry_capacity();retained_frame();sparse_capability_collection();
     layout_tests();
     grid_and_invalid_mapping();
     interaction();

@@ -56,11 +56,11 @@ Attach optional `Frame` via `ids.frame` to draw a textured center, repeated hori
 4. Update visual components; repeat layout if geometry/content/scroll changed. Rebuild if ECS structurally changed (stale snapshot rejected). Caller may reuse an unchanged layout.
 5. ui_begin, ui_tree_draw, ui_end; consume draw data via the chosen backend. An invalid/stale tree invalidates the open draw frame; no partial stream is published.
 
-Layout traverses data in bounded reusable records, sorts only when sibling/root ordering requires it, runs intrinsic size bottom-up and positions top-down; no allocations in layout/interact/draw after setup. Commands merge through the original UI draw stream.
+Layout traverses data in bounded reusable records, sorts only when sibling/root ordering requires it, runs intrinsic size bottom-up and positions top-down; no allocations in layout/interact/draw after setup. Commands merge through the original UI draw stream. Optional layout/control components are collected from their ECS dense sparse-set pools after indexing the Node rows. Empty pools need no per-node probes; each present member is mapped by the full generational handle. If a pool is larger than the tree, scan only its Node rows. Non-node members are ignored, and all borrowed pointers are reacquired on each layout. Validation still precedes geometry publication. No extra per-node storage or allocation is required.
 
 ## Scope
 
-This is a native subset, not a complete port of Bevy/Taffy: single-line flex, explicitly declared grid tracks with spans and automatic cell placement. No flex-wrap, implicit grid tracks, CSS minmax, baseline alignment, transforms/independent z-index, automatic dirty tracking, focus navigation or text shaping. Hit testing and clipping are rectangular, even with rounded visuals. Sibling order determines paint and hit order. Text uses existing UTF-8 glyph metrics. Unchanged layout can be reused by caller; automatic invalidation is not implemented.
+This is a native subset, not a complete port of Bevy/Taffy: single-line flex, explicitly declared grid tracks with spans and automatic cell placement. No flex-wrap, implicit grid tracks, CSS minmax, baseline alignment, transforms/independent z-index, automatic dirty tracking or full text shaping. Hit testing and clipping are rectangular, even with rounded visuals. Sibling order determines paint and hit order. Text uses existing UTF-8 glyph metrics. Unchanged layout can be reused by caller; automatic invalidation is not implemented.
 
 ## Build and verification
 

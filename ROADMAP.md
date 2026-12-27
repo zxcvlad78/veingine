@@ -85,6 +85,9 @@
 - [ ] 2D/3D: advance batching, materials, lighting/shadows, culling, animated
   assets, transparent rendering, particles, LOD/streaming, profiling actual
   frame and owner-visible tests only with consent.
+- [x] UI: sparse capability collection from actual ECS pools, bounded alternate
+  traversal, unchanged memory and visible geometry, measured layout improvement
+  plus real menu/inventory/console/widget checks.
 - [ ] UI: improve retained layout, focus, editing, sliders, popup, drag/drop,
   keyboard/accessibility, shaping, themes and usability; editor features
   explicitly deferred until stable engine APIs.

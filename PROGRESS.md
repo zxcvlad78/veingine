@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V204 — native Jobs/Schedule callback failure (27.12.2026). Ранее записанные
+Текущий проверенный срез: V205 — ECS UI sparse capability collection (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -26,6 +26,55 @@
 - Последний verified build: 97/97 CPU, 97/97 ASan/UBSan с actual .NET;
   16/16 Veinbash transport tests (TCP/TLS, 8/16/32 seats),
   3/3 реальный SDL/Mesa GL. Видеокарта владельца и текущий бинарник не затронуты.
+
+### 27 декабря — V205: ECS UI sparse capability collection
+
+- Измеренный bottleneck: layout каждый раз пробовал 20 optional
+  sparse-компонентов для каждого Node, даже когда их pool пуст.
+  10000 children + root = 200020 обычных sparse lookups, независимо
+  от наличия контролов. Новый отдельный `tree_components.cpp` отвечает
+  только за сбор и validation этих данных. `tree.cpp` создаёт индекс
+  настоящих Node из dense archetype columns; optional pool собирается
+  через existing ECS single-component query, с полным generational
+  entity lookup. Для pool крупнее дерева проверяются только его Node.
+  Нет второго состояния, новых per-node полей, аллокаций или изменения
+  публичного API; borrowed pointers обновляются каждый layout.
+- Перенесена существующая validation (slider, text field, choices,
+  drag/drop, virtual list, frame, popup), removed redundant slider
+  conflict check уже проверенный общим control count. Non-node members
+  игнорируются, пустой UI не обходит pools. Invalid values still fail
+  before publishing geometry. Regression: sparse/dense larger-pool
+  passage with unrelated entities, removal/dense relocation, actual
+  mutable Interaction, invalid non-node and Node Frame validation,
+  old published rect intact, reuse. Standalone Release Werror7/7.
+- Matched Release benchmark same actual ECS setup, five counterbalanced
+  single-core runs, 5 warmup + 101 measured frames each, 16/128/1024/10000
+  children (mixed = visibility/disabled/interaction/focus on actual
+  subsets, same visible geometry). Median of per-run layout p50/p95
+  (ms): 16 simple .007/.007→.007/.007; 128 simple .048/.049→.041/.065;
+  1024 simple .381/.467→.331/.397, mixed .392/.496→.337/.435;
+  10000 simple 3.964/4.325→3.506/3.870 (~11.6% median), mixed
+  4.044/4.540→3.602/4.280 (~10.9%). Draw emission roughly unchanged
+  (10000 simple 1.686→1.690ms median); no broad FPS claim.
+  Scratch3972160B, ECS3531913B simple/3847897B mixed unchanged.
+  Separate exact geometry hashes equal across all eight workloads.
+- Complete Debug Werror97/97 (18.10s), ASan/UBSan97/97 (24.85s) real
+  Jolt/Bullet/Box2D and .NET, local TCP/TLS/server16/16 (46.26s).
+  SDL/Mesa GL3/3 plus actual UI runtime12/12 (25.91s): font/glyph
+  rendering, widgets, virtual list, legacy inventory popup and drag,
+  actual menu/settings/seed/save, console and debug overlay.
+  Actual dark/light ECS UI example screenshots (1120x700) pixel-identical
+  to V204 after scripted interactions (172 ECS nodes, 100000 logical rows,
+  7992 vertices/10 commands; 100000 logical rows are virtualized, not
+  physical 100000 UI entities). Inspected both and legacy inventory.
+- Actual Veinbash menu/game screenshots relative to V204 differ
+  25/614400 and 26/1024000 RGB pixels respectively, 11 skin RGBA
+  identical; actual9 timber/27.70 simulated seconds, animation,
+  cargo, particles, fog, audio; 121 starts min522.137ms software GL,
+  frame cap60 retained. Dedicated60 ticks2405 dropped0. No owner GPU
+  tests, no visual redesign or production UI acceptance claim; owner
+  stable binaries unchanged. Continue practical UI capabilities and
+  engine module audit, see [ECS UI contract](docs/ui_tree.md).
 
 ### 27 декабря — V204: Jobs/Schedule native callback failure
 

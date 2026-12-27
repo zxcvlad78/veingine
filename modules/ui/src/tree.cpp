@@ -330,73 +330,20 @@ static TreeStatus layout_impl(UiTree *t, ecs::EcsWorld *world, const UiComponent
             r = {};
             r.entity = e;
             r.node = nodes + i;
-            r.tooltip=static_cast<const Tooltip *>(ecs::ecs_get_const(world,e,ids.tooltip));
-            if(r.tooltip){float scale{};if(!r.tooltip->text.bytes||!r.tooltip->text.length||
-                !tree_detail::text_scale(&r.tooltip->font,&scale))return TREE_INVALID;}
             r.published = computed + i;
             r.parent_entity = parents[i].entity;
             r.order = parents[i].order;
             r.first = r.last = r.next = r.parent = none;
             r.visible = true;
-            r.grid = static_cast<const GridTemplate *>(ecs::ecs_get_const(world, e, ids.grid));
-            r.placement = static_cast<const GridPlacement *>(ecs::ecs_get_const(world, e, ids.placement));
-            r.scroll = static_cast<ScrollPosition *>(ecs::ecs_get(world, e, ids.scroll));
-            r.interaction=static_cast<Interaction *>(ecs::ecs_get(world,e,ids.interaction));
-            if (auto *v = static_cast<const Visibility *>(ecs::ecs_get_const(world, e, ids.visibility)))
-                r.visible = v->visible;
-            r.focus=static_cast<const FocusTarget *>(ecs::ecs_get_const(world,e,ids.focus));
-            if (const auto *disabled=static_cast<const Disabled *>(ecs::ecs_get_const(world,e,ids.disabled)))
-                r.disabled=disabled->disabled;
-            r.slider=static_cast<Slider *>(ecs::ecs_get(world,e,ids.slider));
-            if(r.slider){
-                if(!r.interaction||!r.focus||!tree_detail::slider_valid(*r.slider))return TREE_INVALID;
-                r.disabled=r.disabled||r.slider->minimum==r.slider->maximum;
-                if(const auto *style=static_cast<const SliderStyle *>(ecs::ecs_get_const(world,e,ids.slider_style));
-                   style&&!tree_detail::slider_style_valid(*style))return TREE_INVALID;
-            }
-            r.text_field=static_cast<TextField *>(ecs::ecs_get(world,e,ids.text_field));
-            r.checkbox=static_cast<Checkbox *>(ecs::ecs_get(world,e,ids.checkbox));
-            r.radio_group=static_cast<RadioGroup *>(ecs::ecs_get(world,e,ids.radio_group));
-            r.radio=static_cast<RadioButton *>(ecs::ecs_get(world,e,ids.radio_button));
-            r.combo=static_cast<ComboBox *>(ecs::ecs_get(world,e,ids.combo_box));
-            r.drag_source=static_cast<const DragSource *>(ecs::ecs_get_const(world,e,ids.drag_source));
-            r.drop_target=static_cast<const DropTarget *>(ecs::ecs_get_const(world,e,ids.drop_target));
-            if((r.drag_source&&(!r.interaction||!tree_detail::drag_source_valid(*r.drag_source)))||
-               (r.drop_target&&(!r.interaction||!tree_detail::drop_target_valid(*r.drop_target))))return TREE_INVALID;
-            r.virtual_list=static_cast<const VirtualList *>(ecs::ecs_get_const(world,e,ids.virtual_list));
-            r.virtual_row=static_cast<VirtualRow *>(ecs::ecs_get(world,e,ids.virtual_row));
-            r.virtual_item=none;
-            if(r.virtual_list&&(!r.scroll||!tree_detail::virtual_list_valid(*r.virtual_list)||
-                r.node->overflow_y!=Overflow::Scroll||r.node->overflow_x==Overflow::Scroll||r.node->display==Display::Grid))return TREE_INVALID;
-            // One state reducer per control; group containers cannot also be inputs.
-            const unsigned controls=unsigned(r.slider!=nullptr)+unsigned(r.text_field!=nullptr)+unsigned(r.checkbox!=nullptr)+unsigned(r.radio!=nullptr)+unsigned(r.combo!=nullptr);
-            if(controls>1||(r.radio_group&&controls)||((r.drag_source||r.drop_target)&&(controls||r.radio_group)))return TREE_INVALID;
-            if(r.checkbox||r.radio||r.combo){
-                if(!r.interaction||!r.focus)return TREE_INVALID;
-                if(const auto *skin=static_cast<const ChoiceStyle *>(ecs::ecs_get_const(world,e,ids.choice_style));
-                   skin&&!tree_detail::choice_style_valid(*skin))return TREE_INVALID;
-            }
-            if(r.combo){
-                float scale{};
-                if(ecs_has(world,e,ids.text)||!tree_detail::text_scale(static_cast<const TextFont *>(ecs::ecs_get_const(world,e,ids.text_font)),&scale))return TREE_INVALID;
-            }
-            // Text editing owns the text buffer, independent of static Text.
-            if(r.text_field&&(!r.interaction||!r.focus||r.slider||ecs_has(world,e,ids.text)||
-               !tree_detail::text_field_valid(t,r)))return TREE_INVALID;
-            if(const auto *frame=static_cast<const Frame *>(ecs::ecs_get_const(world,e,ids.frame));
-               frame&&!ui_frame_valid(*frame))return TREE_INVALID;
-            r.popup=static_cast<Popup *>(ecs::ecs_get(world,e,ids.popup));
-            if(r.popup){
-                ++t->popup_count;
-                if(r.node->position_type!=PositionType::Absolute)return TREE_INVALID;
-                r.visible=r.visible&&r.popup->open;
-            }
+            r.virtual_item = none;
             t->preorder[n] = n;
             insert(t, n);
         }
     }
     if (result != ecs::ECS_END)
         return TREE_STALE;
+    if (!tree_detail::collect_optional(t))
+        return TREE_INVALID;
     for (uint32_t i = 0; i < t->count; ++i) {
         auto &r = t->records[i];
         if (r.parent_entity.generation) {
