@@ -17,5 +17,6 @@ if(VEINGINE_TESTS AND VEINGINE_GPU_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_A
     enable_testing()
     add_test(NAME veingine_ui_demo COMMAND veingine_ui_demo --smoke)
     add_test(NAME veingine_ui_demo_focus_scroll COMMAND veingine_ui_demo --focus-scroll-smoke)
-    set_tests_properties(veingine_ui_demo veingine_ui_demo_focus_scroll PROPERTIES TIMEOUT 20)
+    add_test(NAME veingine_ui_demo_kerning COMMAND veingine_ui_demo --smoke --kerning)
+    set_tests_properties(veingine_ui_demo veingine_ui_demo_focus_scroll veingine_ui_demo_kerning PROPERTIES TIMEOUT 20)
 endif()

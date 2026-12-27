@@ -165,9 +165,10 @@
   first-match, missing-glyph fallback and exact layout geometry.
   Dense first/mid/tail probes, sparse admission, no extra allocation,
   actual HUD label and exact draw-stream comparisons.
-- [ ] Improve UI typography: optional native font kerning with explicit
+- [x] Improve UI typography: optional native font kerning with explicit
   pair/query budgets and shared measure/draw/wrap/caret rules;
-  full shaping, bidi and IME remain separate capabilities.
+  full shaping, bidi and IME remain separate capabilities. Native FreeType
+  oracle, exact legacy draw, bounded opt-in pair memory and installed SDK.
 - [x] Level V3 load/staging: bounded actual decoded custom ordinals,
   shared native insertion, dense and legacy/history fallback, atomic
   replacement and stable parents. Actual 100k authored/4096 custom

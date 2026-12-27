@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V270 — dense UI glyph lookup (28.12.2026). Ранее записанные
+Текущий проверенный срез: V271 — native UI font kerning (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -31,6 +31,47 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 28 декабря — V271: нативный горизонтальный кернинг UI
+
+- Опциональная таблица `UiKerningPair` (12 B/пара, сортировка по двум
+  codepoint) принадлежит атласу; два явных бюджета ограничивают реальные
+  FreeType queries (число загруженных глифов²) и nonzero pairs. Оба нуля
+  сохраняют прежнее поведение; один нулевой бюджет invalid. Построение
+  использует собранные при rasterization FT glyph indices, не делает
+  дополнительных runtime обращений к FT; rejected build не публикуется,
+  выход и предыдущий ресурс неизменны. Освобождение pixel buffer оставляет
+  pairs; destroy освобождает весь ресурс. Cold atlas ownership выделено в
+  font_atlas.cpp (SRP). C++ aggregate source-compatible, rebuild native
+  clients; C ABI не изменён.
+- Общий шаг размещения glyph для measure, fit, wrap, draw, mouse caret:
+  signed x adjustment по фактическим глифам (включая fallback), сброс
+  на newline, отдельный suffix run. Invalid finite/negative adjusted
+  advance не публикует draw stream. No per-frame allocation. Без
+  кернинга шаблонный путь measure выбирается один раз на строку;
+  предыдущий glyph не записывается для отключённой возможности. Демо
+  opt-in `--kerning`. Game HUD по умолчанию не меняется.
+- Independent FreeType oracle: 159 glyphs, Serif 93 pairs (1116B),
+  Sans 110 pairs (1320B), AV −1 px at 18px; сравнение всех пар и
+  file/memory atlas, exact budgets/rollback, custom signed placement,
+  CRLF, fallback, wrap/fit, click caret and invalid external table.
+- Actual authored Veinbash Serif HUD (22px, 287 glyphs): 493 pairs =
+  5916 B, actual atlas build примерно 3.7–5.6 ms enabled vs ~1.2–1.5 ms
+  clean runs disabled. 100k actual labels median of three p50:
+  V270 15.065ms, final disabled 15.500ms (+2.9%, noisy p95),
+  enabled 28.643ms; expected cost optional pair lookups, не заявка
+  об ускорении. Initial disabled regression 18.33 vs 14.66ms устранена
+  специализированным общим шагом; exact label digest 109ecbfab2793d25.
+- Standalone Werror UI 9/9, ASan/UBSan 9/9 (0.20s, leak detector disabled),
+  initial actual GL standalone 3/3 including kerning, full clean root
+  1129 build steps, final root incremental Werror; independent installed
+  SDK fixture initial failed because native oracle directly includes FT
+  headers: fixed direct test dependency (no production public include).
+  Root selected 256/256 (60.78s), installed SDK inner 12/12. Actual SDL/Mesa GL 10/10 (156.42s), including new opt-in demo and existing gameplay/editor smoke. Final legacy draw exact 58,368 vertices, 32 commands in 32 frames; digest b563f32e4540b210, allocated 2,212,528B unchanged.
+- Full shaping/bidi/IME/grapheme support remains separate; no claim of
+  owner GPU performance or platform native runtime. Source-only update;
+  stable owner binaries and origin unchanged. Next: continue core roadmap
+  with native rendering/audio/physics and architecture priorities.
 
 ### 28 декабря — V270: быстрый поиск глифов UI
 

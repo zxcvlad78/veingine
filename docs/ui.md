@@ -12,7 +12,7 @@ The UI module owns ECS UI and low-level drawing. Two independent CMake projects:
 - `interaction.hpp`: stable unique nonzero `UiId` from caller (`ui_id` convenience hash seeded by a scope). `ui_control` exposes hovered/pressed/held/released/clicked; custom widgets combine this with draw functions and app state. First eligible overlapping control owns pointer input, held goes outside bounds until release; do not invoke multiple controls with same ID in a frame. `ui_text_selection` returns focused field's byte range (caller owns the clipboard adapter).
 - Clipboard editing is shared by immediate and retained fields. Supply an optional caller-owned `UiClipboard` on `UiInput` and one `UI_COPY`, `UI_CUT`, or `UI_PASTE` event (Ctrl/Cmd+C/X/V). No callback runs without an admitted focused text field and an explicit action. Copy/cut writes exactly the selected UTF-8 bytes; cut changes the buffer only after a successful write. Paste borrows disjoint bytes bounded by field capacity minus terminator, releases once after a successful read (including invalid/empty results), and uses the existing UTF-8/control filtering and whole-scalar insertion. Failed read/write, unavailable provider or empty input preserves the selection and text. A false or throwing read owns its own cleanup; release must be noexcept. Copy/cut of an empty selection and paste into a full unselected field do not access the provider. Multiple clipboard action bits are rejected. Clipboard events cannot also submit the text or insert unrelated raw input. `UiEditResult.clipboard` and `UiTreeRoute.clipboard` expose the outcome; ordinary text edits remain unchanged. The core has no SDL/OS dependency or clipboard state. The SDL example bridge owns the explicit on-demand allocation and release; no clipboard accesses from drawing, networking or scripts.
 - `widgets.hpp`: panel, label, release-to-activate button, checkbox, clamped drag slider, single-line UTF-8 text field: mouse caret/drag selection, left/right/home/end, shift, select-all, backspace/delete, overflow-safe insertion of complete UTF-8 scalars, enter/escape, horizontal caret scrolling, focus cleared on outside click/omitted widget. Input and editable storage explicitly owned by app. Supply `UI_WORD` with left/right/backspace/delete for token navigation/deletion (SDL adapter: Ctrl, including Ctrl+Shift to extend selection). Left skips preceding whitespace then the preceding token run; right consumes the current run then subsequent whitespace. Unicode White_Space separates tokens, ASCII letters/digits/underscore and other non-ASCII non-whitespace scalars are identifier runs, ASCII punctuation forms a separate run. Existing selection collapses on unshifted movement, and deletion removes an existing selection first. No language-sensitive word or extended grapheme segmentation. One shared SDL keyboard mapping for the UI examples/viewer and Veinbash menu, console and inventory quantity field preserves caller-specific action routing; repeat navigation/deletion is accepted, repeated Enter/Space activation or clipboard shortcuts are not. No SDL dependency in the core.
-- `font.hpp`: accepts caller-defined sorted immutable glyph metadata and texture; optional atlas builder uses FreeType from selected font path and sorted disjoint Unicode ranges, explicit dimensions/glyph budget/fallback. One byte of coverage per texel (mask8), sampled as white RGB + coverage alpha with reserved opaque texel (0,0). Upload via graphics TextureFormat::mask8; no redundant RGB storage, identical compositing. Set texture after upload and `white_texture` to same atlas, `white_uv` to `{.5f/width,.5f/height}` to merge solids and text. `ui_font_release_pixels` after upload retains metrics, `ui_font_destroy` releases remaining data. UTF-8 decoder rejects overlong/surrogate/invalid sequences; scalar navigation, not full grapheme segmentation. Current layout is simple left-to-right glyph advances, no shaping/kerning/bidi/IME preedit; clients can use own glyph atlas. Glyphs missing from configured ranges fall back explicitly. No runtime font rasterization per frame.
+- `font.hpp`: accepts caller-defined sorted immutable glyph metadata and texture; optional atlas builder uses FreeType from selected font path and sorted disjoint Unicode ranges, explicit dimensions/glyph budget/fallback. One byte of coverage per texel (mask8), sampled as white RGB + coverage alpha with reserved opaque texel (0,0). Upload via graphics TextureFormat::mask8; no redundant RGB storage, identical compositing. Set texture after upload and `white_texture` to same atlas, `white_uv` to `{.5f/width,.5f/height}` to merge solids and text. `ui_font_release_pixels` after upload retains glyph and pair metrics, `ui_font_destroy` releases remaining data. UTF-8 decoder rejects overlong/surrogate/invalid sequences; scalar navigation, not full grapheme segmentation. Current layout is simple left-to-right glyph advances with optional native horizontal kerning; no full shaping/bidi/IME preedit. Clients can supply their own glyph and pair metadata. Glyphs missing from configured ranges fall back explicitly. No runtime font rasterization per frame.
 
 ### Glyph lookup
 
@@ -26,6 +26,31 @@ codepoint still uses the configured fallback. No language ranges, lookup-table a
 state, metadata layout changes or text geometry changes are introduced.
 This improves common dense Latin/Cyrillic atlas runs; performance remains
 dependent on the actual distribution of glyphs.
+
+### Optional horizontal kerning
+
+`UiFontConfig::max_kerning_queries` and `max_kerning_pairs` are opt-in
+budgets: both zero disables kerning; otherwise both must be positive.
+For a face supporting native kerning, the actual loaded glyph count squared
+must fit the query budget. FreeType's `FT_Get_Kerning(FT_KERNING_DEFAULT)`
+runs only during atlas construction, using the glyph indices collected
+during rasterization. Only nonzero x adjustments are retained, in a sorted
+12-byte `UiKerningPair` array with exact codepoint keys. If a budget or
+allocation fails, no atlas is published; no partial kerning table is accepted.
+A face without native kerning uses an empty table.
+
+A custom font can borrow its own immutable table, sorted uniquely by
+(left,right). Pairs describe actual resolved glyphs, including explicit
+fallback; a missing glyph without fallback draws nothing. An adjustment
+must be finite with a finite, nonnegative adjusted advance. Layout,
+fitting, wrapping, drawing and caret selection use the same signed pair
+advance. Line breaks reset the previous glyph; independently drawn fitted
+suffixes start a separate run. Kerning is native horizontal positioning,
+not OpenType shaping, ligatures, bidi, grapheme or IME support. Neither
+FreeType calls nor allocation occur during frame text placement. The
+appended C++ fields preserve old aggregate source initialization; rebuild
+C++ consumers against the new native struct layout. The demo supports
+`--kerning`; existing app configurations remain opt-out by default.
 
 ## Backend
 

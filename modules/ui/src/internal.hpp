@@ -5,6 +5,7 @@
 #include "veingine/ui/font.hpp"
 #include "veingine/ui/layout.hpp"
 #include "veingine/ui/text_edit.hpp"
+#include <math.h>
 
 namespace veingine::ui {
 struct Layout {
@@ -33,7 +34,34 @@ bool rect_valid(UiRect);
 bool uv_valid(UiRect);
 bool color_valid(UiColor);
 bool font_metrics_valid(const UiFont &);
-bool glyph_metrics_valid(const UiGlyph &);
+inline bool glyph_metrics_valid(const UiGlyph &g) {
+    return isfinite(g.width) && g.width >= 0 && isfinite(g.height) && g.height >= 0 &&
+           isfinite(g.bearing_x) && isfinite(g.bearing_y) && isfinite(g.advance) && g.advance >= 0 &&
+           isfinite(g.uv.x) && isfinite(g.uv.y) && isfinite(g.uv.width) && isfinite(g.uv.height) &&
+           isfinite(g.uv.x + g.uv.width) && isfinite(g.uv.y + g.uv.height);
+}
+struct GlyphPlacement {
+    const UiGlyph *glyph{};
+    float adjustment{}, advance{};
+};
+template<bool Kerned>
+inline bool glyph_placement(const UiFont &font,uint32_t cp,const UiGlyph **previous,GlyphPlacement *out){
+    const auto *glyph=ui_font_glyph(font,cp);
+    if(!glyph){*out={};return true;}
+    if(!glyph_metrics_valid(*glyph))return false;
+    if constexpr(Kerned){
+        const float adjustment=*previous?ui_font_kerning(font,(*previous)->codepoint,glyph->codepoint):0;
+        const float advance=glyph->advance+adjustment;
+        if(!isfinite(advance)||advance<0)return false;
+        *out={glyph,adjustment,advance};*previous=glyph;
+    }else{
+        *out={glyph,0,glyph->advance};
+    }
+    return true;
+}
+inline bool glyph_placement(const UiFont &font,uint32_t cp,const UiGlyph **previous,GlyphPlacement *out){
+    return font.kerning_count?glyph_placement<true>(font,cp,previous,out):glyph_placement<false>(font,cp,previous,out);
+}
 UiRect intersection(UiRect, UiRect);
 bool contains(UiRect, UiPoint);
 bool hover(UiContext *, UiRect);

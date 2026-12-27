@@ -5,6 +5,8 @@
 #include "veingine/ui/interaction.hpp"
 #include "veingine/ui/layout.hpp"
 #include "veingine/ui/widgets.hpp"
+#include <ft2build.h>
+#include FT_FREETYPE_H
 #include <float.h>
 #include <math.h>
 #include <stdio.h>
@@ -460,6 +462,95 @@ static void malformed_font_metrics() {
     check(ui_measure_text(bad, "A", 1).y == 0, "invalid nominal font scale rejected");
     ui_destroy(ctx);
 }
+static void kerning_layout(){
+    const UiGlyph g[]={{'.',3,8,0,7,3,{}},{'?',7,8,0,7,10,{}},
+                       {'A',7,8,0,7,10,{}},{'V',7,8,0,7,10,{}}};
+    const UiKerningPair pairs[]={{'?', 'V', -2},{'A','V',-4},{'V','A',2}};
+    UiFont f{g,4,12,9,1,'?',0,pairs,3};
+    check(ui_measure_text(f,"AV",2).x==16&&ui_measure_text(f,"VA",2).x==22&&
+          ui_measure_text(f,"A\nV",3).x==10&&ui_measure_text(f,"A\rV",3).x==16&&
+          ui_measure_text(f,"XV",2).x==18,"pair width, newline, CR and resolved fallback");
+    UiTextFit fit{};
+    check(ui_fit_text_line(f,"AV",2,16,&fit)&&!fit.ellipsis&&fit.width==16&&fit.prefix_bytes==2,
+          "kerning exact fit");
+    check(ui_fit_text_line(f,"AVA",3,25,&fit)&&fit.ellipsis&&fit.prefix_bytes==2&&fit.width==25,
+          "fitted prefix plus independent suffix");
+    UiWrappedLine wrap{};
+    check(ui_wrap_text_line(f,"AVA",3,16,&wrap)&&wrap.bytes==2&&wrap.consumed==2&&wrap.width==16,
+          "pair wrap uses same geometry");
+    auto *c=ui_create({4096,256,8,1,fixture_style});
+    UiDrawData d{};const UiColor white{1,1,1,1};
+    check(c&&ui_begin(c,{0,0,100,100},input())==UI_OK&&
+          ui_text_scaled(c,f,{10,10},"AV\nVA",5,white,2)&&ui_end(c)==UI_OK&&
+          ui_draw_data(c,&d)==UI_OK&&d.vertex_count==24,"kerned draw");
+    check(d.vertices[0].position[0]==10&&d.vertices[6].position[0]==22&&
+          d.vertices[12].position[0]==10&&d.vertices[18].position[0]==34&&
+          d.vertices[12].position[1]-d.vertices[0].position[1]==24,"signed adjustments and newline reset");
+    const float click=fixture_style.padding+14;
+    char text[8]="AV";
+    check(ui_begin(c,{0,0,100,100},input(click,15,false,true,true,0,"A"))==UI_OK&&
+          ui_text_input(c,ui_id("kerned"),{0,0,80,40},f,text,sizeof(text)).changed&&
+          !strcmp(text,"AVA")&&ui_end(c)==UI_OK,"pointer caret uses kerned midpoint");
+    UiKerningPair invalid{'A','V',-11};f.kerning=&invalid;f.kerning_count=1;
+    check(ui_measure_text(f,"AV",2).y==0&&!ui_fit_text_line(f,"AV",2,100,&fit)&&
+          !ui_wrap_text_line(f,"AV",2,100,&wrap),"nonmonotonic external pair refused");
+    check(ui_begin(c,{0,0,100,100},input())==UI_OK&&!ui_text(c,f,{0,0},"AV",2,white)&&
+          ui_end(c)==UI_INVALID,"invalid pair cannot publish draw stream");
+    ui_destroy(c);
+}
+static void native_kerning(const char *path,const uint8_t *bytes,size_t size,UiFontConfig cfg){
+    cfg.path=path;
+    cfg.max_kerning_queries=uint64_t(cfg.max_glyphs)*cfg.max_glyphs;
+    cfg.max_kerning_pairs=uint32_t(cfg.max_kerning_queries);
+    UiFontAtlas file{},memory{};
+    check(ui_font_build(&file,cfg)==UI_OK&&ui_font_build_memory(&memory,bytes,size,cfg)==UI_OK,
+          "native kerning file and memory");
+    FT_Library lib{};FT_Face face{};
+    check(!FT_Init_FreeType(&lib)&&!FT_New_Face(lib,path,0,&face)&&
+          !FT_Set_Pixel_Sizes(face,0,cfg.pixel_height),"independent native kerning oracle");
+    check(file.font.glyph_count==memory.font.glyph_count&&file.font.kerning_count==memory.font.kerning_count,
+          "native pair counts match");
+    uint32_t count=0;
+    for(uint32_t l=0;l<file.font.glyph_count;++l)for(uint32_t r=0;r<file.font.glyph_count;++r){
+        const auto left=file.font.glyphs[l].codepoint,right=file.font.glyphs[r].codepoint;
+        FT_Vector delta{};
+        check(!FT_Get_Kerning(face,FT_Get_Char_Index(face,left),FT_Get_Char_Index(face,right),
+                              FT_KERNING_DEFAULT,&delta),"native kerning query");
+        const float expected=float(delta.x)/64;
+        check(ui_font_kerning(file.font,left,right)==expected&&ui_font_kerning(memory.font,left,right)==expected,
+              "all native kerning pairs exact");
+        count+=delta.x!=0;
+    }
+    check(count==file.font.kerning_count,"sparse native table exact");
+    if(FT_HAS_KERNING(face)){
+        UiFontAtlas rejected{};
+        cfg.max_kerning_queries=uint64_t(file.font.glyph_count)*file.font.glyph_count-1;
+        check(ui_font_build(&rejected,cfg)==UI_LIMIT&&!rejected.pixels&&!rejected.font.glyphs&&
+              !rejected.font.kerning,"query budget rollback");
+        cfg.max_kerning_queries++;
+        if(count>1){
+            cfg.max_kerning_pairs=count-1;
+            check(ui_font_build(&rejected,cfg)==UI_LIMIT&&!rejected.pixels&&!rejected.font.glyphs&&
+                  !rejected.font.kerning,"pair budget rollback");
+            cfg.max_kerning_pairs=count;
+            check(ui_font_build(&rejected,cfg)==UI_OK&&rejected.font.kerning_count==count,
+                  "exact pair budget accepted");
+            ui_font_destroy(&rejected);
+        }
+    }
+    cfg.max_kerning_pairs=0;
+    check(ui_font_build(&file,cfg)==UI_INVALID,"live atlas rejected");
+    UiFontAtlas empty{};
+    check(ui_font_build(&empty,cfg)==UI_INVALID&&!empty.pixels,"incomplete budgets refused");
+    FT_Done_Face(face);FT_Done_FreeType(lib);
+    const auto *pairs=file.font.kerning;
+    ui_font_release_pixels(&file);
+    check(file.font.kerning==pairs&&file.font.kerning_count==count,"pixels release keeps pairs");
+    printf("Native kerning: %u glyphs, %u pairs, %zu bytes, AV adjustment %.3f\n",
+           file.font.glyph_count,count,size_t(count)*sizeof(UiKerningPair),ui_font_kerning(file.font,'A','V'));
+    ui_font_destroy(&file);ui_font_destroy(&memory);
+    check(!file.font.kerning&&!memory.font.kerning,"destroy clears kerning metadata");
+}
 static void font_test(const char *path) {
     const UiCodepointRange ranges[] = {{32, 126}, {0x410, 0x44f}};
     UiFontAtlas atlas{};
@@ -496,6 +587,7 @@ static void font_test(const char *path) {
     check(ui_font_build_memory(&memory, bytes, size_t(length), cfg) == UI_INVALID &&
               memory.pixels == memory_pixels,
           "live atlas rebuild rejected without mutation");
+    native_kerning(path,bytes,size_t(length),cfg);
     memset(bytes, 0, size_t(length));
     free(bytes);
     check(ui_font_glyph(memory.font, 0x410)->codepoint == 0x410 &&
@@ -534,6 +626,7 @@ int main(int argc, char **argv) {
     paste_and_scroll();clipboard_editing();word_editing();
     custom_control();
     glyph_lookup();
+    kerning_layout();
     utf8();
     malformed_font_metrics();
     puts("UI core tests passed");

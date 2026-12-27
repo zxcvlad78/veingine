@@ -418,13 +418,15 @@ static bool keyboard_adapter_smoke(){
     return ex::ui_keyboard(in,event)&&in.keys_pressed==UI_ENTER;
 }
 int main(int argc, char **argv) {
-    bool smoke = false, light = false, focus_scroll_smoke=false;
+    bool smoke = false, light = false, focus_scroll_smoke=false, kerning=false;
     const char *capture_path = nullptr, *path = nullptr;
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--smoke"))
             smoke = true;
         else if (!strcmp(argv[i], "--focus-scroll-smoke"))
             focus_scroll_smoke=smoke=true;
+        else if (!strcmp(argv[i], "--kerning"))
+            kerning = true;
         else if (!strcmp(argv[i], "--light"))
             light = true;
         else if (!strcmp(argv[i], "--capture") && i + 1 < argc)
@@ -440,7 +442,13 @@ int main(int argc, char **argv) {
         path = font_path(&fc, &match);
     UiFontAtlas atlas{};
     UiCodepointRange ranges[] = {{32, 126}, {0x400, 0x4ff}, {0x2022, 0x2022}};
-    check(path && ui_font_build(&atlas, {path, 20, 1024, 512, 512, ranges, 3, '?'}) == UI_OK, "build font");
+    UiFontConfig font_config{path,20,1024,512,512,ranges,3,'?'};
+    if(kerning){
+        font_config.max_kerning_queries=uint64_t(font_config.max_glyphs)*font_config.max_glyphs;
+        font_config.max_kerning_pairs=uint32_t(font_config.max_kerning_queries);
+    }
+    check(path&&ui_font_build(&atlas,font_config)==UI_OK,"build font");
+    if(smoke&&kerning)printf("Native kerning pairs: %u\n",atlas.font.kerning_count);
     if(smoke){const auto *glyph=ui_font_glyph(atlas.font,0x410);check(glyph&&glyph->codepoint==0x410,"demo Cyrillic glyph present");}
     if (match)
         FcPatternDestroy(match);

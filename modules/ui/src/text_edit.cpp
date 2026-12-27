@@ -73,11 +73,13 @@ static bool valid_text(const char *text, size_t bytes) {
 }
 static size_t mouse_cursor(const UiFont &font, const char *buffer, size_t length, float x) {
     float pen = 0;
+    const UiGlyph *previous=nullptr;
     for (size_t offset = 0; offset < length;) {
         size_t start = offset;
         auto cp = ui_utf8_next(buffer, length, &offset);
-        auto *g = ui_font_glyph(font, cp);
-        float advance = g ? g->advance : 0;
+        detail::GlyphPlacement placement{};
+        if(!detail::glyph_placement(font,cp,&previous,&placement))return start;
+        const float advance=placement.advance;
         if (x < pen + advance * .5f)
             return start;
         pen += advance;

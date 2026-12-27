@@ -144,12 +144,14 @@ bool ui_text_scaled(UiContext *c, const UiFont &font, UiPoint pos, const char *t
         return detail::fail(c, UI_INVALID);
     const float line = font.line_height * scale;
     float x = pos.x, y = pos.y + font.ascent * scale;
+    const UiGlyph *previous=nullptr;
     if (!isfinite(line) || !isfinite(y))
         return detail::fail(c, UI_INVALID);
     for (size_t offset = 0; offset < bytes;) {
         uint32_t cp = ui_utf8_next(text, bytes, &offset);
         if (cp == '\n') {
             x = pos.x;
+            previous=nullptr;
             y += line;
             if (!isfinite(y))
                 return detail::fail(c, UI_INVALID);
@@ -157,17 +159,17 @@ bool ui_text_scaled(UiContext *c, const UiFont &font, UiPoint pos, const char *t
         }
         if (cp == '\r')
             continue;
-        auto *g = ui_font_glyph(font, cp);
-        if (!g)
-            continue;
-        if (!detail::glyph_metrics_valid(*g))
-            return detail::fail(c, UI_INVALID);
+        detail::GlyphPlacement placement{};
+        if(!detail::glyph_placement(font,cp,&previous,&placement))
+            return detail::fail(c,UI_INVALID);
+        const auto *g=placement.glyph;
+        if(!g)continue;
         if (g->width > 0 && g->height > 0 &&
             !detail::quad(
-                c, {x + g->bearing_x * scale, y - g->bearing_y * scale, g->width * scale, g->height * scale},
+                c, {x + (placement.adjustment+g->bearing_x) * scale, y - g->bearing_y * scale, g->width * scale, g->height * scale},
                 g->uv, font.texture, color))
             return false;
-        x += g->advance * scale;
+        x += placement.advance * scale;
         if (!isfinite(x) || !isfinite(y))
             return detail::fail(c, UI_INVALID);
     }
