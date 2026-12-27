@@ -96,6 +96,13 @@ void property_tests() {
     memset(defaults.h, 0, sizeof(defaults.h));
     defaults.h[0] = char(0xff);
     check(!schema_valid(bad), "reject invalid UTF-8 default");
+    defaults.h[0] = char(0xc2);
+    defaults.h[1] = char(0x85);
+    check(!schema_valid(bad), "schema rejects C1 control scalar");
+    defaults.h[1] = char(0xa0);
+    check(schema_valid(bad), "schema accepts nonbreaking space scalar");
+    defaults.h[1] = 0;
+
     defaults.h[0] = 0;
     const unsigned char invalid_bool = 2;
     memcpy(&defaults.g, &invalid_bool, 1);

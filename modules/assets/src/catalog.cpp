@@ -130,11 +130,11 @@ bool enumerate(AssetCatalog *catalog, DIR *root, Directory *stack, char *path, u
         if (!directory && !S_ISREG(expected.st_mode))
             continue;
 
-        if (!detail::valid_path_utf8(name)) {
+        const size_t length = strlen(name);
+        if (!detail::valid_path_utf8(name, length)) {
             message(error, capacity, "asset path is not a canonical UTF-8 path");
             break;
         }
-        const size_t length = strlen(name);
         const size_t separator = frame.path_length != 0;
         // path_length is always below path_bytes: reserve separator and NUL.
         const size_t available = path_bytes - frame.path_length - 1;

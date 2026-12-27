@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V266 — atomic file writer cleanup and error status (27.12.2026). Ранее записанные
+Текущий проверенный срез: V267 — shared strict UTF-8 scalar decoding (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -31,6 +31,48 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V267: единый строгий UTF-8 scalar decoder
+
+- Три отдельные реализации (AssetServer paths, Schema labels/text, UI
+  font) заменены одним bounded allocation-free scalar decoder в algorithm.
+  Width zero distinguishes invalid/empty input from a valid NUL.
+  Shortest-form validation, surrogate/range checks, exact byte consumption.
+  Native lexical path normalization and validation extracted to
+  `modules/assets/src/path.cpp` from Linux native I/O, explicit byte counts
+  reused by actual catalog and pack callers. Existing per-consumer policy
+  preserved (pack ASCII controls, schema C0/C1, UI one-byte invalid recovery).
+  No wire/file or public UI API change. No new resident allocations;
+  direct private CMake dependencies and docs updated.
+- Native algorithm test separately encodes every Unicode scalar
+  (1,112,064) and checks every truncated prefix, all surrogate values
+  and malformed boundaries. Actual catalog/schema/UI policy fixtures
+  extended. Differential against V266: 18,891,584 sequences, UI
+  54,300,460 steps, exact digests UI41bc51ad796a8dfa,
+  schema34f40b0f0bdc933e, path16d3cef74a51cb8b.
+  Five paired AB/BA CPU1 Cloud GCC Release runs of the mixed short-byte
+  corpus p50 563.294→601.222ms (+6.73%); earlier loop candidate +11.94%,
+  reduced by width-specialized decoding and policy-specific ASCII checks.
+  This corpus is mostly malformed, the candidate path uses an explicit
+  byte length (fixture computes strlen; actual catalog/pack already know it).
+  Not a general speed improvement or game FPS measurement.
+- Separate valid-string workload, exact V266 native source objects and
+  candidate Release libs, five paired AB/BA CPU1 runs; one million actual
+  UI+schema+path calls per workload, both variants obtain byte length:
+  ASCII filenames/labels p50 166.459→140.407ms (-15.65%);
+  mixed Cyrillic/CJK/Latin/supplementary 181.819→173.541ms (-4.55%).
+  Exact digests c7d586f1a52500a5 and b7617cbf51c076fe. This narrower
+  benchmark shows valid-input gains, not universal decoding speed.
+- Root Werror Release actual optional Bullet/Jolt5.7.0/Box2D3.1.1,
+  SDL/Mesa render/audio/TLS/examples/client ON editor OFF:
+  253/253 CPU (45.09s), relocated SDK12/12 inner native checks;
+  standalone Debug ASan/UBSan algorithm6/6, assets13/13, schema3/3,
+  UI9/9 (31/31; LSan disabled). Actual SDL/Mesa GL5/5 (123.19s),
+  including inventory, native combat/replacement and MatchSave reload,
+  client smoke. Owner GPU and installed binaries not tested or modified.
+- [Shared scalar decoder contract](docs/architecture.md#unicode-scalar-decoding).
+  Next: consolidate repeated native file snapshot comparisons while
+  retaining all existing admission, ownership and timestamp semantics.
 
 ### 27 декабря — V266: AssetServer — надёжное атомарное сохранение
 

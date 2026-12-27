@@ -87,7 +87,7 @@ bool canonical(const char *key,size_t size,char *scratch,size_t cap){
     size_t written{};
     if(!detail::normalize_path(key,scratch,cap,&written)||written!=size||memcmp(key,scratch,size))return false;
     for(size_t i=0;i<size;++i){const auto c=uint8_t(key[i]);if(c<0x20||c==0x7f)return false;}
-    return detail::valid_path_utf8(key);
+    return detail::valid_path_utf8(key,size);
 }
 }
 struct AssetPack {int fd;struct stat file;uint32_t count;size_t table_size;uint8_t *table;PackEntry *entries;};

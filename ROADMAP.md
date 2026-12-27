@@ -150,8 +150,11 @@
 - [x] AssetServer atomic writer: native callback error cleanup, first
   failure status across I/O and cleanup, real and injected failure tests.
   Existing publication semantics retained.
-- [ ] Shared strict UTF-8 scalar decoding with distinct asset path,
-  schema text and UI recovery policies; differential native checks.
+- [x] Shared strict UTF-8 scalar decoding with distinct asset path,
+  schema text and UI recovery policies; differential native checks,
+  lexical path/I/O separation, no platform portability claim.
+- [ ] Consolidate native file snapshot comparisons and high-resolution
+  metadata handling; preserve the distinct chosen/confined file contracts.
 - [x] Level V3 load/staging: bounded actual decoded custom ordinals,
   shared native insertion, dense and legacy/history fallback, atomic
   replacement and stable parents. Actual 100k authored/4096 custom

@@ -79,6 +79,13 @@ int main() {
     file_at(fd, "bad\\name");
     CHECK(!asset_catalog_create(root, 7, 2, 64, error, sizeof(error)) && strstr(error, "UTF-8"));
     CHECK(unlinkat(fd, "bad\\name", 0) == 0);
+    // Catalog path policy intentionally differs from schema text and pack controls.
+    file_at(fd, "\xc2\x85");
+    catalog = asset_catalog_create(root, 7, 2, 64, error, sizeof(error));
+    CHECK(catalog && asset_catalog_count(catalog) == 7);
+    asset_catalog_destroy(catalog);
+    CHECK(unlinkat(fd, "\xc2\x85", 0) == 0);
+
 
     // A symlink supplied as root is refused even when the path ends in '/'.
     char link_path[sizeof(root) + sizeof("/link-dir/")];

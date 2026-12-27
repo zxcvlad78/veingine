@@ -1,3 +1,4 @@
+#include "veingine/algorithm/utf8.hpp"
 #include "veingine/schema/schema.hpp"
 #include "veingine/memory/aligned.hpp"
 #include "veingine/schema/asset.hpp"
@@ -61,37 +62,18 @@ bool key_valid(const char *s) {
     return true;
 }
 bool utf8(const char *s, size_t n) {
-    const auto *p = reinterpret_cast<const uint8_t *>(s);
     for (size_t i = 0; i < n;) {
-        const uint8_t first = p[i++];
-        uint32_t cp = first, min = 0;
-        unsigned rest = 0;
+        const auto first = static_cast<uint8_t>(s[i]);
         if (first < 0x80) {
-        } else if (first >= 0xc2 && first <= 0xdf) {
-            cp = first & 0x1f;
-            min = 0x80;
-            rest = 1;
-        } else if (first >= 0xe0 && first <= 0xef) {
-            cp = first & 0xf;
-            min = 0x800;
-            rest = 2;
-        } else if (first >= 0xf0 && first <= 0xf4) {
-            cp = first & 7;
-            min = 0x10000;
-            rest = 3;
-        } else
-            return false;
-        if (rest > n - i)
-            return false;
-        for (unsigned j = 0; j < rest; ++j) {
-            const uint8_t next = p[i++];
-            if ((next & 0xc0) != 0x80)
+            if (first < 0x20 || first == 0x7f)
                 return false;
-            cp = (cp << 6) | (next & 0x3f);
+            ++i;
+            continue;
         }
-        if (cp < min || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) || cp < 0x20 ||
-            (cp >= 0x7f && cp <= 0x9f))
+        const auto scalar = algorithm::utf8_scalar(s + i, n - i);
+        if (!scalar.width || scalar.value <= 0x9f)
             return false;
+        i += scalar.width;
     }
     return true;
 }

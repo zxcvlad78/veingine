@@ -60,7 +60,7 @@ external dependencies are described in [build](build.md).
 | algorithm, jobs | threading |
 | assets | threading, algorithm |
 | ecs | memory |
-| schema | ecs, assets, memory |
+| schema | ecs, assets, memory, algorithm |
 | animation | assets, ecs, schema |
 | schedule | ecs, jobs, loop |
 | scene | ecs, schema |
@@ -72,7 +72,7 @@ external dependencies are described in [build](build.md).
 | net | ecs, schema, algorithm, memory, threading |
 | session | net, algorithm |
 | rpc | session, schema, memory |
-| ui | ecs |
+| ui | ecs, algorithm |
 | graphics | assets |
 | renderer2d, renderer3d | graphics, scene, animation, algorithm |
 | audio | scene, assets, algorithm |
@@ -81,6 +81,20 @@ external dependencies are described in [build](build.md).
 Root CMake composes targets; it checks the real dependency graph and compiles
 public headers independently. Engine modules never depend on game/example/editor
 code. See the [complete module index](README.md) for public headers and tests.
+
+## Unicode scalar decoding
+
+`algorithm/utf8.hpp` is the single bounded, allocation-free scalar decoder.
+Width zero denotes invalid input or an empty span; a literal U+0000 has
+width one. It rejects overlong forms, surrogate encodings and values above
+U+10FFFF. No text-specific policy is embedded in the decoder. Asset catalog
+and pack paths share a lexical path validator (backslash and embedded NUL
+rejected; pack has its own existing ASCII-control rule). Schema text keeps its
+C0/C1 exclusion. UI consumes exactly one byte for an invalid sequence,
+returns the replacement scalar, and preserves its EOF contract. No change to
+serialized formats, grapheme segmentation, shaping or IME support. The
+AssetServer lexical operations no longer live in the Linux file I/O unit;
+this alone is not a native filesystem port.
 
 ## Aligned native buffers
 

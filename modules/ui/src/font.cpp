@@ -1,3 +1,4 @@
+#include "veingine/algorithm/utf8.hpp"
 #include "internal.hpp"
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -10,39 +11,13 @@ namespace veingine::ui {
 uint32_t ui_utf8_next(const char *text, size_t bytes, size_t *offset) {
     if (!text || !offset || *offset >= bytes)
         return 0;
-    size_t i = *offset;
-    const auto first = static_cast<uint8_t>(text[i]);
-    ++*offset;
-    if (first < 0x80)
-        return first;
-    uint32_t cp = 0, min = 0;
-    size_t count = 0;
-    if (first >= 0xc2 && first <= 0xdf) {
-        cp = first & 31;
-        count = 2;
-        min = 0x80;
-    } else if (first >= 0xe0 && first <= 0xef) {
-        cp = first & 15;
-        count = 3;
-        min = 0x800;
-    } else if (first >= 0xf0 && first <= 0xf4) {
-        cp = first & 7;
-        count = 4;
-        min = 0x10000;
-    } else
+    const auto scalar = algorithm::utf8_scalar(text + *offset, bytes - *offset);
+    if (!scalar.width) {
+        ++*offset;
         return 0xfffd;
-    if (count > bytes - i)
-        return 0xfffd;
-    for (size_t j = 1; j < count; ++j) {
-        auto c = static_cast<uint8_t>(text[i + j]);
-        if ((c & 0xc0) != 0x80)
-            return 0xfffd;
-        cp = (cp << 6) | (c & 63);
     }
-    if (cp < min || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff))
-        return 0xfffd;
-    *offset = i + count;
-    return cp;
+    *offset += scalar.width;
+    return scalar.value;
 }
 static const UiGlyph *find_glyph(const UiFont &font, uint32_t cp) {
     if (!font.glyphs)

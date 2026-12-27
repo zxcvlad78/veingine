@@ -320,6 +320,16 @@ static void utf8() {
     const char bad[] = "\xC0\xAF";
     off = 0;
     check(ui_utf8_next(bad, 2, &off) == 0xfffd && off == 1, "reject overlong");
+    const char recovery[] = {char(0xf0), char(0x9f), 'X', 0, char(0xef), char(0xbf), char(0xbd)};
+    off = 0;
+    check(ui_utf8_next(recovery, sizeof(recovery), &off) == 0xfffd && off == 1 &&
+          ui_utf8_next(recovery, sizeof(recovery), &off) == 0xfffd && off == 2 &&
+          ui_utf8_next(recovery, sizeof(recovery), &off) == 'X' && off == 3 &&
+          ui_utf8_next(recovery, sizeof(recovery), &off) == 0 && off == 4 &&
+          ui_utf8_next(recovery, sizeof(recovery), &off) == 0xfffd && off == 7 &&
+          ui_utf8_next(recovery, sizeof(recovery), &off) == 0 && off == 7,
+          "one-byte invalid recovery, literal NUL, valid replacement, EOF");
+
     check(ui_measure_text(font, "A\nA", 3).y == 24 && ui_measure_text(font, "A", 1).x == 6,
           "fallback measure");
     UiTextFit fit{};

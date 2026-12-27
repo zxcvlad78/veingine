@@ -9,7 +9,7 @@ endif()
 if(NOT TARGET veingine::threading)
     add_subdirectory(../threading ${CMAKE_CURRENT_BINARY_DIR}/threading)
 endif()
-add_library(veingine_assets STATIC src/server.cpp src/kinds.cpp src/arena.cpp src/worker.cpp src/file.cpp src/pack.cpp src/catalog.cpp src/mesh.cpp src/chain2d.cpp src/skinned_mesh.cpp src/skeleton_layout.cpp src/mesh_import.cpp src/texture.cpp src/pcm.cpp src/raw_bytes.cpp)
+add_library(veingine_assets STATIC src/server.cpp src/kinds.cpp src/arena.cpp src/worker.cpp src/file.cpp src/path.cpp src/pack.cpp src/catalog.cpp src/mesh.cpp src/chain2d.cpp src/skinned_mesh.cpp src/skeleton_layout.cpp src/mesh_import.cpp src/texture.cpp src/pcm.cpp src/raw_bytes.cpp)
 target_compile_features(veingine_assets PUBLIC cxx_std_20)
 set_target_properties(veingine_assets PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(veingine_assets PUBLIC

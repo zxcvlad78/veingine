@@ -71,7 +71,7 @@ inline constexpr uint32_t none = UINT32_MAX;
 inline void sync_or_abort(int error){threading::require_sync(error,"assets");}
 inline const char *metadata_key(const Metadata &m){return m.borrowed?m.entry->key:m.key;}
 bool normalize_path(const char *,char *,size_t,size_t *);
-bool valid_path_utf8(const char *);
+bool valid_path_utf8(const char *,size_t);
 inline bool ranges_overlap(const void *a, size_t an, const void *b, size_t bn) {
     if (!an || !bn)
         return false;
