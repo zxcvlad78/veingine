@@ -27,9 +27,6 @@ bool child_radius_within(const PhysicsConfig &cfg,const Pose3D &p,double radius)
     const auto d=p.translation;
     return radius>0&&sqrt(double(d.x)*d.x+double(d.y)*d.y+double(d.z)*d.z)+radius<=cfg.limits.max_extent;
 }
-bool same_collider(const Collider3D &a,const Collider3D &b){
-    return a.shape==b.shape&&a.convex_margin==b.convex_margin&&same(a.dimensions,b.dimensions);
-}
 }
 bool compound_state_create(PhysicsWorld &w){return compound_cache_create(w,&w.compounds);}
 void compound_state_destroy(CompoundState *s){compound_cache_destroy(s);}

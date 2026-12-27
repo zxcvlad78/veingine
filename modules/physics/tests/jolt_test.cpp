@@ -100,6 +100,40 @@ static void parallel_runtime(){
           "eight worlds and four process runtime lifetimes");
     puts("Jolt runtime: eight actual independent worlds, four concurrent acquire/release cycles PASS");
 }
+static bool same_vec(s::Vec3 a,s::Vec3 b){return a.x==b.x&&a.y==b.y&&a.z==b.z;}
+static bool same_quat(s::Quaternion a,s::Quaternion b){return a.x==b.x&&a.y==b.y&&a.z==b.z&&a.w==b.w;}
+static bool same_state(const p::BodyState3D &a,const p::BodyState3D &b){
+    return same_vec(a.pose.translation,b.pose.translation)&&same_quat(a.pose.rotation,b.pose.rotation)&&
+           same_vec(a.velocity.linear,b.velocity.linear)&&same_vec(a.velocity.angular,b.velocity.angular);
+}
+static void native_read_snapshot(){
+    const auto backend=p::jolt_backend();auto cfg=jolt_config(3);cfg.gravity={};
+    auto *context=backend.create(cfg);check(context,"native read context");
+    const p::BodyState3D dynamic{{{2,3,4},{0,0,1,0}},{{2,-3,4},{.25f,0,-.5f}}};
+    const p::BodyState3D stationary{{{-10,2,3},{0,0,1,0}},{}};
+    const p::BodyState3D kinematic{{{10,2,3},{0,1,0,0}},{}};
+    check(backend.add(context,0,body(p::Motion3D::dynamic_body),box({.4f,.7f,.5f}),dynamic,false)&&
+          backend.add(context,1,body(p::Motion3D::static_body),sphere(.5f),stationary,false)&&
+          backend.add(context,2,body(p::Motion3D::kinematic_body),box({.3f,.6f,.4f}),kinematic,false),
+          "native staged read bodies");
+    p::BodyState3D output{};
+    check(backend.read(context,0,&output)&&same_state(output,dynamic),"staged dynamic pose and both velocities");
+    check(backend.read(context,1,&output)&&same_state(output,stationary),"staged static zero velocities");
+    check(backend.read(context,2,&output)&&same_state(output,kinematic),"staged kinematic pose and zero velocities");
+    check(backend.step(context,float(double(cfg.fixed_step_ns)*1e-9))&&backend.read(context,0,&output)&&
+          output.pose.translation.x>dynamic.pose.translation.x&&same_vec(output.velocity.linear,dynamic.velocity.linear)&&
+          output.velocity.angular.z<0,"published native dynamic pose and velocities");
+    check(backend.read(context,1,&output)&&same_state(output,stationary),"published static snapshot");
+    auto moved=kinematic;moved.pose.translation.z=7;
+    check(backend.write(context,2,moved)&&backend.read(context,2,&output)&&same_state(output,moved),"native kinematic write/read");
+    backend.remove(context,0);
+    check(!backend.read(context,0,&output)&&same_state(output,moved)&&!backend.read(context,3,&output)&&same_state(output,moved)&&
+          !backend.read(context,1,nullptr),"absent slot and null output fail without modifying snapshot");
+    check(backend.add(context,0,body(p::Motion3D::dynamic_body),sphere(.3f),dynamic,false)&&
+          backend.read(context,0,&output)&&same_state(output,dynamic),"reused native slot staged read");
+    backend.destroy(context);
+    puts("Jolt: coherent native staged/published dynamic/static/kinematic snapshots and slot reuse PASS");
+}
 static void collision(){
     auto f=fixture();
     const auto backend=p::jolt_backend();
@@ -339,4 +373,4 @@ int main(){
 #if defined(VEINGINE_TEST_JOLT_MUTEX_FAULTS)
     runtime_failures();
 #endif
-    parallel_runtime();collision();loads();exhaustion();staged_fault();queries();committed_queries();puts("Jolt independent ECS backend PASS");}
+    parallel_runtime();native_read_snapshot();collision();loads();exhaustion();staged_fault();queries();committed_queries();puts("Jolt independent ECS backend PASS");}

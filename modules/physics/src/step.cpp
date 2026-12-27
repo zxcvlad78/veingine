@@ -12,7 +12,7 @@ using detail::none;
 using detail::fault;
 using detail::read_column;
 using detail::write_column;
-PhysicsResult gather(PhysicsWorld &w,uint32_t *count){
+PhysicsResult gather(PhysicsWorld &w,uint32_t *count,uint32_t *mesh_rows){
     // Query every body, not an already-complete signature. A malformed
     // external mapping or missing required component must not hide a body.
     ecs::EcsQuery q{};if(ecs::ecs_query_begin(w.ecs,{&w.ids.body,1},{},&q)!=ecs::ECS_OK)return {PhysicsStatus::invalid,{}};
@@ -28,17 +28,25 @@ PhysicsResult gather(PhysicsWorld &w,uint32_t *count){
             const auto e=b.entities[i];
             if(*count==w.config.max_bodies)return {PhysicsStatus::capacity,e};
             if(collider[i].shape==Shape3D::compound&&!w.compounds)return {PhysicsStatus::unsupported,e};
-            if(!detail::body_within(w.config,body[i],collider[i])||!detail::finite(velocity[i])||
+            // The exact generational native slot only stores descriptors
+            // that passed this world's immutable limits and body validation.
+            // Reuse that proof and the same comparison for reconciliation;
+            // any field change or new generation still receives full validation.
+            auto slot=detail::lookup(w,e);
+            if(slot!=none&&!detail::body_matches(w.slots[slot],body[i],collider[i]))slot=none;
+            if((slot==none&&!detail::body_within(w.config,body[i],collider[i]))||!detail::finite(velocity[i])||
                (body[i].motion!=Motion3D::dynamic_body&&!detail::zero(velocity[i])))return {PhysicsStatus::invalid_body,e};
             const auto &t=transform[i];
             BodyState3D state{{t.translation,t.rotation},velocity[i]};
             if(parent[i].entity.generation||t.scale.x!=1||t.scale.y!=1||t.scale.z!=1||!detail::normalize(&state.pose)||!detail::point_within(w.config,state.pose.translation))
                 return {PhysicsStatus::invalid_transform,e};
             if(!detail::state_within(w.config,state))return {PhysicsStatus::invalid_body,e};
-            if(w.mesh_state||mesh_shape(collider[i].shape)){
-                const auto mesh=detail::gather_mesh(w,*count,e,collider[i]);if(mesh.status!=PhysicsStatus::ok)return mesh;
-            }
-            w.rows[(*count)++]={e,&body[i],&collider[i],&transform[i],&velocity[i],state,detail::lookup(w,e)};
+            if(mesh_shape(collider[i].shape)){
+                if(!mesh_rows)return {PhysicsStatus::unsupported,e};
+                const auto mesh=detail::stage_mesh_reference(w,e,collider[i],mesh_rows+*count);
+                if(mesh.status!=PhysicsStatus::ok)return mesh;
+            }else if(mesh_rows)mesh_rows[*count]=none;
+            w.rows[(*count)++]={e,&body[i],&collider[i],&transform[i],&velocity[i],state,slot};
         }
     }
     return {status==ecs::ECS_END?PhysicsStatus::ok:PhysicsStatus::invalid,{}};
@@ -61,10 +69,10 @@ namespace {
 PhysicsResult step_internal(PhysicsWorld *w){
     // All ECS input validation and capacity preflight precede backend mutation.
     const auto conflict=detail::conflicting_bodies(w->ecs,w->ids);if(conflict.status!=PhysicsStatus::ok)return conflict;
-    const auto mesh_start=detail::mesh_begin(*w);if(mesh_start.status!=PhysicsStatus::ok)return mesh_start;
+    uint32_t *mesh_rows{};const auto mesh_start=detail::mesh_begin(*w,&mesh_rows);if(mesh_start.status!=PhysicsStatus::ok)return mesh_start;
     uint32_t sensors{};const auto sensor_result=detail::sensor_preflight(w->ecs,w->ids.sensor,w->ids.body,bool(w->backend.capabilities&physics_sensors),&sensors);
     if(sensor_result.status!=PhysicsStatus::ok)return sensor_result;
-    uint32_t count{};const auto preflight=gather(*w,&count);
+    uint32_t count{};const auto preflight=gather(*w,&count,mesh_rows);
     if(preflight.status!=PhysicsStatus::ok)return preflight;
     detail::CcdBatch ccd{};const auto ccd_preflight=detail::gather_ccd(*w,&ccd);if(ccd_preflight.status!=PhysicsStatus::ok)return ccd_preflight;
     const auto compound_preflight=detail::gather_compounds(*w,count);if(compound_preflight.status!=PhysicsStatus::ok)return compound_preflight;
@@ -77,7 +85,7 @@ PhysicsResult step_internal(PhysicsWorld *w){
     for(uint32_t i=0;i<w->count;++i)w->slots[w->active[i]].seen=false;
     for(uint32_t i=0;i<count;++i){
         auto &r=w->rows[i];
-        if(r.slot!=none&&detail::body_matches(w->slots[r.slot],r,sensors&&ecs::ecs_has(w->ecs,r.entity,w->ids.sensor))&&(!w->mesh_state||detail::mesh_matches(*w,i,r.slot))&&
+        if(r.slot!=none&&w->slots[r.slot].sensor==bool(sensors&&ecs::ecs_has(w->ecs,r.entity,w->ids.sensor))&&(!mesh_shape(r.collider->shape)||detail::mesh_matches(*w,i,r.slot))&&
            (r.collider->shape!=Shape3D::compound||detail::compound_matches(*w,r)))w->slots[r.slot].seen=true;
         else {
             r.slot=none; // absent or changed authored body; recreate from current ECS state

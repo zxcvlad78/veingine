@@ -63,8 +63,9 @@ void commit_compounds(PhysicsWorld &);
 bool mesh_state_create(PhysicsWorld &);
 void mesh_state_destroy(MeshColliderState *);
 void mesh_state_stats(const PhysicsWorld &,PhysicsStats *);
-PhysicsResult mesh_begin(PhysicsWorld &);
-PhysicsResult gather_mesh(PhysicsWorld &,uint32_t row,ecs::EcsEntity,const Collider3D &);
+// Borrow the staging row array for the exclusive fixed step. Null means
+// mesh support is disabled. Only actual mesh shapes enter the loader path.
+PhysicsResult mesh_begin(PhysicsWorld &,uint32_t **rows);
 PhysicsResult stage_mesh_reference(PhysicsWorld &,ecs::EcsEntity,const Collider3D &,uint32_t *record);
 PhysicsResult skip_orphan_mesh(PhysicsWorld &,ecs::EcsEntity,const Collider3D &);
 bool mesh_reference_matches(const PhysicsWorld &,uint32_t staged,uint32_t active);
@@ -104,6 +105,7 @@ bool finite(scene::Vec3);
 bool finite(Velocity3D);
 bool zero(Velocity3D);
 bool state_matches(const Slot &,const Row &);
-bool body_matches(const Slot &,const Row &,bool sensor);
+bool same_collider(const Collider3D &,const Collider3D &);
+bool body_matches(const Slot &,const RigidBody3D &,const Collider3D &);
 }
 } // namespace veingine::physics

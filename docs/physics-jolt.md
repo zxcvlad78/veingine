@@ -101,11 +101,12 @@ The initial adapter is single-threaded, with one conservative broadphase
 layer and exact bilateral layer masks. Future worker-pool integration
 requires measurement and an explicit shared CPU budget.
 
-Jolt's factory, allocator, type registration and trace callbacks are
-process-global. The adapter shares one lifetime across its own worlds,
-refuses an already externally owned factory, and restores prior diagnostics
-when the last world is destroyed. Native code must not race or mutate
-those globals. Native assertion diagnostics retain break behavior except the
+Native readback captures the body origin, rotation, linear and angular
+velocity under one SDK read lock, not two independent BodyInterface
+lookups. A native staged body is readable before broadphase insertion;
+a missing body or invalid slot is refused without modifying the output.
+The read lock is retained (no unchecked no-lock access).
+Native assertion diagnostics retain break behavior except the
 specific Jolt 5.7.0 Update error-status assertion that immediately precedes
 a documented non-success return: that case is converted into the existing
 faulted ECS physics world, with no partial ECS output or load replay.

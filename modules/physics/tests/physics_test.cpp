@@ -18,6 +18,70 @@ static void registration_capacity(){
           "one-short physics registration refuses atomically without output change");
     e::ecs_destroy(short_world);
 }
+static uint32_t cached_body_adds{},cached_body_removes{};
+static bool cached_body_add(void *context,uint32_t slot,const p::RigidBody3D &b,const p::Collider3D &c,const p::BodyState3D &state,bool sensor){
+    ++cached_body_adds;return p::bullet_backend().add(context,slot,b,c,state,sensor);
+}
+static void cached_body_remove(void *context,uint32_t slot){++cached_body_removes;p::bullet_backend().remove(context,slot);}
+static void validated_descriptor_reuse(){
+    auto f=fixture();const auto initial=body(p::Motion3D::dynamic_body);
+    const auto shape=sphere(.5f);const auto actor=spawn(f,initial,shape,{0,4,0});
+    auto backend=p::bullet_backend();backend.add=cached_body_add;backend.remove=cached_body_remove;
+    cached_body_adds=0;cached_body_removes=0;
+    auto *w=p::physics_create(f.ecs,f.scene,f.ids,config(2),backend);check(w,"validated descriptor reuse fixture");
+    steps(w,2);check(cached_body_adds==1&&!cached_body_removes,"unchanged descriptor retains native body");
+    const auto prior=pose(f,actor);
+    auto *b=static_cast<p::RigidBody3D *>(e::ecs_get(f.ecs,actor,f.ids.body));
+    auto *c=static_cast<p::Collider3D *>(e::ecs_get(f.ecs,actor,f.ids.collider));
+    auto *v=static_cast<p::Velocity3D *>(e::ecs_get(f.ecs,actor,f.ids.velocity));
+    check(b&&c&&v,"mutable actual ECS descriptor and state");
+    const auto prior_velocity=*v;
+    auto reject=[&](){
+        const auto result=p::physics_step(w);
+        check(result.status==p::PhysicsStatus::invalid_body&&result.entity==actor&&cached_body_adds==1&&!cached_body_removes&&
+              pose(f,actor).translation.y==prior.translation.y&&!p::physics_stats(w).faulted,
+              "changed invalid authoring refused before native mutation");
+    };
+    // Deliberately use raw mutable ECS columns: no reliance on setter/schema validation.
+    b->motion=p::Motion3D::invalid;reject();*b=initial;
+    b->mass=NAN;reject();*b=initial;
+    b->friction=config(2).limits.max_friction+1;reject();*b=initial;
+    b->restitution=2;reject();*b=initial;
+    b->linear_damping=2;reject();*b=initial;
+    b->angular_damping=2;reject();*b=initial;
+    b->group=0;reject();*b=initial;
+    c->shape=p::Shape3D::invalid;reject();*c=shape;
+    c->dimensions.x=NAN;reject();*c=shape;
+    c->dimensions.x=config(2).limits.max_extent+1;reject();*c=shape;
+    c->dimensions.y=1;reject();*c=shape;
+    c->convex_margin=.01f;reject();*c=shape;
+    v->linear.x=NAN;reject();*v=prior_velocity;
+    v->angular.y=config(2).limits.max_angular_speed+1;reject();*v=prior_velocity;
+    auto *transform=static_cast<s::Transform *>(e::ecs_get(f.ecs,actor,f.scene.local));
+    check(transform,"actual mutable ECS transform");
+    auto reject_pose=[&](){
+        const auto result=p::physics_step(w);
+        check(result.status==p::PhysicsStatus::invalid_transform&&result.entity==actor&&cached_body_adds==1&&!cached_body_removes&&
+              velocity(f,actor).linear.y==prior_velocity.linear.y&&!p::physics_stats(w).faulted,
+              "unchanged body still validates changed transform before native mutation");
+    };
+    transform->rotation={0,0,0,0};reject_pose();*transform=prior;
+    transform->translation.x=NAN;reject_pose();*transform=prior;
+    transform->scale.y=2;reject_pose();*transform=prior;
+    // A changed but valid definition is admitted exactly once.
+    b->mask=2;steps(w,1);check(cached_body_adds==2&&cached_body_removes==1,"valid changed mask replaces body");
+    steps(w,1);check(cached_body_adds==2&&cached_body_removes==1,"new validated snapshot reused");
+    check(e::ecs_despawn(f.ecs,actor)==e::ECS_OK,"despawn old descriptor generation");
+    const auto next=spawn(f,initial,shape,{0,6,0});
+    check(next.index==actor.index&&next.generation!=actor.generation,"recycled ECS descriptor identity");
+    auto *next_body=static_cast<p::RigidBody3D *>(e::ecs_get(f.ecs,next,f.ids.body));
+    check(next_body,"new generation body");next_body->mass=0;
+    const auto rejected=p::physics_step(w);check(rejected.status==p::PhysicsStatus::invalid_body&&rejected.entity==next&&
+        cached_body_adds==2&&cached_body_removes==1,"new generation validation precedes old native retirement");
+    *next_body=initial;steps(w,1);check(cached_body_adds==3&&cached_body_removes==2,"valid new generation replaces native identity");
+    p::physics_destroy(w);e::ecs_destroy(f.ecs);
+    puts("Physics: exact validated descriptors, invalid changed fields, unchanged dynamic-state validation and generation reuse PASS");
+}
 struct Touch {e::EcsEntity floor,ball;p::PhysicsWorld *world;uint32_t count{};float impulse{};bool reentry_checked{};};
 static bool contact(void *opaque,const p::PhysicsContact3D &c){
     auto &t=*static_cast<Touch *>(opaque);
@@ -398,4 +462,4 @@ static void sleeping_support_edits(){
     check(velocity(f,distant).linear.y<-.1f,"later independent support removal wakes its own body");
     p::physics_destroy(w);e::ecs_destroy(f.ecs);
 }
-int main(){registration_capacity();sleeping_support_edits();collision();capacity();malformed_binding();hash_and_capabilities();shapes_damping_and_filters();atomic_outputs();backend_failure();loads();load_failure();puts("Physics real Bullet backend PASS");}
+int main(){registration_capacity();validated_descriptor_reuse();sleeping_support_edits();collision();capacity();malformed_binding();hash_and_capabilities();shapes_damping_and_filters();atomic_outputs();backend_failure();loads();load_failure();puts("Physics real Bullet backend PASS");}

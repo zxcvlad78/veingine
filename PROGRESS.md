@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V245 — native Jolt runtime ownership and physics demo registration (27.12.2026). Ранее записанные
+Текущий проверенный срез: V246 — measured 3D physics adapter hot path and coherent Jolt reads (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -29,6 +29,45 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V246: measured native 3D adapter hot path
+
+- Real 100k sphere + triangle-floor workload, temporary per-phase
+  instrumentation (restored, not a production dependency): median gather
+  7.296ms, authored matching 2.186ms, native sync 1.954ms, staged
+  output read/validation 7.736ms, final commit 1.983ms; native step .013ms
+  in this mostly sleeping workload. Independent phase medians do not sum.
+- Actual Jolt native read now takes one locking BodyLockRead and captures
+  pose plus both velocities under that lock; staged bodies are supported,
+  invalid native body refuses without output mutation. Three alternating
+  pairs baseline/candidate: adapter/consumer p50 median 20.888→19.816ms,
+  total p50 23.828→22.292ms, p95 210.716→193.958ms; variation and physical
+  active-tick misses remain. Not a game FPS claim.
+- Common 3D gather reuses exact previously validated authored descriptor
+  from the same generational live slot and immutable world limits, using
+  the same comparison for reconciliation; new or changed descriptors
+  receive full validation. Velocity/pose/sensor/asset/compound validation
+  remains independent. No added per-body memory; one duplicate collider
+  comparison removed. Native Jolt and Bullet tests passed.
+- Fused step: mesh staging borrows existing row storage once; primitive
+  rows write the existing sentinel directly, actual mesh rows still use
+  AssetServer validation, source-count checks and revision equality.
+  Exact unit quaternion normalization skips the identical multiply/divide.
+  Five alternating actual 100k pairs baseline→fused: p50 24.567→19.167ms
+  (-22.0%), adapter/consumer p50 22.497→18.105ms (-19.5%),
+  p95 217.353→217.156ms (essentially unchanged), core24,249,673B unchanged.
+  Zero measured lateral drift, height .38. Active 10k half-CCD burst
+  (five pairs), p50 27.582→27.724ms (+0.51%; no speedup), p95 variable
+  44.343→36.070ms, 60k actual stops and 60k discrete crossings per run;
+  core2,371,944B unchanged. Not stable 60Hz or game FPS.
+- Temporary per-tick digest of exact bit fields for every actual body:
+  baseline/fused identical across 180 grid ticks (100,001 bodies), 600
+  compound mesh ticks (1001), 180 Bullet triangle ticks (65) and 12 active
+  mixed native CCD ticks (1001). Restored production instrumentation.
+  Final real native demonstrations and registration 59/59 (8.63s),
+  ASan/UBSan 59/59 (109.82s), full optional root Werror105/105
+  (24.83s), ASan/UBSan105/105 (47.79s). Leak detection disabled; no
+  owner hardware, Windows/macOS or game FPS assertion.
 
 ### 27 декабря — V245: Jolt process runtime ownership and physics demo registration
 

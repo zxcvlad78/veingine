@@ -1559,3 +1559,81 @@ Fixed-step p50/p95=21.40829/197.52390 ms; native solver p50=.01121 ms,
 adapter/consumer p50=20.54484 ms (independent medians do not sum).
 The native sleeping workload still misses a sustained 60 Hz target;
 this correctness slice is not a speedup claim.
+
+
+## V246 — actual 3D adapter profile and exact committed-state comparison
+
+Temporary per-phase instrumentation of the actual 100k sphere + triangle
+floor example (180 ticks, 131,072 triangles) was removed before production
+benchmarks. Independent phase medians in milliseconds: body gather 7.296,
+authored matching 2.186, native synchronization 1.954, solver .013,
+dynamic native read/validation 7.736, final commit 1.983; all other
+phases individually below .004. Medians do not add into an exact tick.
+
+Jolt uses one SDK BodyLockRead for body origin, rotation and both
+velocities (previously two SDK interface calls, each acquiring a read
+lock). Actual staged and published native static/kinematic/dynamic
+states, both velocities, removed/reused slots, invalid slot and null
+output exercised directly; missing body refuses without output mutation.
+One-lock-only three paired runs measured median adapter/consumer
+20.888→19.816 ms; total p50 23.828→22.292, p95 210.716→193.958 ms,
+variable. No claim about runtime outside the tested scenarios.
+
+Core 3D exact live generational descriptor reuse fuses comparison and
+validation: unchanged finite values were validated on insertion against
+immutable limits; changed/new descriptors always undergo full body
+validation. Raw ECS mutation tests reject invalid motion/mass/friction/
+restitution/damping/group/shape/dimensions/margin, plus invalid velocity/
+transform even with unchanged descriptors, before native add/remove,
+native mutation or partial output. Valid mask edit and generation reuse
+recreate exactly once. Mesh staging borrows existing row storage, sets
+primitive sentinel directly, and retains actual mesh source validation
+and revision checks; no changes to compound topology or asset ownership.
+Exact unit quaternion (squared norm == 1.0, no epsilon) avoids identical
+normalization. A descriptor-only intermediate experiment was variable
+and did not prove speedup (median adapter 22.163→20.990ms but total p50
+23.328→24.164ms); retained the single proof comparison as part of the
+measured final combination, not as an independently proven win.
+
+Five alternating baseline/final Release pairs, same actual Jolt 100k
+grid workload and solver budget (400k pairs,400k contacts,131072 KiB
+scratch), no benchmark instrumentation:
+
+| Metric | Baseline median (ms) | Final median (ms) |
+| --- | ---: | ---: |
+| Fixed-step p50 | 24.56733 | 19.16650 |
+| Fixed-step p95 | 217.35306 | 217.15565 |
+| Adapter/consumer p50 | 22.49695 | 18.10473 |
+| Native solver p50 | .01095 | .01095 |
+
+p50 range 22.974–29.708/18.032–21.048 ms, adapter 21.919–24.663/
+16.524–18.546 ms, p95 201.782–231.624/192.393–225.042 ms.
+All 10 real fixtures have zero measured horizontal drift, height .38,
+core24,249,673 bytes, same asset/geometry/ECS bytes. Median adapter
+reduction19.5%; still not stable60Hz. No per-body allocation or public
+ABI change. Separate five alternating actual 10k mixed CCD bursts,
+12 ticks each: total p50 27.58222→27.72423ms (+0.51%; no speedup),
+p95 44.34328→36.06990ms (variable; baseline range29.470–157.182,
+final26.047–39.458), adapter10.82289→10.30029ms and native solver
+17.64612→17.49431ms medians. Each run actual60k stopped +60k discrete
+crossings, core2,371,944B. No visual or game FPS assertion.
+
+Separate temporary state digest (13 exact float bit words for position,
+rotation, linear/angular velocity plus entity index/generation for
+every committed body at every tick; no padding):
+- Jolt grid 100,001 bodies,180 ticks, identical digest sequence SHA256
+  `e8382dd82859ae93f6a176f9688998cab2f6e6c21bb75e822098d92d4dbd022e`.
+- Jolt compound mesh 1001 bodies,600 ticks, identical sequence
+  `12aa74d8ce653ae3fb2779d009454b643792f1bbb91e188f5de9073cc0fe9110`.
+- Bullet triangle65 bodies,180 ticks, identical sequence
+  `7c559f32b2eeb1ca5c4bd5ee9547b3edfb021ef8407af1db7379709360e7f65d`.
+- Jolt active mixed CCD1001 bodies,12 ticks, identical sequence
+  `064673a47c43498cefc1d7df26847959c0b4e34deac8d4295e86c47bb33eadbc`.
+All fixture assertions pass, exact digest comparison not a general
+collision-free equality proof. Restored instrumentation before final
+build. Final optional CPU root Linux Werror105/105 (24.83s)
+and ASan/UBSan105/105 (47.79s); actual 58 physics demos and registration
+59/59 (8.63s), ASan/UBSan59/59 (109.82s). Real official Jolt5.7.0
+separately instrumented SDK, Bullet3.24, Box2D2.4.1 and actual CLR
+in the aggregate; leak detection disabled. No game code changed, no
+owner build/GPU, native Windows/macOS or push.

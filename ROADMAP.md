@@ -34,6 +34,11 @@
   native preflight (ABI 14), actual gaps/sensors/sweeps/volume/joints.
 - [x] Jolt: native full-primitive translational CCD, отдельный marker/policy
   ABI15, legacy Bullet proxy сохранён, реальные solver/Schema/ECSDB тесты.
+- [x] Shared 3D adapter: reuse exact validated live descriptor for reconciliation,
+  one coherent native Jolt read lock, direct primitive mesh staging,
+  exact unit-quaternion fast path, no additional body memory. Actual 100k
+  sleeping-grid median overhead reduced; exact per-tick state digests and
+  active 10k CCD benchmark. Active tick target and p95 remain open.
 - [ ] Jolt: расширять заявленные capabilities только реальными операциями
   (additional CCD source geometry/rotational semantics, positive outward hull margin).
   Public solid contacts/actual normal impulses are explicitly unsupported by

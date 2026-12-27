@@ -73,6 +73,9 @@ bool normalize(Pose3D *p){
     auto &q=p->rotation;
     const double n=double(q.x)*q.x+double(q.y)*q.y+double(q.z)*q.z+double(q.w)*q.w;
     if(!isfinite(n)||n<=0)return false;
+    // Exact unit length already produces the same float bits under the
+    // ordinary normalization, including signed zeros. No epsilon shortcut.
+    if(n==1.0)return true;
     const double inv=1/sqrt(n);
     q={float(q.x*inv),float(q.y*inv),float(q.z*inv),float(q.w*inv)};
     return true;
@@ -84,8 +87,11 @@ bool state_matches(const Slot &s,const Row &r){
     return same(s.last.pose.translation,r.transform->translation)&&same(s.last.pose.rotation,r.transform->rotation)&&
            same(s.last.velocity.linear,r.velocity->linear)&&same(s.last.velocity.angular,r.velocity->angular);
 }
-bool body_matches(const Slot &s,const Row &r,bool sensor){
-    return s.sensor==sensor&&same_body_properties(s.body,*r.body)&&s.collider.shape==r.collider->shape&&s.collider.convex_margin==r.collider->convex_margin&&same(s.collider.dimensions,r.collider->dimensions);
+bool same_collider(const Collider3D &a,const Collider3D &b){
+    return a.shape==b.shape&&a.convex_margin==b.convex_margin&&same(a.dimensions,b.dimensions);
+}
+bool body_matches(const Slot &s,const RigidBody3D &body,const Collider3D &collider){
+    return same_body_properties(s.body,body)&&same_collider(s.collider,collider);
 }
 }
 bool physics_backend_valid(const Backend3D &b){

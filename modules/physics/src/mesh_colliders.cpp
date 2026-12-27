@@ -137,7 +137,8 @@ void mesh_state_stats(const PhysicsWorld &w,PhysicsStats *out){
         out->convex_shapes=w.mesh_state->active.convex_count;out->triangle_shapes=out->mesh_shapes-out->convex_shapes;
     }
 }
-PhysicsResult mesh_begin(PhysicsWorld &w){
+PhysicsResult mesh_begin(PhysicsWorld &w,uint32_t **rows){
+    *rows=nullptr;
     // One dense sparse batch, no per-body source lookup in primitive worlds.
     ecs::EcsQuery q{};ecs::EcsBatch b{};
     if(ecs::ecs_query_begin(w.ecs,{&w.ids.mesh_source,1},{},&q)!=ecs::ECS_OK)return {PhysicsStatus::invalid,{}};
@@ -146,7 +147,7 @@ PhysicsResult mesh_begin(PhysicsWorld &w){
     if(!w.mesh_state)return {status==ecs::ECS_END?PhysicsStatus::ok:PhysicsStatus::unsupported,b.count?b.entities[0]:ecs::EcsEntity{}};
     auto &s=*w.mesh_state;s.staged.count=0;s.staged.convex_count=0;s.source_count=b.count;s.gathered=0;
     memset(s.staged.map,0,size_t(s.map_size)*sizeof(uint32_t));
-    memset(s.reserved,0,size_t(w.config.mesh_colliders.max_shapes)*sizeof(bool));return {};
+    memset(s.reserved,0,size_t(w.config.mesh_colliders.max_shapes)*sizeof(bool));*rows=s.rows;return {};
 }
 PhysicsResult stage_mesh_reference(PhysicsWorld &w,ecs::EcsEntity entity,const Collider3D &collider,uint32_t *record){
     *record=none;
@@ -182,10 +183,6 @@ PhysicsResult stage_mesh_reference(PhysicsWorld &w,ecs::EcsEntity entity,const C
     }
     const uint32_t next=s.staged.count++;if(convex)++s.staged.convex_count;
     s.staged.records[next]={key,backend_slot,radius,entity};s.staged.map[pos]=next+1;*record=next;return {};
-}
-PhysicsResult gather_mesh(PhysicsWorld &w,uint32_t row,ecs::EcsEntity entity,const Collider3D &collider){
-    if(!w.mesh_state)return {mesh_shape(collider.shape)?PhysicsStatus::unsupported:PhysicsStatus::ok,mesh_shape(collider.shape)?entity:ecs::EcsEntity{}};
-    return stage_mesh_reference(w,entity,collider,&w.mesh_state->rows[row]);
 }
 PhysicsResult skip_orphan_mesh(PhysicsWorld &w,ecs::EcsEntity entity,const Collider3D &collider){
     // Inactive child never uses a solver resource; the source can remain

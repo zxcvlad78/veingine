@@ -110,6 +110,16 @@ contract, not yet a dynamic C# or C ABI plugin loader.
    existing Schedule Fixed phase and Loop with accurate declared reads/writes.
    The shared backend is exclusive work, not an arbitrary entity-parallel job.
    All actual bodies are validated and capacity preflighted before mutation.
+   For an exact generational native slot only, unchanged authored body and
+   collider fields retain the validation proof from insertion under the
+   immutable world configuration. The same field comparison controls
+   reconciliation; a new generation or any descriptor change requires full
+   body validation. Pose/velocity, loads, sensors, CCD, asset revisions and
+   compounds remain independently validated every step. Exact unit
+   quaternions skip mathematically redundant normalization without an
+   epsilon. Primitive rows record the existing no-mesh sentinel directly;
+   actual mesh references still require the normal typed AssetServer
+   validation and source counts still reject unused sources.
    Static/kinematic transforms are ECS inputs, dynamic changed pose or
    velocity is explicit external control; solver state is a runtime cache.
    Optional one-shot loads are preflighted in the sparse pool before

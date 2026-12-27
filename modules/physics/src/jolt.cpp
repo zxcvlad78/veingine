@@ -2,6 +2,7 @@
 #include <Jolt/RegisterTypes.h>
 #include <Jolt/Core/Factory.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
+#include <Jolt/Physics/Body/BodyLock.h>
 #include "veingine/threading/sync.hpp"
 #include <math.h>
 #include <float.h>
@@ -279,10 +280,13 @@ bool write(void *opaque,uint32_t slot,const BodyState3D &state){
 }
 bool read(void *opaque,uint32_t slot,BodyState3D *out){
     auto &c=*static_cast<Context *>(opaque);if(c.failed||!out||!valid_slot(c,slot))return false;
-    auto &b=c.system.GetBodyInterface();const auto id=c.slots[slot];
-    JPH::RVec3 p;JPH::Quat q;JPH::Vec3 linear,angular;
-    b.GetPositionAndRotation(id,p,q);b.GetLinearAndAngularVelocity(id,linear,angular);
-    *out={{engine_position(p),engine_rotation(q)},{engine_vec(linear),engine_vec(angular)}};
+    // One coherent native snapshot under one read lock. A staged body
+    // exists before broadphase insertion, so only lock success is required.
+    const JPH::BodyLockRead lock(c.system.GetBodyLockInterface(),c.slots[slot]);
+    if(!lock.Succeeded())return false;
+    const auto &body=lock.GetBody();
+    *out={{engine_position(body.GetPosition()),engine_rotation(body.GetRotation())},
+          {engine_vec(body.GetLinearVelocity()),engine_vec(body.GetAngularVelocity())}};
     return true;
 }
 bool step(void *opaque,float seconds){
