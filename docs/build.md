@@ -157,6 +157,14 @@ Fontconfig for the two UI demos and editor uses CMake's native
 configuration. This does not establish Windows/macOS native build or
 runtime compatibility.
 
+Compiler warnings are target-local via `cmake/VeingineWarnings.cmake`.
+GNU/Clang/AppleClang retain `-Wall -Wextra -Wpedantic`; MSVC-compatible
+frontends use `/W4`; unknown compilers retain native defaults. The
+CMake `CMAKE_COMPILE_WARNING_AS_ERROR` setting remains independent.
+Warnings do not propagate through the installed SDK. Configure-only
+policy tests cover branch selection; native MSVC/macOS builds are not
+established by these tests.
+
 The installed static-target graph rediscovers the dependencies of **all**
 enabled modules, even when the consuming program only links a subset.
 Install compatible LuaJIT, FreeType, and optional SDL3/OpenGL/GLEW, OpenSSL3,

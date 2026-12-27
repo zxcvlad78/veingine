@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 project(veingine_editor LANGUAGES CXX)
+include("${CMAKE_CURRENT_LIST_DIR}/../cmake/VeingineWarnings.cmake")
 option(VEINGINE_TESTS "Build engine tests" ON)
 option(VEINGINE_GPU_TESTS "Register tests requiring a display" OFF)
 foreach(module IN ITEMS level assets platform renderer3d ui ui_gl)
@@ -19,7 +20,7 @@ target_link_libraries(veingine_editor PRIVATE veingine::level veingine_editor_th
 target_compile_features(veingine_editor PRIVATE cxx_std_20)
 foreach(target IN ITEMS veingine_editor_theme veingine_editor)
     set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF)
-    target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+    veingine_enable_warnings(${target})
 endforeach()
 # App data, not a dependency of any engine module.
 # Keep packaged data next to the executable for single- and multi-config
@@ -43,7 +44,7 @@ if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))
     target_link_libraries(veingine_editor_theme_test PRIVATE veingine_editor_theme)
     foreach(target IN ITEMS veingine_editor_theme_test)
         set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF)
-        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+        veingine_enable_warnings(${target})
     endforeach()
     add_test(NAME veingine_editor_theme_test COMMAND veingine_editor_theme_test
         "${CMAKE_CURRENT_SOURCE_DIR}/themes/adwaita-light.theme"
@@ -55,7 +56,7 @@ if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))
         target_link_libraries(veingine_editor_viewport_test PRIVATE veingine::level veingine_editor_theme
             veingine::assets veingine::renderer3d veingine::platform)
         target_compile_features(veingine_editor_viewport_test PRIVATE cxx_std_20)
-        target_compile_options(veingine_editor_viewport_test PRIVATE -Wall -Wextra -Wpedantic)
+        veingine_enable_warnings(veingine_editor_viewport_test)
         set_target_properties(veingine_editor_viewport_test PROPERTIES CXX_EXTENSIONS OFF)
         add_test(NAME veingine_editor_viewport_test COMMAND veingine_editor_viewport_test
             "${CMAKE_CURRENT_SOURCE_DIR}/assets"

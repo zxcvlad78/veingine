@@ -153,6 +153,9 @@
 - [x] LuaJIT portable dependency discovery and native Fontconfig targets;
   actual no-pkgconfig full 269/269, native/static LuaJIT, cross SDK,
   headless optional physics/.NET and sanitizer verified on Linux.
+- [x] Compiler warning policy: one target-private CMake helper, 49 projects,
+  exact 706 Linux compile commands, MSVC-style branch fixture, standalone
+  and optional regression; no native Windows build claim.
 - [ ] Versioned public release docs, dependency graph/header checks, CI,
   Windows/macOS actual build/runtime,
   fuzzing, TSan/LSan where supported and reproducible performance checks.

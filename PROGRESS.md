@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V226 — portable LuaJIT/Fontconfig (27.12.2026). Ранее записанные
+Текущий проверенный срез: V227 — compiler warning policy (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -29,6 +29,22 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V227: единая политика предупреждений компилятора
+
+- 49 независимых CMakeLists, 235 повторявшихся target warning calls заменены
+  одной target-local PRIVATE функцией. GNU/Clang/AppleClang сохраняют
+  прежние flags, MSVC-style frontend получает /W4, неизвестный компилятор
+  не получает неподдерживаемые флаги; Werror остаётся CMake policy.
+- 706/706 generated GCC compile commands из V226 идентичны; Werror
+  build no actual compilation/link. Configure-only fixture проверяет
+  ветки и PRIVATE scope (не native MSVC build). Targeted10/10 (11.43s),
+  SDK/real SDL/Mesa render/audio included. Standalone ECS2/2 (0.18s),
+  script3/3 (0.04s). Standalone dedicated no-pkgconfig actual build,
+  authored headless ticks/invalid options and ELF no-presentation
+  dependencies passed. Optional physics/.NET100/100 Release (24.47s),
+  100/100 ASan/UBSan (37.95s), включая новый policy fixture.
+  No runtime code/owner binary change; native Windows/macOS unverified.
 
 ### 27 декабря — V226: portable LuaJIT/Fontconfig
 

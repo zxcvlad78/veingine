@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 project(veingine_graphics LANGUAGES CXX)
+include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/VeingineWarnings.cmake")
 include(GNUInstallDirs)
 option(VEINGINE_TESTS "Build engine tests" ON)
 if(NOT TARGET veingine::assets)
@@ -13,7 +14,7 @@ set_target_properties(veingine_graphics PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(veingine_graphics PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
-target_compile_options(veingine_graphics PRIVATE -Wall -Wextra -Wpedantic)
+veingine_enable_warnings(veingine_graphics)
 add_library(veingine::graphics ALIAS veingine_graphics)
 target_link_libraries(veingine_graphics PUBLIC OpenGL::GL GLEW::GLEW veingine::assets)
 option(VEINGINE_GPU_TESTS "Register GPU tests (requires display)" OFF)

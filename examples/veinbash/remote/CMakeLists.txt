@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 project(veinbash_remote_diagnostic LANGUAGES CXX)
+include("${CMAKE_CURRENT_LIST_DIR}/../../../cmake/VeingineWarnings.cmake")
 # Standalone graphical observer, deliberately not the local simulation client.
 set(VEINBASH_CLIENT OFF)
 set(VEINGINE_TESTS OFF)
@@ -17,7 +18,7 @@ add_executable(veinbash_remote src/main.cpp src/session.cpp src/portrait_probe.c
     ../src/client/assets/assets.cpp ../src/client/assets/console_assets.cpp ../src/client/ui/console_model.cpp ../src/client/assets/lod.cpp ../src/client/ui/minimap_data.cpp ../src/client/ui/hud.cpp ../src/client/ui/hud_canvas.cpp)
 target_link_libraries(veinbash_remote PRIVATE veinbash_remote_service veinbash_view veingine::platform veingine::renderer3d veingine::console veingine::ui veingine::ui_gl)
 target_compile_features(veinbash_remote PRIVATE cxx_std_20)
-target_compile_options(veinbash_remote PRIVATE -Wall -Wextra -Wpedantic)
+veingine_enable_warnings(veinbash_remote)
 set_target_properties(veinbash_remote PROPERTIES CXX_EXTENSIONS OFF)
 option(VEINBASH_REMOTE_TESTS "Run actual graphical two-client loopback diagnostic" OFF)
 if(VEINBASH_REMOTE_TESTS)

@@ -590,3 +590,19 @@ minimum658.759ms cap60; inspected final 1280×800 RGB frame exact V224.
 Optional physics/.NET no-pkgconfig aggregate99/99 Release (23.50s) and
 99/99 ASan/UBSan (37.86s), actual managed runtime and Jolt/Bullet/Box2D.
 No owner GPU, native Windows/macOS, LSan or whole-game performance claim.
+
+## V227 single target-private compiler warning policy
+
+49 CMakeLists and 235 duplicated warning invocations consolidated. All
+706 generated GNU compile commands matched V226 exactly (file/output/
+complete command); actual Werror build had no compile/link work.
+Configure-only CMake fixture validates GNU/Clang/AppleClang/MSVC-style/
+unknown branch selection and PRIVATE scope, not native MSVC execution.
+Targeted main10/10 (11.43s) including relocated SDK and actual SDL/Mesa
+render/audio; independent ECS2/2 (0.18s), script3/3 (0.04s). Actual
+standalone dedicated server built with PkgConfig disabled; authored headless
+fixed ticks, option validation and ELF presentation-dependency check passed.
+Optional native physics/.NET100/100 Release (24.47s) and100/100 ASan/UBSan
+(37.95s) including new policy fixture. Full main V226 was verified with
+269 tests; V227 does not claim another full main suite. No native Windows/
+macOS, owner GPU, LSan or runtime performance claim.

@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 project(veingine_rpc LANGUAGES CXX)
+include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/VeingineWarnings.cmake")
 include(GNUInstallDirs)
 option(VEINGINE_TESTS "Build engine tests" ON)
 if(NOT TARGET veingine_session)
@@ -14,7 +15,7 @@ set_target_properties(veingine_rpc PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(veingine_rpc PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
-target_compile_options(veingine_rpc PRIVATE -Wall -Wextra -Wpedantic)
+veingine_enable_warnings(veingine_rpc)
 target_link_libraries(veingine_rpc PUBLIC veingine_session veingine::schema PRIVATE veingine::memory)
 add_library(veingine::rpc ALIAS veingine_rpc)
 if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))
