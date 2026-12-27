@@ -47,6 +47,18 @@ bool final_manifold(b2ShapeId a,b2ShapeId b,b2BodyId ba,b2BodyId bb,b2Manifold *
         const auto x=b2Shape_GetSegment(a);const auto y=b2Shape_GetPolygon(b);
         *out=b2CollideSegmentAndPolygon(&x,xa,&y,xb);return true;
     }
+    if(ta==b2_chainSegmentShape&&tb==b2_circleShape){
+        const auto x=b2Shape_GetChainSegment(a);const auto y=b2Shape_GetCircle(b);
+        *out=b2CollideChainSegmentAndCircle(&x,xa,&y,xb);return true;
+    }
+    if(ta==b2_chainSegmentShape&&tb==b2_polygonShape){
+        const auto x=b2Shape_GetChainSegment(a);const auto y=b2Shape_GetPolygon(b);
+        // Public stored contact data does not expose the solver simplex.
+        // Re-evaluate the exact native final geometry with a fresh cache,
+        // then require the actual stored solved feature ID below.
+        b2SimplexCache cache{};
+        *out=b2CollideChainSegmentAndPolygon(&x,xa,&y,xb,&cache);return true;
+    }
     return false;
 }
 }

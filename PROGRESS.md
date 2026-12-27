@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V255 — native Box2D 3.1.1 multi-fixture compound bodies (27.12.2026). Ранее записанные
+Текущий проверенный срез: V256 — native Box2D 3.1.1 terrain chains (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -15,7 +15,7 @@
   CSM, UI и пространственный звук. Editor существует, развитие отложено.
 - Опциональные реальные Bullet 3D и Box2D 2.4 2D с query/contacts/sensors,
   constraints/CCD/compound/asset geometry; Box2D 3.1.1 — самостоятельный
-  opt-in 2D backend (native substeps, box/circle/strict polygon, finite static/kinematic edges, native compound roots, loads, ray/sweeps/volumes, sensors, solid contacts, rigid rods/revolute constraints, CCD; остальные
+  opt-in 2D backend (native substeps, box/circle/strict polygon, finite static/kinematic edges, native compound roots, native one-sided terrain chains, loads, ray/sweeps/volumes, sensors, solid contacts, rigid rods/revolute constraints, CCD; остальные
   capabilities ещё не реализованы), Jolt 5.7.0 — opt-in 3D backend, primitive sweeps/volumes/sensors, point/fixed constraints, batched native insertion;
   asset convex hull and explicit static CCW triangle surfaces at zero outward margin;
   actual primitive/zero-margin convex compound roots;
@@ -31,6 +31,33 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V256: native terrain chains Box2D3
+
+- Реальные b2CreateChain, авторские ghost vertices, открытые/замкнутые
+  цепочки; static/kinematic, общий AssetServer/ECSDB, единый root shape
+  budget. Native closed loop требует минимум 4 vertices; loop из 3
+  отклоняется без подмены формы. Ray односторонний, shape casts
+  двусторонние в SDK 3.1.1; CCD с передней стороны, проход с обратной.
+- Native oracle: 195+250 плоских и 195+100 наклонных circle/polygon
+  witnesses; 0 unmatched, положительные separation не выдаются за контакт.
+  Проверены швы, ghost geometry, root dedup, stale ID, reload, sensor,
+  kinematic chain и совместимость joint.
+- 180 ticks, 10k/100k реальных dynamic bodies и цепочек:
+  circle+sensor p50/p95 4.761/10.150 ms (10k), 88.909/139.657 ms (100k);
+  polygon 7.231/13.877 ms и 98.733/157.843 ms. Все 100k тел проверены,
+  polygon final native points 199810; contact begin 100k, persist 13.6m,
+  end 0. 100k circles: 10k sensors, 1.48m overlap persists.
+  Это не 60 Hz. Wide volume остаётся дорогим.
+- Одна цепочка из 100k native segments: 100k sweeps p50/p95
+  0.82/1.04 µs; 128 wide volume queries 28.312/42.025 ms.
+  Asset payload 800131 B, core 900/912 B (не включает native SDK).
+- Linux TLS Release -Werror 83/83 (25.16 s), ASan/UBSan 83/83 (38.03 s),
+  standalone native demo 24/24 Release (2.23 s), 24/24 ASan/UBSan (42.98 s);
+  legacy Bullet/Jolt/Box2D2.4 TLS 105/105 (28.23 s), demo 21/21 (2.34 s).
+  LSan отключён; GPU, Windows/macOS и реальная RTS производительность
+  не проверены. Следующий шаг: точная оптимизация contact history без
+  потери native raw manifold.
 
 ### 27 декабря — V255: native multi-fixture compound roots Box2D3
 

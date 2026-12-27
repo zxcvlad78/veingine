@@ -2223,3 +2223,33 @@ TLS105/105 (29.01s), standalone legacy21/21 (2.29s).
 Relocated SDK consumer and explicit CPU preset included.
 ABI9 unchanged. LSan disabled; no owner build/GPU, native
 Windows/macOS or game FPS claim.
+
+
+### V256 — actual Box2D3 terrain chains
+
+Pinned native 3.1.1 SDK, actual authored chain segments and ghost vertices.
+Final native direct witnesses: flat circle 195/polygon 250, slope circle
+195/polygon 100; zero unmatched exact native feature IDs. Positive final
+separation excluded (146 flat, 306 slope); seven sloped features observed.
+Test native one-sided ray vs two-sided shape sweep, front/back CCD, seams,
+kinematic chain/joint, actual sensor overlap, chain reload, closed-loop
+minimum four vertices, budget and stale generation/reuse. No fabricated
+contact for an unsupported or speculative native feature.
+
+| 180 fixed ticks | 10k circles | 10k polygons | 100k circles | 100k polygons |
+|---|---:|---:|---:|---:|
+| Verified roots | 10000 | 10000 | 100000 | 100000 |
+| Final contact points | 10000 | 19901 | 100000 | 199810 |
+| p50 ms | 4.761 | 7.231 | 88.909 | 98.733 |
+| p95 ms | 10.150 | 13.877 | 139.657 | 157.843 |
+| Core bytes | 2454240 | 3809104 | 24144128 | 37381616 |
+| ECS bytes | 2226136 | 2789528 | 21907496 | 27440280 |
+
+100k real segments, 100k local sweeps: p50 0.82 µs, p95 1.04 µs,
+117.912 ms total; 128 wide volume queries p50 28.312 ms, p95 42.025 ms,
+3855.308 ms total. Core memory excludes the native SDK and backend.
+These are standalone simulation and query fixtures, not a game FPS claim.
+Final Release TLS -Werror 83/83, instrumented ASan/UBSan 83/83;
+standalone native examples 24/24 in both; legacy Bullet/Jolt/Box2D2.4
+TLS 105/105 and standalone legacy 21/21. LSan disabled, no owner GPU
+or cross-platform runtime check.

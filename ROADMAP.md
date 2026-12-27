@@ -75,10 +75,13 @@
 - [x] Box2D3: native compound fixtures with actual aggregate mass/COM/inertia,
   separate authored child geometry, multi-shape root query/sensor dedup,
   native shape adjacency/impulse witnesses, mixed fixture CCD and ECSDB.
-- [ ] Box2D3: native AssetServer chain body fixtures, exact native one-sided
+- [x] Box2D3: native AssetServer chain body fixtures, exact native one-sided
   geometry/ghost semantics, shape/adjacency budgets and real witnesses.
-  Validate shared job budget and active-world scale; no fabricated manifolds
-  or compatibility fallback. Stable60Hz is still unproven.
+  Native loop minimum4, ray one-sided versus v2 two-sided, explicit
+  representation limits (no fake compatibility fallback).
+- [ ] Box2D3: measure and optimize exact root-pair contact-history traversal
+  without reducing raw manifold fidelity; shared job budget and
+  active-world scale still need work. Stable60Hz is unproven.
 - [ ] Jolt: расширять заявленные capabilities только реальными операциями
   (additional CCD source geometry/rotational semantics, positive outward hull margin).
   Public solid contacts/actual normal impulses are explicitly unsupported by

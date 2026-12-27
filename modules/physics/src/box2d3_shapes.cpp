@@ -153,12 +153,7 @@ bool add_geometries(Context &c,uint32_t slot,const RigidBody2D &b,const BodyStat
 
     shape_def.material.friction=b.friction;shape_def.material.restitution=b.restitution;
     shape_def.filter.categoryBits=b.group;shape_def.filter.maskBits=b.mask;
-    auto body_def=b2DefaultBodyDef();
-    body_def.type=native_motion(b.motion);body_def.position=native(state.pose.position);
-    body_def.rotation=b2MakeRot(state.pose.angle);
-    body_def.linearDamping=b.linear_damping;body_def.angularDamping=b.angular_damping;
-    body_def.userData=body_key(slot,compound);
-    const auto body=b2CreateBody(c.world,&body_def);
+    const auto body=create_native_body(c,slot,b,state,compound?RootKind::compound:RootKind::primitive);
     if(B2_IS_NULL(body))return false;
     b2ShapeId shape{};
     for(uint32_t i=0;i<count;++i){
@@ -169,10 +164,7 @@ bool add_geometries(Context &c,uint32_t slot,const RigidBody2D &b,const BodyStat
     if(dynamic&&(!positive_finite(b2Body_GetMass(body))||!positive_finite(b2Body_GetRotationalInertia(body)))){
         b2DestroyBody(body);return false;
     }
-    if(b.motion!=Motion::static_body){
-        b2Body_SetLinearVelocity(body,native(state.velocity.linear));
-        b2Body_SetAngularVelocity(body,state.velocity.angular);
-    }
+    set_native_velocity(body,b.motion,state.velocity);
     c.bodies[slot]=body;
     // SDK head shape is the last created fixture; its user-data owns the
     // root dense index. No per-root secondary index array.
@@ -184,6 +176,16 @@ bool add_geometries(Context &c,uint32_t slot,const RigidBody2D &b,const BodyStat
 }
 
 } // namespace
+b2BodyId create_native_body(Context &c,uint32_t slot,const RigidBody2D &b,const BodyState2D &state,RootKind kind){
+    auto def=b2DefaultBodyDef();def.type=native_motion(b.motion);def.position=native(state.pose.position);
+    def.rotation=b2MakeRot(state.pose.angle);def.linearDamping=b.linear_damping;def.angularDamping=b.angular_damping;
+    def.userData=body_key(slot,kind);
+    return b2CreateBody(c.world,&def);
+}
+void set_native_velocity(b2BodyId body,Motion motion,const Velocity2D &velocity){
+    if(motion==Motion::static_body)return;
+    b2Body_SetLinearVelocity(body,native(velocity.linear));b2Body_SetAngularVelocity(body,velocity.angular);
+}
 void wake_near(Context &c,b2BodyId body){
     if(!c.stepped)return;
     b2ShapeId single{},*shapes{};

@@ -7,6 +7,8 @@ namespace veingine::physics::box2d3_detail {
 // Pinned 3.1.1 src/constants.h, SI length units (no global scale changes).
 inline constexpr float native_linear_slop=.005f;
 struct Geometry;
+enum class RootKind : uintptr_t {primitive,compound,chain};
+inline constexpr uintptr_t root_kind_bits=2,root_kind_mask=(uintptr_t(1)<<root_kind_bits)-1;
 struct Context {
     b2WorldId world{};
     b2BodyId *bodies{};
@@ -14,6 +16,8 @@ struct Context {
     float min_extent{},max_extent{};
     CompoundConfig compounds{};
     uint32_t compound_roots{},compound_children{},multi_shape_bodies{},shape_budget{};
+    uint32_t chain_root_limit{},chain_vertex_limit{},chain_segment_limit{},chain_roots{},chain_segments{};
+    b2Vec2 *chain_points{};uint32_t chain_point_capacity{};
     Geometry *geometry_scratch{};
     b2ShapeId *shape_scratch{};
     uint32_t geometry_capacity{},shape_scratch_capacity{};
@@ -52,13 +56,13 @@ inline bool live(const Context &c,uint32_t slot){
 }
 inline uint32_t body_slot(const Context &c,b2BodyId id){
     // Native user-data refers to a stable, preallocated slot, not ECS memory.
-    const auto key=reinterpret_cast<uintptr_t>(b2Body_GetUserData(id))>>1;
+    const auto key=reinterpret_cast<uintptr_t>(b2Body_GetUserData(id))>>root_kind_bits;
     if(!key||key>c.capacity)return UINT32_MAX;
     const auto slot=uint32_t(key-1);
     return live(c,slot)&&B2_ID_EQUALS(c.bodies[slot],id)?slot:UINT32_MAX;
 }
-inline void *body_key(uint32_t slot,bool compound){return reinterpret_cast<void *>(((uintptr_t(slot)+1)<<1)|uintptr_t(compound));}
-inline bool compound_body(b2BodyId id){return (reinterpret_cast<uintptr_t>(b2Body_GetUserData(id))&1)!=0;}
+inline void *body_key(uint32_t slot,RootKind kind){return reinterpret_cast<void *>(((uintptr_t(slot)+1)<<root_kind_bits)|uintptr_t(kind));}
+inline RootKind root_kind(b2BodyId id){return RootKind(reinterpret_cast<uintptr_t>(b2Body_GetUserData(id))&root_kind_mask);}
 inline int root_shapes(Context &c,b2BodyId body,b2ShapeId *single,b2ShapeId **out){
     const int count=c.multi_shape_bodies?b2Body_GetShapeCount(body):1;
     if(count<=0)return 0;
@@ -83,8 +87,11 @@ inline bool duplicate(Context &c,uint32_t slot){
     if(c.seen_slots[slot]==c.seen_epoch)return true;
     c.seen_slots[slot]=c.seen_epoch;return false;
 }
+b2BodyId create_native_body(Context &,uint32_t,const RigidBody2D &,const BodyState2D &,RootKind);
+void set_native_velocity(b2BodyId,Motion,const Velocity2D &);
 void wake_near(Context &,b2BodyId);
 bool add(void *,uint32_t,const RigidBody2D &,const Collider2D &,const BodyState2D &,bool);
+bool add_chain(void *,uint32_t,const RigidBody2D &,const BodyState2D &,const assets::ChainData2D &);
 bool add_compound(void *,uint32_t,const RigidBody2D &,const BodyState2D &,const BackendCompoundChild2D *,uint32_t,bool);
 bool add_polygon(void *,uint32_t,const RigidBody2D &,const BodyState2D &,const Polygon2D &,bool);
 bool add_constraint(void *,uint32_t slot,uint32_t a,uint32_t b,const Constraint2D &);

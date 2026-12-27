@@ -53,8 +53,8 @@ in-process configuration contract; recompile clients/adapters using ABI 8.
 No ECS component, schema, asset or network wire format changes.
 
 Implemented capabilities: native box/circle/strict polygon static, kinematic and dynamic
-bodies, finite two-sided static/kinematic segments, and actual native multi-fixture
-compound roots; authored mass/inertia, velocity, loads, ray queries,
+bodies, finite two-sided static/kinematic segments, actual native multi-fixture
+compound roots, and one-sided AssetServer chain fixtures; authored mass/inertia, velocity, loads, ray queries,
 fixed-orientation convex shape casts and fixed-pose volume queries (V250),
 native non-response sensors with final-pose overlaps and shared ECS pair
 history (V251), native solid final-pose contact witnesses matched to
@@ -72,9 +72,9 @@ not replace the SDK allocator or recovery policy for native allocation failures.
 Native 3.1.1 bullet behavior is not identical to 2.4, e.g. continuous impact
 can stop a body before the next discrete impulse solve.
 
-Chain body fixtures are not
-yet exposed by this backend. Requested unsupported capabilities fail before native ECS body
-sync. The shared primitive demo verifies actual final transforms and native
+All shared 2D fixture capability categories are now exposed by this backend,
+subject to the native representability limits below. Unsupported authored
+cases fail closed rather than becoming substitute geometry. The shared primitive demo verifies actual final transforms and native
 solid contact witnesses, not fictitious contact counts.
 See [validation](validation.md) for measured results. Full game scale and
 stable 60Hz are not established.
@@ -246,7 +246,48 @@ are examined, with joint suppression marked once per sensor root,
 and root pairs emitted once. Single-shape scenes need no root map.
 Epoch rollover clears the shared dedup map. Actual finite child proxies drive sleeping-body wake-up, casts/rays
 retain closest root, native mixed polygon/circle CCD uses actual
-fixtures. Native terrain chains remain unsupported by 3.1.1 adapter.
+fixtures. V256 extends the same native root/shape ownership to terrain chains.
+
+
+V256 admits actual one-sided native `b2CreateChain` fixtures from the
+shared AssetServer ChainData2D source/cache. Native open input includes
+the authored previous ghost, all actual vertices and the authored next
+ghost; the pinned SDK generates n−3 segment shapes (authored count−1).
+Closed input contains exactly the authored vertices, including the
+closing edge, and the SDK requires at least four points. A shared
+three-vertex loop is valid in Box2D 2.4 but unsupported by this native
+3.1.1 representation; native admission rejects rather than padding,
+substituting or silently altering the loop. Static/kinematic chains only,
+no dynamic zero-area body or chain sensor source. Native chain can be
+visited by actual sensors through its native enableSensorEvents flag.
+
+One root body owns the native chain and all cloned directed segment/
+ghost geometry; uniform friction/restitution and filters are authored.
+Only high-water temporary native points and shape-ID scratch grow,
+bounded by configured active segment/source limits. Body user-data
+stores the root kind in two bits (primitive/compound/chain) plus the
+exact native generation checked slot. Native shape budget includes
+root capacity, compound children and chain segments; shared root-epoch
+dedup and native adjacency bounds handle actual multi-proxy chains.
+Root removal destroys the real chain, no stale asset handles or
+resident duplicate geometry. The existing ECS source revision logic,
+joint retirement, exact generation binding and staged failure paths
+remain authoritative.
+
+Native 3.1.1 ray casts on chain segments are explicitly one-sided,
+unlike Box2D 2.4's two-sided native chain rays. Native shape casts
+still use two-sided actual segment shape-distance proxies for both SDKs;
+volumes and sensors use actual segment geometry, not a filled closed
+polygon. One-sided collision and CCD preserve front/back behaviour.
+Native final chain/circle and chain/polygon manifolds use the SDK's
+actual functions (fresh native simplex cache for polygon; private
+stored solver cache is not exposed), and publish only finite
+nonpositive final features matching exact stored solved feature IDs.
+No synthetic impulse or positive speculative gap. Actual native
+segment neighbours/ghosts participate in solver; ghosts themselves
+have no collision/query fixture. Native source bounds, polygon
+welding/COM and angular representability remain explicit backend
+constraints, not cross-major numerical equivalence.
 
 ## Build and run
 

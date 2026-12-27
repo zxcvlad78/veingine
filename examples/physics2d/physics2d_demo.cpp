@@ -188,7 +188,7 @@ bool verify_volumes(Demo &d){
 }
 // Query-only fixture with ONE real variable-length native chain. Tests
 // localized casts over very long terrain, independent of solver load.
-int long_chain_queries(uint32_t segments,uint32_t probes,bool volume){
+int long_chain_queries(uint32_t segments,uint32_t probes,bool volume,uint32_t substeps){
     Demo d{};d.ecs=e::ecs_create({1,s::scene_component_count+p::physics_component_count,24});d.sweep_count=probes;
     d.sweep_samples=static_cast<uint64_t *>(calloc(probes,sizeof(uint64_t)));
     constexpr float spacing=.1f,probe_radius=.02f,height=1;
@@ -200,7 +200,7 @@ int long_chain_queries(uint32_t segments,uint32_t probes,bool volume){
         a::AssetTypeId type{};p::ChainColliderSource2D source{};
         if(!prepare_chain_floor(d,segments,spacing,&type,&source))break;
         p::PhysicsConfig2D cfg{1,16666667,{},8,3,{extent+10,.01f,extent,.01f,100,100,80,100,4,0,0,0,0}};
-        cfg.chains={d.assets,type,1,segments+1,segments};cfg.max_query_hits=volume?1u:0u;
+        cfg.chains={d.assets,type,1,segments+1,segments};cfg.max_query_hits=volume?1u:0u;configure_substeps(cfg,substeps);
         d.physics=p::physics2d_create(d.ecs,scene,ids,cfg,selected_backend());
         const p::RigidBody2D ground{p::Motion::static_body,0,.7f,0,0,0,1,1};
         e::EcsEntity ent{};
@@ -343,7 +343,7 @@ int main(int argc,char **argv){
     }
     if(long_chain_segments||diagonal_side){const auto probes=volume_bench?volume_probes:sweep_probes;
         if(!probes||(volume_bench?sweep_probes:volume_probes)||(long_chain_segments&&diagonal_side)||joints||sensor_stride||ccd_stride||polygon_stride||track_contacts||compound||chain_floor||edge_floor)return 2;
-        return long_chain_segments?long_chain_queries(long_chain_segments,probes,volume_bench):grid_queries(diagonal_side,probes,volume_bench,substeps);}
+        return long_chain_segments?long_chain_queries(long_chain_segments,probes,volume_bench,substeps):grid_queries(diagonal_side,probes,volume_bench,substeps);}
     if((chain_floor&&edge_floor)||(joints&&(sensor_stride||ccd_stride||polygon_stride||track_contacts||compound||chain_floor||edge_floor||sweep_probes||volume_probes))||(polygon_reorder&&!polygon_stride)||sweep_probes>bodies||volume_probes>bodies||(compound&&volume_probes))return 2;
     // Independent horizontal lanes. Each row has a real static Box2D
     // floor; no giant-coordinate single line or artificial clamping.
@@ -495,7 +495,7 @@ int main(int argc,char **argv){
         // Native v3 final features can be separated/unmatched on one
         // side even for a stationary compound. Verify every root and
         // report actual support sides, never synthesize a missing point.
-        const bool variable_native_witnesses=native_substeps&&(edge_floor||compound);
+        const bool variable_native_witnesses=native_substeps&&(edge_floor||chain_floor||compound);
         const uint32_t minimum_contacts=variable_native_witnesses?bodies:expected_contacts;
         if(native_contacts&&(p::physics2d_visit_contacts(d.physics,contact,&c).status!=p::PhysicsStatus::ok||!c.valid||
            c.contacts<minimum_contacts||c.contacts>expected_contacts)){
