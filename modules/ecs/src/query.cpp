@@ -31,24 +31,30 @@ static void cache_sparse_table_match(const EcsWorld *w,EcsQuery &q,uint32_t tabl
         if(q.cached_match)q.matching_tables|=bit;
     }else q.cached_match=table_matches(w,q,w->tables[table]);
 }
-static bool sparse_matches(const EcsWorld *w, const EcsQuery &q, EcsEntity e) {
-    // Archetype terms were checked once per table. In particular a broad
-    // archetype query with one excluded sparse term must not walk its entire
-    // required signature again for every candidate entity.
-    if (q.sparse_required_multiple)
-        for (uint32_t i = 0; i < q.required.count; ++i) {
-            auto id = q.required.ids[i];
-            if (id != q.sparse_driver && w->components[id].desc.storage == ECS_SPARSE &&
-                !sparse_index(w->components[id].sparse, e.index))
-                return false;
+static bool sparse_matches(const EcsWorld *w,const EcsQuery &q,EcsEntity e){
+    // Native component IDs are resolved once per cursor, not by inspecting
+    // every archetype term for every entity. Independent bounded caches;
+    // arbitrary longer sparse lists keep the exact original path/order.
+    if(q.sparse_required_count<=query_inline_sparse_terms){
+        for(uint32_t i=0;i<q.sparse_required_count;++i)
+            if(!sparse_index(w->components[q.sparse_required_ids[i]].sparse,e.index))return false;
+    }else{
+        for(uint32_t i=0;i<q.required.count;++i){
+            const auto id=q.required.ids[i];
+            if(id!=q.sparse_driver&&w->components[id].desc.storage==ECS_SPARSE&&
+               !sparse_index(w->components[id].sparse,e.index))return false;
         }
-    if (q.sparse_excluded)
-        for (uint32_t i = 0; i < q.excluded.count; ++i) {
-            auto id = q.excluded.ids[i];
-            if (w->components[id].desc.storage == ECS_SPARSE &&
-                sparse_index(w->components[id].sparse, e.index))
-                return false;
+    }
+    if(q.sparse_excluded_count<=query_inline_sparse_terms){
+        for(uint32_t i=0;i<q.sparse_excluded_count;++i)
+            if(sparse_index(w->components[q.sparse_excluded_ids[i]].sparse,e.index))return false;
+    }else{
+        for(uint32_t i=0;i<q.excluded.count;++i){
+            const auto id=q.excluded.ids[i];
+            if(w->components[id].desc.storage==ECS_SPARSE&&
+               sparse_index(w->components[id].sparse,e.index))return false;
         }
+    }
     return true;
 }
 EcsStatus ecs_query_begin(EcsWorld *w, EcsTypes required, EcsTypes excluded, EcsQuery *out) {
@@ -63,13 +69,15 @@ EcsStatus ecs_query_begin(EcsWorld *w, EcsTypes required, EcsTypes excluded, Ecs
         else
             ++j;
     }
-    EcsQuery q{w, w->version, required, excluded, 0, 0, none, 0, none, false, false, false};
-    uint32_t shortest = UINT32_MAX;
-    uint32_t sparse_required = 0;
+    EcsQuery q{};q.world=w;q.version=w->version;q.required=required;q.excluded=excluded;
+    q.sparse_driver=none;q.cached_table=none;
+    uint32_t shortest=UINT32_MAX,sparse_required=0;
+    EcsComponent candidates[query_inline_sparse_terms+1];
     for (uint32_t i = 0; i < required.count; ++i) {
         auto id = required.ids[i];
         if (w->components[id].desc.storage != ECS_SPARSE)
             continue;
+        if(sparse_required<query_inline_sparse_terms+1)candidates[sparse_required]=id;
         ++sparse_required;
         uint32_t count = w->components[id].sparse.dense.count;
         if (q.sparse_driver == none || count < shortest) {
@@ -77,9 +85,19 @@ EcsStatus ecs_query_begin(EcsWorld *w, EcsTypes required, EcsTypes excluded, Ecs
             shortest = count;
         }
     }
-    for (uint32_t i = 0; i < excluded.count; ++i)
-        q.sparse_excluded |= w->components[excluded.ids[i]].desc.storage == ECS_SPARSE;
-    q.sparse_required_multiple = sparse_required > 1;
+    if(sparse_required){
+        const uint32_t other=sparse_required-1;
+        if(other>query_inline_sparse_terms)q.sparse_required_count=query_inline_sparse_terms+1;
+        else for(uint32_t i=0;i<sparse_required;++i)
+            if(candidates[i]!=q.sparse_driver)q.sparse_required_ids[q.sparse_required_count++]=candidates[i];
+    }
+    for(uint32_t i=0;i<excluded.count;++i){
+        const auto id=excluded.ids[i];
+        if(w->components[id].desc.storage!=ECS_SPARSE)continue;
+        if(q.sparse_excluded_count<query_inline_sparse_terms)
+            q.sparse_excluded_ids[q.sparse_excluded_count]=id;
+        if(q.sparse_excluded_count<=query_inline_sparse_terms)++q.sparse_excluded_count;
+    }
     if(q.sparse_driver!=none){q.checked_tables=0;q.matching_tables=0;}
     *out = q;
     return ECS_OK;
@@ -115,7 +133,7 @@ EcsStatus ecs_query_next(EcsQuery *query, EcsBatch *out) {
             const auto &l = w->locations[e.index];
             if(q.cached_table!=l.table)cache_sparse_table_match(w,q,l.table);
             if (q.cached_match &&
-                ((!q.sparse_required_multiple && !q.sparse_excluded) || sparse_matches(w, q, e))) {
+                ((!q.sparse_required_count && !q.sparse_excluded_count) || sparse_matches(w, q, e))) {
                 batch(q, out, l.table, l.row, 1);
                 return ECS_OK;
             }
@@ -123,7 +141,7 @@ EcsStatus ecs_query_next(EcsQuery *query, EcsBatch *out) {
         *out = {};
         return ECS_END;
     }
-    const bool filtered = q.sparse_excluded;
+    const bool filtered=q.sparse_excluded_count!=0;
     while (q.archetype < w->table_count) {
         const auto &t = w->tables[q.archetype];
         if (q.cached_table != q.archetype) {

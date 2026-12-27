@@ -3,6 +3,9 @@
 
 namespace veingine::ecs {
 
+// Two direct sparse predicates cover common queries without a signature-width
+// limit. More predicates use the original borrowed type-list traversal.
+inline constexpr uint32_t query_inline_sparse_terms=2;
 struct EcsQuery {
     EcsWorld *world;
     uint64_t version;
@@ -13,7 +16,10 @@ struct EcsQuery {
     union { uint32_t row; uint32_t matching_tables; };
     uint32_t sparse_driver, offset;
     uint32_t cached_table;
-    bool cached_match, sparse_excluded, sparse_required_multiple;
+    bool cached_match;
+    uint8_t sparse_required_count,sparse_excluded_count; // non-driver requirements, >inline capacity means fallback
+    EcsComponent sparse_required_ids[query_inline_sparse_terms];
+    EcsComponent sparse_excluded_ids[query_inline_sparse_terms];
 };
 struct EcsBatch {
     const EcsEntity *entities;

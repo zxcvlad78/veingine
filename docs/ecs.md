@@ -160,7 +160,14 @@ must remain live. A query allocates no heap memory:
   The first 32 world-local table IDs have exact per-cursor predicate caching;
   larger IDs retain the last-table path. This is a bounded optimization,
   not an archetype/component limit, and adds no allocations or cursor bytes.
-  Matching entities are singleton table
+  V276 resolves up to two non-driver required sparse component IDs and up
+  to two excluded sparse IDs once in the cursor; each cache is independent
+  of total term-list length. More than two actual sparse predicates on
+  either side fall back to its original exact list scan. No extra world
+  storage, allocation or component-count limit, no new module dependency;
+  the x86-64 native cursor grows from 72 to 88 bytes (rebuild C++ users).
+  Query admission, cursor version and checked access validation remain
+  unchanged. Matching entities are singleton table
   batches. Excluded sparse-only filtering on archetype iteration returns
   contiguous runs of surviving rows. No temporary query arrays are allocated.
 - `ecs_batch_column` checks the current version and validates span bounds
@@ -252,8 +259,8 @@ to the cursor, and is invalidated by the same structural version as the
 query. A repeated last table still takes the existing fast path. Higher
 table IDs fall back to the original exact predicate; sparse membership,
 result order and singleton column addressing are unchanged. The C++ cursor
-header is updated, so rebuild consumers; the current x86-64 layout remains
-72 bytes. The stable language-plugin C ABI does not expose this cursor.
+header was updated, so rebuild consumers; the V224 x86-64 layout remained
+72 bytes (V276 adds inline sparse predicate IDs). The stable language-plugin C ABI does not expose this cursor.
 
 Real 100,000-entity fixture per case: interleaved archetype allocation
 and sparse driver membership, one real uint32_t payload, exact row count

@@ -130,6 +130,10 @@
 - [x] ECS: exact bounded per-cursor mixed sparse table predicate cache,
   reuse idle counters without added bytes; actual 100k interleaved archetypes
   16.8× at 32 terms, fallback and full main/optional regression.
+- [x] ECS: cache small resolved sparse membership predicate lists
+  independently of total query terms; arbitrary sparse-count fallback.
+  Exact mixed query order/columns, actual 100k broad 72/70 term fixture,
+  +16B/cursor only and no additional world storage.
 - [x] ECS: exact retained dependency admission for exchange/remove-many/
   reserve-exchange traverses actual archetype and active sparse pools,
   shared generation-qualified sparse lookup. Actual 100k native handles

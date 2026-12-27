@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V275 — bounded UI text undo/redo (28.12.2026). Ранее записанные
+Текущий проверенный срез: V276 — mixed sparse ECS predicate cache (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -31,6 +31,45 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 28 декабря — V276: прямые ID sparse-условий смешанных ECS-запросов
+
+- Проблема: V224 cache избавил mixed sparse driver от повторного
+  сравнения archetype signatures, но `sparse_matches` всё ещё
+  сканировал полные required/excluded lists и storage-флаги для каждого
+  кандидата. Теперь на query_begin независимо кэшируются до двух
+  actual non-driver sparse required IDs и до двух sparse excluded IDs.
+  Количество dense/archetype terms не ограничено вообще; более двух
+  sparse predicates на одной стороне сохраняют точный прежний scan
+  этой стороны. Это не mask по component ID или positional 64-term limit;
+  структура 72→88B/cursor x86-64, no additional world/per-entity
+  storage/allocation or additional module dependency. Shortest driver,
+  table predicate cache, tie/order, mixed singleton batch columns,
+  archetype filtered contiguous runs, version/checked scope/type list
+  lifetime remain unchanged. Native C++ SDK consumers rebuild.
+- Real 100k actual ECS rows, authored dense tags, up to 4 sparse
+  requirements and 3 excluded pools, exact independent expected
+  handles/order, payload columns and digest, no query world growth
+  (10,263,452 bytes same). Five interleaved process pairs of 12 scans:
+  median of run p50 ms, required/excluded:
+  32/32 2.955→.617; 64/64 5.402→.604; 65/65 5.562→.638;
+  72/70 5.924→.623 (9.51×); archetype-driven exclusion 1/65
+  7.171→.795 (9.02×). Single/dense queries .033→.030,
+  2/0 .750→.764; 1/1 .630→.654; both sparse-count fallback
+  73/71 5.398→5.595ms (~4% slower). Mixed independent fallback
+  35/32 2.875→2.312 and 34/33 3.105→1.491. Explicitly not a
+  universal speedup or a full 100k simulation/FPS claim.
+- Native tests 513 and 100k rows; new checked read-scope test
+  refuses an undeclared exclusion even with cached predicates, succeeds
+  with exact declarations and then rejects stale cursor after structural
+  mutation. Existing randomized ECS/required/read-view tests pass.
+- Root Werror incremental366 steps, CPU260/260 (48.48s);
+  actual cloud SDL/Mesa GL11/11 (140.35s); installed SDK inner12/12;
+  standalone ECS3/3, Debug checked ASan/UBSan3/3 (3.24s, leak detector
+  disabled); final updated lifetime fixture rerun1/1. No owner GPU
+  hardware or stable binary changes, no native Windows/macOS/WAN claims.
+  Next: inspect portable authored PBR asset descriptor and material
+  dependency resolution; otherwise verified core/Viewer feature.
 
 ### 28 декабря — V275: общая ограниченная история редактирования UI
 
