@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V269 — bounded native descriptor transfers (28.12.2026). Ранее записанные
+Текущий проверенный срез: V270 — dense UI glyph lookup (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -31,6 +31,58 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 28 декабря — V270: быстрый поиск глифов UI
+
+- Hot UI measure/draw/edit used binary lower-bound for every glyph.
+  Actual atlas glyphs often form contiguous codepoint runs. Data-derived
+  unit-stride probes from first, midpoint/tail now resolve verified
+  dense hits directly. Only fonts with an observed contiguous leading
+  pair enter the extra probe path; all uncertain/sparse cases retain
+  sorted lower-bound. Every probe checks exact codepoint and first-match
+  predecessor to retain custom duplicate semantics, explicit fallback
+  policy, no Unicode language lists, extra table, allocation, cache,
+  resident bytes, shape or API layout changes.
+- Permanent custom-font test independently scans sorted dense/sparse/
+  duplicate glyph arrays, empty/singleton/out-of-range/fallback cases,
+  exact first-match and measured width. Actual FreeType DejaVu Sans
+  atlas 422 glyphs: all 1,114,112 possible Unicode codepoint values
+  (including non-scalars as lookup queries), synthetic sparse duplicate
+  oracle; exact public lookup results and 100k actual label measures.
+- Cloud GCC Release CPU1, five paired AB/BA runs; p50/p95
+  per 1 million actual public lookups (ms), exact digests:
+  - ASCII 12.133→4.138 /14.195→4.453 (-65.89% p50);
+  - Cyrillic 11.990→5.000 /13.174→5.177 (-58.29%);
+  - mixed including missing/fallback 16.048→5.004 /17.788→5.329;
+  - synthetic sparse/duplicate384 17.091→16.104 /18.898→17.099;
+  - 100k actual multilingual label measurements 23.424→14.815 /
+    25.956→15.614 (-36.75% p50).
+  First ungated candidate regressed the sparse case (15.999→19.323ms);
+  actual leading-pair gate retains ordinary lower-bound for that case.
+  Timings CPU only and data-dependent, not a game FPS claim.
+- Separate actual Veinbash authored DejaVuSerifCondensed.ttf, exact
+  HUD memory-build config (22px, 287 glyphs), three paired AB/BA CPU1
+  runs. ASCII p50 10.993→4.409ms; Cyrillic 12.225→4.803ms;
+  mixed 14.414→4.689ms; 100k actual label measures
+  22.432→14.416ms (-35.74%), p95 22.931→14.890ms.
+  Exact label digest677b8cd89f739925, all glyph query digests equal.
+  Sparse synthetic p50 16.465→15.774ms, p95 17.542→17.892
+  (+1.99%); not a universal glyph lookup speed guarantee.
+- Actual 32 CPU UI draw frames with multilingual/fallback/malformed
+  text and multiple scales: exact 58,368 vertices, 32 commands,
+  geometry/UV/color/command digest b563f32e4540b210 and allocated
+  2,212,528 B both versions. No visible UI redesign or image changes.
+- Root Werror Release actual optional Bullet/Jolt5.7.0/Box2D3.1.1,
+  SDL/Mesa render/audio/TLS/examples/client ON, editor ON for
+  existing integration only: 256/256 CPU (48.18s),
+  relocated SDK12/12; standalone Debug Werror ASan/UBSan UI9/9
+  (0.13s; LSan disabled). Actual SDL/Mesa GL9/9 (141.33s), including
+  inventory, Scarred Roads native combat/MatchSave reload, client
+  and existing editor smokes. Owner GPU and installed binaries not
+  tested or modified.
+- [Glyph lookup contract](docs/ui.md#glyph-lookup). Next: typography
+  improvements with explicit pair-data budgets and common metrics/
+  drawing/caret semantics; no unverified shaping/IME claim.
 
 ### 28 декабря — V269: общие exact descriptor transfers
 

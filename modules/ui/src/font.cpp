@@ -19,18 +19,62 @@ uint32_t ui_utf8_next(const char *text, size_t bytes, size_t *offset) {
     *offset += scalar.width;
     return scalar.value;
 }
-static const UiGlyph *find_glyph(const UiFont &font, uint32_t cp) {
-    if (!font.glyphs)
-        return nullptr;
-    uint32_t lo = 0, hi = font.glyph_count;
+// A probe is only accepted if it is the first matching glyph, preserving
+// the sorted custom-font lower-bound behavior even for repeated codepoints.
+static const UiGlyph *exact_glyph(const UiGlyph *glyphs, uint32_t index, uint32_t cp) {
+    return glyphs[index].codepoint == cp && (!index || glyphs[index - 1].codepoint < cp)
+               ? glyphs + index : nullptr;
+}
+static const UiGlyph *lower_bound_glyph(const UiGlyph *glyphs, uint32_t count,
+                                        uint32_t cp, uint32_t lo, uint32_t hi) {
     while (lo < hi) {
-        uint32_t mid = lo + (hi - lo) / 2;
-        if (font.glyphs[mid].codepoint < cp)
-            lo = mid + 1;
+        const uint32_t m = lo + (hi - lo) / 2;
+        if (glyphs[m].codepoint < cp)
+            lo = m + 1;
         else
-            hi = mid;
+            hi = m;
     }
-    return lo < font.glyph_count && font.glyphs[lo].codepoint == cp ? font.glyphs + lo : nullptr;
+    return lo < count && glyphs[lo].codepoint == cp ? glyphs + lo : nullptr;
+}
+static const UiGlyph *find_glyph(const UiFont &font, uint32_t cp) {
+    const auto *glyphs = font.glyphs;
+    const uint32_t count = font.glyph_count;
+    if (!glyphs || !count || cp < glyphs[0].codepoint)
+        return nullptr;
+    if (cp == glyphs[0].codepoint)
+        return glyphs;
+    // The usual atlas starts with a contiguous run. Admit the extra index
+    // probes only when this density is observable; sparse custom fonts
+    // keep the original lower-bound. Every actual hit is checked.
+    if (count < 2 || glyphs[1].codepoint - glyphs[0].codepoint != 1)
+        return lower_bound_glyph(glyphs, count, cp, 0, count);
+    const uint32_t first_delta = cp - glyphs[0].codepoint;
+    if (first_delta < count)
+        if (const auto *g = exact_glyph(glyphs, first_delta, cp))
+            return g;
+    const uint32_t last = glyphs[count - 1].codepoint;
+    if (cp > last)
+        return nullptr;
+    const uint32_t mid = count / 2;
+    const uint32_t center = glyphs[mid].codepoint;
+    if (cp > center) {
+        const uint32_t delta = cp - center;
+        if (delta < count - mid) {
+            if (const auto *g = exact_glyph(glyphs, mid + delta, cp))
+                return g;
+        } else {
+            const uint32_t tail_delta = last - cp;
+            if (tail_delta < count - mid)
+                if (const auto *g = exact_glyph(glyphs, count - 1 - tail_delta, cp))
+                    return g;
+        }
+        return lower_bound_glyph(glyphs, count, cp, mid + 1, count);
+    }
+    const uint32_t delta = center - cp;
+    if (delta <= mid)
+        if (const auto *g = exact_glyph(glyphs, mid - delta, cp))
+            return g;
+    return lower_bound_glyph(glyphs, count, cp, 0, mid);
 }
 const UiGlyph *ui_font_glyph(const UiFont &font, uint32_t cp) {
     auto *g = find_glyph(font, cp);

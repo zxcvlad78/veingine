@@ -311,6 +311,52 @@ static void custom_control() {
           "selected byte range");
     ui_destroy(c);
 }
+static const UiGlyph *glyph_oracle(const UiFont &font, uint32_t cp) {
+    const UiGlyph *fallback = nullptr;
+    for (uint32_t i = 0; i < font.glyph_count; ++i) {
+        const auto *g = font.glyphs + i;
+        if (g->codepoint == cp)
+            return g;
+        if (font.fallback && g->codepoint == font.fallback && !fallback)
+            fallback = g;
+    }
+    return fallback;
+}
+static void glyph_lookup() {
+    check(!ui_font_glyph({}, 'A'), "empty font");
+    const UiGlyph one[] = {{'A',5,8,0,7,6,{}}};
+    const UiFont singleton{one,1,12,9,1,0};
+    check(ui_font_glyph(singleton,'A')==one && !ui_font_glyph(singleton,'B'),
+          "single glyph exact and absent");
+    const UiGlyph duplicate[] = {{'A',5,8,0,7,6,{}},{'B',5,8,0,7,7,{}},
+        {'B',5,8,0,7,37,{}},{'C',5,8,0,7,8,{}},{0x400,5,8,0,7,9,{}},
+        {0x401,5,8,0,7,10,{}},{0x401,5,8,0,7,40,{}},{UINT32_MAX,5,8,0,7,11,{}}};
+    const UiFont mixed{duplicate,uint32_t(sizeof(duplicate)/sizeof(*duplicate)),12,9,1,'B'};
+    check(ui_font_glyph(mixed,'B')==duplicate+1 &&
+          ui_font_glyph(mixed,0x401)==duplicate+5 &&
+          ui_font_glyph(mixed,UINT32_MAX)==duplicate+7 &&
+          ui_font_glyph(mixed,0)==duplicate+1 &&
+          ui_measure_text(mixed,"BX",2).x==14,
+          "first duplicate, extreme codepoint, fallback and measured geometry");
+
+    // Independent sequential oracle over deterministic sorted custom fonts.
+    // Includes dense leading runs, sparse/missing keys and duplicate runs.
+    uint32_t state=0x9e3779b9;
+    UiGlyph entries[384]{};
+    for (uint32_t fixture=0;fixture<24;++fixture) {
+        uint32_t cp=fixture+1;
+        const uint32_t count=fixture+1==24?384:fixture+3;
+        for(uint32_t i=0;i<count;++i) {
+            state^=state<<13;state^=state>>17;state^=state<<5;
+            cp+=fixture%3==0?1:fixture%3==1?state%31:i<count/3?1:state%5;
+            entries[i].codepoint=cp;
+        }
+        const UiFont custom{entries,count,12,9,1,fixture%2?entries[count/2].codepoint:0};
+        for(uint32_t query=0;query<=cp+1;++query)
+            check(ui_font_glyph(custom,query)==glyph_oracle(custom,query),
+                  "sorted custom font exact oracle");
+    }
+}
 static void utf8() {
     const char text[] = "\xD0\x90\xF0\x9F\x98\x80";
     size_t off = 0;
@@ -487,6 +533,7 @@ int main(int argc, char **argv) {
     interaction();
     paste_and_scroll();clipboard_editing();word_editing();
     custom_control();
+    glyph_lookup();
     utf8();
     malformed_font_metrics();
     puts("UI core tests passed");

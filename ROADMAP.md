@@ -161,8 +161,13 @@
   loops; preserve partial progress, EINTR, bounded spans and error mapping.
   Native fault and true file tests, actual pack/PCM paired results,
   no file ownership/publication changes or platform portability claim.
-- [ ] Optimize actual UI glyph lookup while retaining sorted custom-font
+- [x] Optimize actual UI glyph lookup while retaining sorted custom-font
   first-match, missing-glyph fallback and exact layout geometry.
+  Dense first/mid/tail probes, sparse admission, no extra allocation,
+  actual HUD label and exact draw-stream comparisons.
+- [ ] Improve UI typography: optional native font kerning with explicit
+  pair/query budgets and shared measure/draw/wrap/caret rules;
+  full shaping, bidi and IME remain separate capabilities.
 - [x] Level V3 load/staging: bounded actual decoded custom ordinals,
   shared native insertion, dense and legacy/history fallback, atomic
   replacement and stable parents. Actual 100k authored/4096 custom
