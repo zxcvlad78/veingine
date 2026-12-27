@@ -519,3 +519,26 @@ SDK1/1 (6.00s); independent assets module12/12 (0.36s); ASan/UBSan15/15
 9 timber/27.70 simulated seconds, 9 events/99 particles, 121 draw starts,
 minimum 626.202ms with cap60; inspected final 1280×800 frame is RGB
 pixel-identical to V222. No owner GPU, LSan, full aggregate or FPS claim.
+
+## V224 mixed sparse table predicate cache
+
+Real 100,000-entity native query workload, every iteration validates all
+matched counts and values, zero additional requested world/cursor bytes.
+13 alternating baseline/candidate process pairs, each 31 timed/5 warmup
+samples. [Full timing/table](ecs.md#interleaved-sparse-driven-table-predicates-v224)
+includes the slight single-table regression and exact higher-table fallback.
+Native test uses 64 distinct interleaved tables, two independent cursors,
+mixed required/excluded sparse and archetype terms, exact driver order,
+both real columns, version invalidation and requery after mutation.
+Targeted ECS2/2 (0.16s). All 269 enumerated Release Werror tests passed:
+266/266 (556.53s) with SDL dummy environment, and separate SDK/audio3/3
+(6.58s) without inherited dummy driver, including actual SDL/Mesa client,
+editor, real local TCP/TLS multiplayer up to 32 clients. Targeted
+ASan/UBSan43/43 (11.97s) with actual SDL/Mesa render and gameplay.
+Actual 196-asset package sanitizer client: 9 timber/27.70 simulated seconds,
+9 events/99 particles, 121 draw starts/minimum 613.653ms cap60, inspected
+1280×800 frame RGB pixel-identical to V223.
+Optional pinned Jolt/Bullet/Box2D and .NET 10 aggregate revalidated:
+99/99 Release (22.26s) and 99/99 ASan/UBSan (33.21s), including actual
+managed test and native physics tests. No owner GPU, Windows/macOS/WAN,
+LSan or whole-game FPS claim.

@@ -154,8 +154,13 @@ must remain live. A query allocates no heap memory:
   permitted value changes are observed through the view. Invalid storage
   or undeclared access rejects acquisition and clears the output.
 - Mixed required sparse queries iterate the smallest required sparse pool
-  and test remaining components; the current table match is cached and the
-  driver itself is not looked up again. Matching entities are singleton table
+  and test remaining components; the last table match is cached and the
+  driver itself is not looked up again. V224 also reuses the two table-row
+  cursor counters as checked/matched masks when a sparse pool drives it.
+  The first 32 world-local table IDs have exact per-cursor predicate caching;
+  larger IDs retain the last-table path. This is a bounded optimization,
+  not an archetype/component limit, and adds no allocations or cursor bytes.
+  Matching entities are singleton table
   batches. Excluded sparse-only filtering on archetype iteration returns
   contiguous runs of surviving rows. No temporary query arrays are allocated.
 - `ecs_batch_column` checks the current version and validates span bounds
@@ -234,3 +239,38 @@ nearly the old index size plus directory overhead if every page is touched;
 retain pages for predictable subsequent insertions. Despawn still scales with
 populated sparse type count; mixed queries still use random singleton access;
 no claim of eliminating all cache misses.
+
+
+## Interleaved sparse-driven table predicates (V224)
+
+The earlier cursor cached only the previous table's predicate. With
+interleaved sparse dense rows, many immutable table signatures were
+checked repeatedly. The sparse-driven route does not use either
+archetype-iteration counter, so it reuses those counters as two exact
+uint32_t masks of checked/matched table IDs. The cache belongs exclusively
+to the cursor, and is invalidated by the same structural version as the
+query. A repeated last table still takes the existing fast path. Higher
+table IDs fall back to the original exact predicate; sparse membership,
+result order and singleton column addressing are unchanged. The C++ cursor
+header is updated, so rebuild consumers; the current x86-64 layout remains
+72 bytes. The stable language-plugin C ABI does not expose this cursor.
+
+Real 100,000-entity fixture per case: interleaved archetype allocation
+and sparse driver membership, one real uint32_t payload, exact row count
+and sum checked every iteration. Each 31 timed/5 warmup sample set was
+repeated in 13 alternating baseline/candidate process pairs; table below
+shows medians of their p50/p95. Query start and actual native column reads
+included; world allocation stayed unchanged in every case.
+
+| Workload | Matched rows | V223 p50 / p95 ms | V224 p50 / p95 ms | World bytes |
+|---|---:|---:|---:|---:|
+| One table, one required archetype term | 100,000 | 1.253 / 1.470 | 1.285 / 1.577 | 4,001,324 |
+| 8 interleaved tables, 4 terms | 50,000 | 2.806 / 3.112 | 0.741 / 0.856 | 4,375,760 |
+| 32 interleaved tables, 32 terms | 50,000 | 25.124 / 30.246 | 1.499 / 1.693 | 4,395,840 |
+| 128 interleaved tables, 32 terms (fallback included) | 50,000 | 24.672 / 27.855 | 18.927 / 21.822 | 4,443,264 |
+| Pure sparse dense batch | 100,000 | 0.011 / 0.011 | 0.010 / 0.011 | 4,380,096 |
+
+No query allocation in any configuration, sizeof(EcsQuery) 72 in both
+builds. Interleaved workloads improve substantially, with a small measured
+single-table regression (p50 +2.6%, p95 +7.3%). These are specific native
+query workloads, not a game-frame or 100k fully simulated units claim.

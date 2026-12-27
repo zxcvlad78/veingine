@@ -1,4 +1,5 @@
 #include "detail.hpp"
+#include <limits.h>
 
 namespace veingine::ecs {
 
@@ -14,6 +15,21 @@ static bool table_matches(const EcsWorld *w, const EcsQuery &q, const Table &t) 
             return false;
     }
     return true;
+}
+static void cache_sparse_table_match(const EcsWorld *w,EcsQuery &q,uint32_t table) {
+    q.cached_table=table;
+    // The mask is indexed directly by a world-local table ID; no hashing,
+    // aliases or allocations. Larger IDs retain the last-table fast path.
+    if(table<sizeof(q.checked_tables)*CHAR_BIT){
+        const uint32_t bit=uint32_t(1)<<table;
+        if(q.checked_tables&bit){
+            q.cached_match=(q.matching_tables&bit)!=0;
+            return;
+        }
+        q.cached_match=table_matches(w,q,w->tables[table]);
+        q.checked_tables|=bit;
+        if(q.cached_match)q.matching_tables|=bit;
+    }else q.cached_match=table_matches(w,q,w->tables[table]);
 }
 static bool sparse_matches(const EcsWorld *w, const EcsQuery &q, EcsEntity e) {
     // Archetype terms were checked once per table. In particular a broad
@@ -64,6 +80,7 @@ EcsStatus ecs_query_begin(EcsWorld *w, EcsTypes required, EcsTypes excluded, Ecs
     for (uint32_t i = 0; i < excluded.count; ++i)
         q.sparse_excluded |= w->components[excluded.ids[i]].desc.storage == ECS_SPARSE;
     q.sparse_required_multiple = sparse_required > 1;
+    if(q.sparse_driver!=none){q.checked_tables=0;q.matching_tables=0;}
     *out = q;
     return ECS_OK;
 }
@@ -96,10 +113,7 @@ EcsStatus ecs_query_next(EcsQuery *query, EcsBatch *out) {
         while (q.offset < pool.count) {
             EcsEntity e = pool.entities[q.offset++];
             const auto &l = w->locations[e.index];
-            if (q.cached_table != l.table) {
-                q.cached_table = l.table;
-                q.cached_match = table_matches(w, q, w->tables[l.table]);
-            }
+            if(q.cached_table!=l.table)cache_sparse_table_match(w,q,l.table);
             if (q.cached_match &&
                 ((!q.sparse_required_multiple && !q.sparse_excluded) || sparse_matches(w, q, e))) {
                 batch(q, out, l.table, l.row, 1);

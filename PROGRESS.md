@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V223 — компактные vngpck metadata (27.12.2026). Ранее записанные
+Текущий проверенный срез: V224 — cache mixed ECS query (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -23,12 +23,36 @@
   измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний full verified build V216: Werror full SDL/Mesa profile, 262/265 +
-  3/3 exact audio environment retest; actual graphics and TLS multiplayer
-  included; targeted ASan/UBSan17/17. Optional physics/.NET aggregate
-  V216 revalidated 99/99 CPU (21.87s) and 99/99 ASan/UBSan (32.31s)
-  with explicitly non-profiling official Jolt SDK. Видеокарта владельца и
-  текущий бинарник не затронуты.
+- Последний full verified build V224: Werror SDL/Mesa main suite
+  266/266 + separate SDK/audio3/3 (269/269), actual graphics and local TLS
+  multiplayer included; targeted ASan/UBSan43/43. Optional physics/.NET
+  aggregate99/99 Release and99/99 ASan/UBSan with non-profiling official
+  Jolt SDK. Видеокарта владельца и текущий бинарник не затронуты.
+
+### 27 декабря — V224: cache mixed ECS query
+
+- Sparse-driver cursor раньше переоценивал immutable table predicate при
+  каждом чередовании архетипов. Переиспользованы два неиспользуемых в этом
+  режиме счётчика для exact checked/matched masks первых 32 table IDs.
+  Last-table fast path и exact fallback для остальных сохранён. Размер
+  курсора 72B, world allocation и порядок результатов не меняются.
+- 100k real entities, 13 alternating sets 31 measured/5 warmup rounds,
+  exact true counts/payload sums. 8 tables/4 terms p50 2.806→0.741ms;
+  32 tables/32 terms 25.124→1.499ms (16.8×), 128 tables 24.672→18.927ms.
+  Single table slight regression 1.253→1.285ms, pure sparse 0.011→0.010ms;
+  p95 and exact allocation figures [в ECS guide](docs/ecs.md#interleaved-sparse-driven-table-predicates-v224).
+- Mixed 64-table regression (fallback), independent cursors, exact order,
+  sparse exclusion and two required sparse, native columns and version
+  invalidation passed targeted 2/2. Full Werror configured SDL/Mesa main suite
+  266/266 (556.53s), separately SDK/audio without dummy env3/3 (6.58s),
+  total 269/269 incl actual SDL/Mesa render, client/dedicated and local
+  TCP/TLS multiplayer up to 32 real test clients. ASan/UBSan targeted
+  43/43 (11.97s); actual verified 196-asset packed sanitizer SDL/Mesa
+  game 9 timber/27.70s, 9 events/99 particles, 121 starts min613.653ms,
+  cap60, 1280×800 RGB frame exact V223. Optional physics/.NET aggregate
+  99/99 Release (22.26s), 99/99 ASan/UBSan (33.21s), actual Jolt/Bullet/
+  Box2D and managed runtime. No owner GPU, LSan, Windows/macOS/WAN
+  or whole-game FPS claim. Stable binary untouched.
 
 ### 27 декабря — V223: компактный TOC
 

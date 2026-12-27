@@ -73,6 +73,9 @@
 - [x] Native validator failure containment: shared Schema callback boundary
   and ECS resolved/explicit initial preflight; reject without scratch leaks,
   partial entity publication or wire/output changes in tested cases.
+- [x] ECS: exact bounded per-cursor mixed sparse table predicate cache,
+  reuse idle counters without added bytes; actual 100k interleaved archetypes
+  16.8× at 32 terms, fallback and full main/optional regression.
 - [ ] ECS: уменьшение cache miss/памяти, профилирование реальных запросов,
   безопасные structural phases, typed system access, scheduler/jobs и
   нагрузочные тесты без fake work.

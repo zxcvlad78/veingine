@@ -7,7 +7,11 @@ struct EcsQuery {
     EcsWorld *world;
     uint64_t version;
     EcsTypes required, excluded;
-    uint32_t archetype, row, sparse_driver, offset;
+    // A sparse-driven cursor does not advance through table rows. Reuse
+    // those two counters for an allocation-free table predicate cache.
+    union { uint32_t archetype; uint32_t checked_tables; };
+    union { uint32_t row; uint32_t matching_tables; };
+    uint32_t sparse_driver, offset;
     uint32_t cached_table;
     bool cached_match, sparse_excluded, sparse_required_multiple;
 };

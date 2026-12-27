@@ -82,6 +82,59 @@ static void alternating_exclusion(){
           "contiguous accepted run before excluded boundary");
     ecs_destroy(w);
 }
+static void interleaved_sparse_tables(){
+    // More table IDs than a uint32_t mask, alternating accepted/rejected
+    // table predicates and varying sparse membership within every table.
+    constexpr uint32_t bits=6,table_count=1u<<bits,count=table_count*4;
+    auto *w=ecs_create({count,16,table_count+2});check(w,"mixed table world");
+    const auto value=component(w,sizeof(uint32_t),alignof(uint32_t),ECS_ARCHETYPE);
+    EcsComponent tags[bits]{};
+    for(auto &id:tags)id=component(w,0,1,ECS_ARCHETYPE);
+    const auto driver=component(w,sizeof(uint32_t),alignof(uint32_t),ECS_SPARSE);
+    const auto other=component(w,0,1,ECS_SPARSE);
+    const auto hidden=component(w,0,1,ECS_SPARSE);
+    EcsEntity rows[count]{};
+    for(uint32_t i=0;i<count;++i){
+        EcsComponent types[bits+1]{value};uint32_t n=1;
+        for(uint32_t j=0;j<bits;++j)if(i&(1u<<j))types[n++]=tags[j];
+        check(ecs_spawn(w,{types,n},rows+i)==ECS_OK&&
+              ecs_set(w,rows[i],value,&i)==ECS_OK&&ecs_add(w,rows[i],driver,&i)==ECS_OK,
+              "mixed table payloads");
+        if(i%3u!=0)check(ecs_add(w,rows[i],other,nullptr)==ECS_OK,"mixed required sparse");
+        if(i%5u==0)check(ecs_add(w,rows[i],hidden,nullptr)==ECS_OK,"mixed excluded sparse");
+    }
+    const EcsComponent required[]{value,driver,other},excluded[]{tags[0],hidden};
+    const EcsComponent alternate[]{tags[1],hidden};
+    const auto before=ecs_stats(w);
+    EcsQuery first{},second{};
+    check(ecs_query_begin(w,{required,3},{excluded,2},&first)==ECS_OK&&
+          ecs_query_begin(w,{required,3},{alternate,2},&second)==ECS_OK,
+          "independent mixed table caches");
+    for(uint32_t i=0;i<count;++i){
+        if(i%3u==0||i%5u==0)continue;
+        EcsBatch batch{};
+        if(!(i&1u)){
+            check(ecs_query_next(&first,&batch)==ECS_OK&&batch.count==1&&same(batch.entities[0],rows[i]),
+                  "first exact mixed order");
+            const auto *v=static_cast<const uint32_t *>(ecs_batch_column_const(&batch,value,nullptr));
+            const auto *d=static_cast<const uint32_t *>(ecs_batch_column_const(&batch,driver,nullptr));
+            check(v&&d&&*v==i&&*d==i,"both mixed columns");
+        }
+        if(!(i&2u))
+            check(ecs_query_next(&second,&batch)==ECS_OK&&batch.count==1&&same(batch.entities[0],rows[i]),
+                  "second independent predicate");
+    }
+    EcsBatch b{};
+    check(ecs_query_next(&first,&b)==ECS_END&&ecs_query_next(&second,&b)==ECS_END&&
+          same_stats(before,ecs_stats(w)),"no query allocation and exact end");
+    check(ecs_query_begin(w,{required,3},{excluded,2},&first)==ECS_OK&&ecs_query_next(&first,&b)==ECS_OK,
+          "reuse mixed cursor");
+    check(ecs_remove(w,rows[2],other)==ECS_OK&&ecs_query_next(&first,&b)==ECS_STALE,
+          "structural change invalidates cached table matches");
+    check(ecs_query_begin(w,{required,3},{excluded,2},&first)==ECS_OK&&
+          ecs_query_next(&first,&b)==ECS_OK&&!same(b.entities[0],rows[2]),"fresh mixed query after mutation");
+    ecs_destroy(w);
+}
 static void initialized_padding() {
     auto *w = ecs_create({8, 8, 8});
     check(w, "padding world");
@@ -746,6 +799,7 @@ int main(int argc, char **argv) {
     read_phase();
     lifecycle();
     alternating_exclusion();
+    interleaved_sparse_tables();
     initialized_padding();
     limits();
     wide_types();
