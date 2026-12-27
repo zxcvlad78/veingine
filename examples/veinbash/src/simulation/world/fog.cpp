@@ -1,6 +1,7 @@
 #include "simulation/world/fog.hpp"
 #include "simulation/world/world_identity.hpp"
 #include "veingine/jobs/dispatch.hpp"
+#include "veingine/threading/atomic.hpp"
 #include "veingine/algorithm/heap_sort.hpp"
 #include <stddef.h>
 #include "content/content.hpp"
@@ -15,7 +16,8 @@ namespace veingine::examples::veinbash {
 struct FogScratch {
     double *line,*edges;
     uint32_t *envelope;
-    bool occupied,changed;
+    threading::AtomicWord32 occupied;
+    bool changed;
 };
 struct Fog {
     const ecs::EcsWorld *world;
@@ -46,7 +48,7 @@ static bool allocate_scratch(Fog *f,size_t line,uint32_t slots){
         free(f->scratch);free(f->line);free(f->edges);free(f->envelope);
         f->scratch=nullptr;f->line=f->edges=nullptr;f->envelope=nullptr;return false;
     }
-    for(uint32_t i=0;i<slots;++i)f->scratch[i]={f->line+size_t(i)*line,f->edges+size_t(i)*(line+1),f->envelope+size_t(i)*line,false,false};
+    for(uint32_t i=0;i<slots;++i)f->scratch[i]={f->line+size_t(i)*line,f->edges+size_t(i)*(line+1),f->envelope+size_t(i)*line,0,false};
     f->scratch_count=slots;return true;
 }
 Fog *fog_create(const World &w,const ecs::EcsEntity *owners,uint32_t count,size_t budget,jobs::JobPool *pool){
@@ -165,13 +167,13 @@ static bool prepare(Fog *f,const World &w,float sight_scale){
 static FogScratch *acquire_scratch(Fog *f){
     if(f->scratch_count==1)return f->scratch;
     for(;;)for(uint32_t i=0;i<f->scratch_count;++i){
-        bool expected=false;
-        if(__atomic_compare_exchange_n(&f->scratch[i].occupied,&expected,true,false,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED))
+        uint32_t expected=0;
+        if(threading::atomic_compare_exchange_acquire(f->scratch[i].occupied,expected,1))
             return f->scratch+i;
     }
 }
 static void release_scratch(Fog *f,FogScratch *scratch){
-    if(f->scratch_count>1)__atomic_store_n(&scratch->occupied,false,__ATOMIC_RELEASE);
+    if(f->scratch_count>1)threading::atomic_store_release(scratch->occupied,0);
 }
 struct FogRect {uint32_t x0,z0,x1,z1;};
 // All visible cells lie inside the extrema of the actual positive sources

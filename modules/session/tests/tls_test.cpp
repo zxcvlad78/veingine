@@ -1,5 +1,6 @@
 #include "veingine/session/server.hpp"
 #include "veingine/session/client.hpp"
+#include "veingine/threading/thread.hpp"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -9,6 +10,25 @@ namespace n=veingine::net;
 namespace s=veingine::session;
 namespace {
 void require(bool ok,const char *label){if(!ok){fprintf(stderr,"TLS session: %s\n",label);abort();}}
+// Two live owners may retain and release their own references in parallel.
+// Neither thread may touch the context after dropping its final reference.
+void *context_owner(void *opaque){
+    auto *context=static_cast<n::NetTlsContext *>(opaque);
+    for(uint32_t i=0;i<50000;++i){
+        require(n::net_tls_context_retain(context),"concurrent live context retain");
+        n::net_tls_context_release(context);
+    }
+    n::net_tls_context_release(context);
+    return nullptr;
+}
+void context_lifetime(n::NetTlsContext *context){
+    namespace t=veingine::threading;
+    require(context&&n::net_tls_context_retain(context),"independent worker reference");
+    t::Thread worker{};
+    require(!t::thread_start(&worker,context_owner,context),"context owner thread");
+    context_owner(context); // consume the caller's own reference
+    require(!t::thread_join(&worker),"context owner joined");
+}
 uint64_t now(){timespec t{};require(clock_gettime(CLOCK_MONOTONIC,&t)==0,"clock");return uint64_t(t.tv_sec)*1000+t.tv_nsec/1000000;}
 constexpr size_t payload_limit=32768,ring_capacity=2*(payload_limit+n::net_frame_header_size)+15;
 s::NetSessionConfig config(n::NetTlsContext *c){return {{payload_limit,ring_capacity},1,3000,3000,50,
@@ -230,6 +250,8 @@ int main(int argc,char **argv){
     auto client=[&](const char *trust,const char *name){auto *c=n::net_tls_client_context(trust,name);require(c,"test client trust");return c;};
     require(!n::net_tls_server_context(argv[3],argv[6])&&!n::net_tls_client_context(nullptr,"localhost")&&
         !n::net_tls_client_context(argv[1],"*.invalid"),"invalid contexts fail closed");
+    context_lifetime(server());context_lifetime(client(argv[1],"localhost"));
+    puts("TLS context: 200000 concurrent retain/release pairs and independent final owners PASS");
     Pair good{};open(good,server(),client(argv[1],"localhost"));connected(good);duplex(good);graceful(good);
     Pair numeric{};open(numeric,server(),client(argv[1],"127.0.0.1"));connected(numeric);one_way_close(numeric);
     Pair abrupt{};open(abrupt,server(),client(argv[1],"localhost"));connected(abrupt);abort_without_notify(abrupt);

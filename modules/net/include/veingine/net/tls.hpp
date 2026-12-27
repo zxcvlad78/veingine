@@ -19,6 +19,9 @@ NetTlsContext *net_tls_server_context(const char *certificate_chain_pem,const ch
 // Explicit trust anchor file and exact expected DNS name or numeric IP. No
 // system trust fallback, insecure verification option, or TLS downgrade.
 NetTlsContext *net_tls_client_context(const char *trust_pem,const char *expected_peer_name);
+// Each caller owns or borrows a live reference from a synchronized owner.
+// Concurrent retain/release of independent owned references is supported;
+// a stale raw pointer cannot be retained. Release consumes one owned ref.
 bool net_tls_context_retain(NetTlsContext *);
 void net_tls_context_release(NetTlsContext *);
 bool net_security_valid(NetSecurity,NetTlsRole);

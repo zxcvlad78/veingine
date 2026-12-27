@@ -22,7 +22,7 @@ if(VEINGINE_NET_TLS AND VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL
     find_program(VEINGINE_OPENSSL_TEST_TOOL openssl REQUIRED)
     enable_testing()
     add_executable(veingine_session_tls_test tests/tls_test.cpp)
-    target_link_libraries(veingine_session_tls_test PRIVATE veingine_session)
+    target_link_libraries(veingine_session_tls_test PRIVATE veingine_session veingine::threading)
     veingine_enable_warnings(veingine_session_tls_test)
     add_test(NAME veingine_session_tls_test COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/tls_fixture.sh"
         "${VEINGINE_OPENSSL_TEST_TOOL}" "$<TARGET_FILE:veingine_session_tls_test>")

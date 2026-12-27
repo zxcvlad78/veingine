@@ -38,7 +38,8 @@ are migrated separately; this is not a full Windows engine port.
 
 - [`atomic.hpp`](../modules/threading/include/veingine/threading/atomic.hpp)
   provides naturally aligned mutable uint64_t/AtomicWord32 relaxed load,
-  strong CAS and subtraction, plus 32-bit acquire load/release store,
+  strong CAS and subtraction, plus 32-bit acquire load/CAS (relaxed failure)/release store and 64-bit
+  acq_rel subtraction returning the new count,
   with the same expected-value update on failure. POSIX requires native
   lock-free 64-bit atomics; Windows uses InterlockedCompareExchange64
   (stronger than relaxed, including the load's same-value CAS). No heap or
@@ -47,8 +48,10 @@ are migrated separately; this is not a full Windows engine port.
   Initialize before sharing; use only atomic operations concurrently.
   Relaxed operations do not publish unrelated data. Acquire/release word
   operations provide publication semantics; AssetServer uses them for
-  cancellation, relaxed arithmetic for its payload budget. Reference count
-  lifetimes and other consumers remain separate.
+  cancellation, relaxed arithmetic for its payload budget. Fog scratch uses
+  acquire CAS/release store. TLS uses relaxed retain and acq_rel release;
+  caller must own a live reference. These operations do not create or
+  authenticate object ownership by themselves.
 
 Windows uses CRT [`_beginthreadex`](https://learn.microsoft.com/cpp/c-runtime-library/reference/beginthread-beginthreadex)
 so thread return performs CRT cleanup; the owner explicitly waits and

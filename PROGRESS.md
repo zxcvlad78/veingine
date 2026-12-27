@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V241 — AssetServer native budget/cancellation atomics (27.12.2026). Ранее записанные
+Текущий проверенный срез: V242 — shared Fog publication and TLS references (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -29,6 +29,34 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V242: shared Fog publication and TLS references
+
+- FogScratch leases use shared native word acquire CAS/release store;
+  unchanged serial fast path and jobs completion barriers. TLS context
+  retain uses shared relaxed load/CAS and release uses acq_rel sub-fetch.
+  No transport, wire or authority change; document live-reference contract.
+  Native CI requires actual nonempty tests.
+- Actual independent fog differential 1,420,080 cell comparisons, exact
+  serial/parallel results, revisions and scratch budget; native publication
+  test plus fog2/2 (.16s). Five alternating real dense100k pairs exact
+  moved1905792, hashes b87acbab1d0aadb6/8bcbb2879a4797a7, stock0+3+0=3,
+  health81,20 gather/20 combat, tracked bytes incl fog27704256 unchanged.
+  Median active p50 46.525→50.233ms (+8% regression); p95 121.729→122.217ms;
+  stable fog2.944→3.322ms; no speedup claim, dense not stable20Hz.
+- Linux Werror root71/71 (16.83s), actual TLS tests include 200k concurrent
+  retain/release pairs with independent last-owner releases. ASan/UBSan
+  71/71 (17.39s); focused TSan3/3 (12.01s) actual atomic, TLS and Fog.
+  Verbose TLS test confirms all 200k retain/release pairs. Native MinGW
+  toolchain recovered from identical signed Debian packages; two threading
+  test PEs compiled, atomic executable imports only Kernel32/msvcrt.
+  Windows native execution not claimed. Standalone game/client62/62
+  (4.54s), focused ASan6/6 (2.44s), simple/dense100k Release+ASan exact.
+  Actual SDL/Mesa GL renderer2/2 (14.16s), dedicated60 ticks/2405 entities
+  dropped0,196 pack verified. Packed client9 timber/27.7s,9 events/99 particles,
+  756/25 draws,121 starts min563.081ms cap60, inspected1280×800 frame
+  2/1024000 RGB pixels different vs V241. Native CTest zero-case control
+  exits8. No owner build/GPU/push/binaries. Next tool worker lifecycle.
 
 ### 27 декабря — V241: AssetServer native budget/cancellation atomics
 

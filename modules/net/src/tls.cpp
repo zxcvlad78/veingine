@@ -1,4 +1,5 @@
 #include "tls_internal.hpp"
+#include "veingine/threading/atomic.hpp"
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
@@ -125,13 +126,13 @@ NetTlsContext *net_tls_client_context(const char *trust,const char *name){
 }
 bool net_tls_context_retain(NetTlsContext *c){
     if(!c)return false;
-    uint64_t n=__atomic_load_n(&c->refs,__ATOMIC_RELAXED);
-    while(n&&n!=UINT64_MAX)if(__atomic_compare_exchange_n(&c->refs,&n,n+1,false,__ATOMIC_RELAXED,__ATOMIC_RELAXED))return true;
+    uint64_t n=threading::atomic_load_relaxed(c->refs);
+    while(n&&n!=UINT64_MAX)if(threading::atomic_compare_exchange_relaxed(c->refs,n,n+1))return true;
     return false;
 }
 void net_tls_context_release(NetTlsContext *c){
     if(!c)return;
-    if(__atomic_sub_fetch(&c->refs,1,__ATOMIC_ACQ_REL))return;
+    if(threading::atomic_sub_fetch_acq_rel(c->refs,1))return;
     SSL_CTX_free(c->provider);free(c->expected_name);free(c);
 }
 bool net_security_valid(NetSecurity security,NetTlsRole role){

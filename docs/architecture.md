@@ -69,7 +69,7 @@ external dependencies are described in [build](build.md).
 | script | schedule, assets, algorithm, threading |
 | ecsdb | schema, script, algorithm, memory, threading |
 | console | schema, script, memory |
-| net | ecs, schema, algorithm, memory |
+| net | ecs, schema, algorithm, memory, threading |
 | session | net, algorithm |
 | rpc | session, schema, memory |
 | ui | ecs |

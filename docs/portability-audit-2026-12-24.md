@@ -59,6 +59,12 @@ publication to shared native atomic operations. Linux actual standalone
 and TSan pass with unchanged x64 Work/server sizes. The confined filesystem
 API remains independent; full Windows asset link and native OS tests remain.
 
+V242 migrates Fog scratch publication and TLS context reference counters
+to shared native atomics; actual Fog/TLS/atomic TSan passes, and MinGW
+threading test cross-build verified. No TLS protocol or authorization
+change, no full Windows socket/TLS/runtime claim. Native workflow requires
+nonzero tests; verify runners and results against the actual pushed SHA.
+
 ## Ordered changes
 
 1. **Clock (`modules/loop`)**: existing `loop_monotonic_now` and `loop_sleep_until` API, `src/clock_posix.cpp`, `CMakeLists.txt`, `include/veingine/loop/clock.hpp`, `tests/loop_test.cpp`. Keep integer nanoseconds, overflow checking, elapsed deadlines and no cumulative drift. Windows QPC and waitable timer/recheck; test conversion arithmetic on Linux, and actual deadline/interrupt behavior on respective platforms. Preserve native POSIX absolute clock_nanosleep and relative fallback used by macOS, with tests. No SDL dependency on the dedicated server.

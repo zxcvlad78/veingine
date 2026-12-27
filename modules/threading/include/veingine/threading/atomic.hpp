@@ -45,6 +45,14 @@ inline bool atomic_compare_exchange_relaxed(AtomicWord32 &value,uint32_t &expect
 inline void atomic_sub_relaxed(AtomicWord32 &value,uint32_t amount){
     InterlockedExchangeAdd(&value,static_cast<LONG>(uint32_t(0)-amount));
 }
+inline bool atomic_compare_exchange_acquire(AtomicWord32 &value,uint32_t &expected,uint32_t desired){
+    return atomic_compare_exchange_relaxed(value,expected,desired); // stronger native ordering
+}
+inline uint64_t atomic_sub_fetch_acq_rel(uint64_t &value,uint64_t amount){
+    const auto old=static_cast<uint64_t>(InterlockedExchangeAdd64(
+        reinterpret_cast<volatile LONG64 *>(&value),static_cast<LONG64>(uint64_t(0)-amount)));
+    return old-amount;
+}
 inline uint32_t atomic_load_acquire(AtomicWord32 &value){return atomic_load_relaxed(value);}
 inline void atomic_store_release(AtomicWord32 &value,uint32_t desired){
     InterlockedExchange(&value,static_cast<LONG>(desired));
@@ -63,6 +71,12 @@ inline bool atomic_compare_exchange_relaxed(AtomicWord32 &value,uint32_t &expect
     return __atomic_compare_exchange_n(&value,&expected,desired,false,__ATOMIC_RELAXED,__ATOMIC_RELAXED);
 }
 inline void atomic_sub_relaxed(AtomicWord32 &value,uint32_t amount){__atomic_fetch_sub(&value,amount,__ATOMIC_RELAXED);}
+inline bool atomic_compare_exchange_acquire(AtomicWord32 &value,uint32_t &expected,uint32_t desired){
+    return __atomic_compare_exchange_n(&value,&expected,desired,false,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED);
+}
+inline uint64_t atomic_sub_fetch_acq_rel(uint64_t &value,uint64_t amount){
+    return __atomic_sub_fetch(&value,amount,__ATOMIC_ACQ_REL);
+}
 inline uint32_t atomic_load_acquire(AtomicWord32 &value){return __atomic_load_n(&value,__ATOMIC_ACQUIRE);}
 inline void atomic_store_release(AtomicWord32 &value,uint32_t desired){__atomic_store_n(&value,desired,__ATOMIC_RELEASE);}
 

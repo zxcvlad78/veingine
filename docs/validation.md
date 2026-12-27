@@ -1403,3 +1403,59 @@ Fresh no-pkgconfig Werror SDL/Mesa build after recovery; actual renderer
 normal exit. Inspected1280×800 frame88/1024000 RGB pixels differed vs V240.
 Native Windows asset filesystem confinement/link/runtime and other atomic
 consumers remain open. No owner build, GPU, binary, push or LSan claim.
+
+
+## V242 — native Fog scratch publication and TLS context references
+
+FogScratch keeps one independent lease per parallel callback. Its word
+acquire CAS uses relaxed failure and release store on returning the scratch;
+serial bypass and completion barrier unchanged. Native word fits old
+padding and actual tracked fog bytes identical. TLS context retain uses
+the existing shared relaxed 64-bit load/strong CAS, release uses native
+acq_rel subtract-and-return-new-count. No TLS handshake, certificate,
+protocol, admission or authority changes. Independent live refs may be
+retained/released from separate threads; raw stale pointers are not refs.
+
+Actual fog differential: 1,420,080 independent raster cell comparisons,
+bit-identical serial/parallel results, revisions and fallback memory.
+Fog + native atomic2/2 (.16s). TLS context test executes 200,000 actual
+concurrent retain/release pairs (server/client, one worker plus caller,
+each owns a live reference and releases exactly its own last reference);
+existing real local TLS session tests still pass. Root no-pkgconfig Werror
+71/71 (16.83s), ASan/UBSan71/71 (17.39s), SDK and local TLS/RPC included.
+Verbose TLS repeat (10.84s) confirms concurrent ownership. Focused TSan3/3
+(12.01s): native atomic .09s, real TLS session10.96s, Fog .95s.
+MinGW compiler restored from same signed Debian snapshot packages and
+all seven hashes checked; native threading2 PE cross-build (atomic exe
+Kernel32/msvcrt). No Windows/macOS runtime or full TLS/socket port claim.
+CI now treats zero CTest tests as error; current CMake3.31 deliberate
+zero-case control exits8. Actual runner checks by SHA pending.
+
+Five alternating pairs, actual dense synthetic100k match with one worker
+plus caller on the same SDL/Mesa build configuration, before and after.
+All exact moved1905792, hashes b87acbab1d0aadb6 and 8bcbb2879a4797a7,
+stock0+3+0=3, health81,20 gather/20 combat, and all tracked bytes
+(fog27704256B). Median of per-run p50/p95 milliseconds:
+
+| Metric | Before | After |
+| --- | ---: | ---: |
+| Idle p50/p95 | 4.820/6.021 | 5.115/7.732 |
+| Fog-stable p50/p95 | 2.944/3.411 | 3.322/4.713 |
+| Active p50/p95 | 46.525/121.729 | 50.233/122.217 |
+| Group issue | 184.791 | 238.581 |
+
+Active p50 +8% regression; p95 +0.4%, with overlapping ranges (p50
+43.966–48.959 vs 47.909–59.025, p95 109.538–154.278 vs108.459–152.668).
+Stable fog also regressed despite bypassing changed scratch leasing;
+run-to-run variance and mixed phases do not establish a causal atomic
+cost. No speedup claim; dense active not stable20Hz.
+Standalone game/client62/62 (4.54s), focused ASan6/6 (2.44s),
+actual100k simple/dense Release+ASan exact moved1986024/1905792, hashes
+f3a44f497f6312e8/8445c45a9c9a042c and b87acbab1d0aadb6/8bcbb2879a4797a7,
+stock0+3+0=3, health81,20 gather/20 combat, all tracked bytes.
+Actual SDL/Mesa renderer2/2 (14.16s), dedicated60 ticks/2405 entities
+dropped0 (transport disabled),196 packed assets verified. Packed client9
+timber/27.7s,9 events/99 particles,756/25 draws,121 starts min563.081ms
+cap60, normal exit, inspected1280×800 frame2/1024000 RGB pixels differing
+versus V241.
+No owner build, GPU, binary, push or LSan claim.
