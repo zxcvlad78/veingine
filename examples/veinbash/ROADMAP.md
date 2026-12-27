@@ -21,7 +21,9 @@ Veingine ([план движка](../../ROADMAP.md)); игра остаётся 
   p95 146→130ms, p50 53→55ms. Collision tail latency and stable
   full 20Hz dense remain open. V231 avoids 1.47M redundant dense sweep
   callbacks, exact blocker decisions; dense p95 138→131ms, p50 53→54ms.
-  Further detour and scheduling tails require profiling.
+  V232 avoids377k repeated grid sweeps in dense local repairs; p95
+  164→150ms, p50 58→60ms; exact edge retry behavior. Further detour
+  and scheduling tails require profiling.
 - [ ] Data-driven расы (люди и нечеловеческие существа), навыки/магия,
   командиры, мораль, фракции, множество типов урона/сопротивлений; никаких
   специальных ActorDef/BuildingDef или hardcoded категорий.

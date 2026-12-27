@@ -825,3 +825,67 @@ SDL/Mesa GL2/2 (2.63s), 196 packed assets verified, actual game9 timber/
 min593.412ms cap60. Inspected1280×800 frame52/1024000 differing RGB
 pixels versus V230; no intentional art change. No owner GPU/build, LSan,
 Windows/macOS or whole-game FPS claim.
+
+## V232 local detour reachability and revalidated body witnesses
+
+Actual dense100k MatchRuntime instrumented 20 active ticks: 115,045 local
+searches, 1,429,202 candidate enqueues (195,676 already queued), 380,766
+repeated reachable-cell validations and 622 repeated unreachable. Local
+per-cell byte now memoizes reachability of the immutable field/destination;
+failed edges can still be tried from other predecessors. A previous real
+collision also provides an optional actual body index; revalidate this
+witness with the new segment using the exact same swept overlap and
+broad-phase float-rounded midpoint/circle and bounding box. If the witness
+fails, continue ordinary grid enumeration; no inferred blocked destination,
+no endpoint-only approximate shortcut. Detailed stationary-first stable
+blocker choice, BFS/cardinal ordering and terrain checks preserved. No new
+persistent bytes; bounded 1,089 × 4-byte local witness stack scratch (4,356B).
+
+Actual instrumented dense380,766 witness revalidations, 377,463 hits,
+3,303 misses, exact grid sweep count1,226,482→849,019. Simple48,085 attempts,
+37,159 hits,10,926 misses, sweeps177,235→140,076. Exact actual state hashes.
+Temporary instrumentation removed; rebuilt Release binary byte identical
+to the measured candidate. Isolated actual private production sweep
+query on real 100k actor grid, 100k groups of three incoming edges,
+15 samples per version: median85.766→62.003ms (range65.004–131.907→
+47.122–179.765), 299,287 obstructed, exact boolean digest f6484bd21baa7092
+and grid9,988,692B. Explicit case first edge crosses actual body, second
+approach clear; repeated occupied endpoint still obstructed.
+
+Actual public MatchRuntime movement fixture search (600 deterministic
+small authored layouts of off-center stationary bodies) gave exact
+position/order/tick hashes for baseline and candidate in all600. A
+negative control that incorrectly treats any failed edge as a permanently
+inaccessible cell differs in66/600; seed549 never arrives in120 ticks
+versus45 for the correct code. That concrete layout is a persisted game
+movement regression; the negative control compiles then fails precisely
+`failed incoming edge does not prevent a different valid approach`.
+The correct runtime reaches the goal without teleporting/overlapping or
+moving stationary blockers.
+
+Full unchanged 100k MatchRuntime fixture, seven strictly serial alternating
+pairs per map, median milliseconds:
+
+| Full tick | Simple 512² before → after | Weighted 1024² before → after |
+| --- | ---: | ---: |
+| Idle p50 | 4.938 → 4.587 | 5.311 → 5.370 |
+| Fog-stable p50 | 2.883 → 2.798 | 3.283 → 3.513 |
+| First active | 106.132 → 106.845 | 182.202 → 187.531 |
+| Active p50 | 45.213 → 44.327 | 58.045 → 60.421 |
+| Active p95 | 88.957 → 77.992 | 163.603 → 149.790 |
+| Group issue | 173.601 → 186.519 | 236.307 → 218.209 |
+
+All fog and movement hashes, resource conservation, target health81,
+moved counts and tracked memory match. Dense p95 improves while median
+and first tick regress. The isolated query and actual enumeration count
+improve; host timing variance is substantial. Static memo-only earlier
+7 pairs dense p50/p95 57.702/161.192→58.981/158.987, first181.005→190.924.
+Not stable20Hz dense, not production 100k content or graphics FPS.
+Standalone CPU Werror54/54 (7.70s).
+Targeted ASan/UBSan5/5 (5.85s), both actual 100k modes exact hashes/stock/
+health/moved counts, leak detection disabled in Cloud. Actual SDL/Mesa
+GL renderer2/2 (2.49s), 196 packed assets verified, actual game9 timber/
+27.70s, 9 events/99 particles, 756 visible meshes/25 draw calls, 121 starts
+min567.780ms cap60. Inspected1280×800 RGB frame94/1024000 differing
+pixels versus V231. No intentional art change. No owner GPU/build/binary,
+LSan, Windows/macOS or whole-game FPS claim.

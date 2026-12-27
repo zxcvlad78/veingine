@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V231 — exact crowd sweeps (27.12.2026). Ранее записанные
+Текущий проверенный срез: V232 — exact local detour witnesses (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -29,6 +29,42 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V232: exact local detour witnesses
+
+- Actual dense100k profile, 20 active ticks: 115,045 local searches,
+  1,226,482 sweeps, 380,766 repeated reachable-cell checks and 622
+  repeated unreachable. Cache immutable reachability in the existing
+  local byte. Remember the first actual overlapping body for a failed
+  edge; revalidate it against the NEW segment and exact broad-phase
+  circle/box, not the previous edge outcome. If it no longer overlaps,
+  enumerate normally. Detailed blocker priority, BFS order and radius
+  unchanged. Zero persistent bytes, up to 4,356B extra bounded stack.
+- Actual dense revalidation attempts380,766, hits377,463, misses3,303;
+  grid sweeps1,226,482→849,019. Simple48,085 attempts,37,159 hits,
+  10,926 misses (177,235→140,076 sweeps). Exact actual state hashes.
+  Temporary instrumentation removed; rebuilt Release exact binary match.
+- Actual production sweep fixture on a real100k body grid: 300k grouped
+  queries/15 samples per variant, median85.766→62.003ms, 299,287 blocked,
+  identical digest f6484bd21baa7092 and grid9,988,692B. Explicit blocked
+  first edge/clear other approach and occupied endpoint tested.
+- 600 authored small-world seeded scenarios, exact tick/position/order
+  digests against V231. Negative control (incorrectly mark failed edge's
+  target inaccessible) changes 66/600, one never arrives. Added actual
+  fixture from that seed; negative build fails the specific new test,
+  correct build safely reaches exact target without moving blockers.
+- Full 100k actual fixture, seven strictly serial alternating pairs:
+  dense active p50/p95 58.045/163.603→60.421/149.790ms, first
+  182.202→187.531, group236.307→218.209ms; simple45.213/88.957→44.327/
+  77.992ms, first106.132→106.845. All hashes, stock, health, moved and
+  tracked bytes unchanged. No general first/median gain or dense20Hz.
+- Werror standalone54/54 (7.70s); ASan/UBSan and actual SDL/Mesa
+  passed: ASan/UBSan5/5 (5.85s) and both actual 100k modes exact.
+  LSan disabled in Cloud. SDL/Mesa GL2/2 (2.49s), verified196 assets,
+  packed game9 timber/27.70s, 9 events/99 particles, 756 visible25 draw
+  calls, 121 starts min567.780ms cap60, inspected1280×800 frame94/1024000
+  differing RGB versus V231. No intentional art changes or owner
+  GPU/build/binary. [Validation](docs/validation.md#v232-local-detour-reachability-and-revalidated-body-witnesses).
 
 ### 27 декабря — V231: exact crowd sweeps
 

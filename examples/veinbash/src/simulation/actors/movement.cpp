@@ -59,16 +59,18 @@ struct StationaryVisit {
     bool select_blocker{},stationary{};
     uint32_t blocker{UINT32_MAX};
 };
+bool overlaps_old_body(const StationaryVisit &v,uint32_t j){
+    if(j==v.row)return false;
+    const auto &b=v.a->old_positions[j];
+    return detail::relative_paths_overlap(double(v.from->x)-b.x,double(v.from->z)-b.z,
+         v.vx,v.vz,v.speed2,double(v.a->rows[v.row].radius)+v.a->rows[j].radius);
+}
 bool clear_stationary_sweep(const spatial::Point *other,void *opaque) {
     auto &v=*static_cast<StationaryVisit *>(opaque);
     const uint32_t j=uint32_t(other->key);
-    if(j==v.row)return true;
-    const auto &b=v.a->old_positions[j];
-    if(!detail::relative_paths_overlap(double(v.from->x)-b.x,double(v.from->z)-b.z,
-         v.vx,v.vz,v.speed2,double(v.a->rows[v.row].radius)+v.a->rows[j].radius))return true;
-    // A yes/no clearance query has no need to identify the blocker. The
-    // exact same overlap predicate can stop on the first obstruction.
-    if(!v.select_blocker)return false;
+    if(!overlaps_old_body(v,j))return true;
+    // A yes/no clearance query needs only the first exact obstruction.
+    if(!v.select_blocker){v.blocker=j;return false;}
     // Route handle is immutable during parallel planning. Do not read another
     // actor's concurrently updated waypoint/detour state.
     const bool stationary=!v.a->rows[j].order->route.generation;
@@ -88,7 +90,8 @@ bool terrain_sweep(const TerrainMap *map,float radius,const spatial::Point &from
 }
 // Without a blocker output, only CLEAR vs obstructed is meaningful. With
 // one, enumerate every overlap to preserve stationary-first, stable order.
-SweepStatus sweep_actors(const Actors *a,uint32_t i,const spatial::Point &from,const spatial::Point &to,uint32_t *blocking=nullptr){
+SweepStatus sweep_actors(const Actors *a,uint32_t i,const spatial::Point &from,const spatial::Point &to,
+                         uint32_t *blocking=nullptr,uint32_t *witness=nullptr){
     if(blocking)*blocking=UINT32_MAX;
     const double dx=double(to.x)-from.x,dz=double(to.z)-from.z;
     const double cx=double(from.x)+dx*.5,cz=double(from.z)+dz*.5,speed2=dx*dx+dz*dz;
@@ -97,15 +100,32 @@ SweepStatus sweep_actors(const Actors *a,uint32_t i,const spatial::Point &from,c
     const float search=detail::conservative_radius(double(a->rows[i].radius)+a->max_radius+
         sqrt(speed2)*.5+length(ex,ez));
     StationaryVisit visit{a,&from,dx,dz,speed2,i,blocking!=nullptr};
+    // A previous failed edge into this cell may have found a real body.
+    // Revalidate the witness against the NEW segment and the same broad
+    // phase circle/box; never infer that a failed edge blocks other edges.
+    // The grid and old_positions are immutable for this search.
+    if(witness&&!blocking){
+        const uint32_t j=*witness;
+        if(j<a->count&&isfinite(search)){
+            const auto &b=a->old_positions[j];
+            const double ex=double(b.x)-mx,ez=double(b.z)-mz;
+            if(double(b.x)>=double(mx)-search&&double(b.x)<=double(mx)+search&&
+               double(b.z)>=double(mz)-search&&double(b.z)<=double(mz)+search&&
+               ex*ex+ez*ez<=double(search)*search&&overlaps_old_body(visit,j))return SWEEP_OTHER;
+        }
+        *witness=UINT32_MAX;
+    }
     const auto result=spatial::grid_visit_radius(a->grid,mx,mz,search,clear_stationary_sweep,&visit);
-    if(result.status!=spatial::SPATIAL_OK||result.stopped)return SWEEP_OTHER;
+    if(result.status!=spatial::SPATIAL_OK)return SWEEP_OTHER;
+    if(result.stopped){if(witness&&!blocking)*witness=visit.blocker;return SWEEP_OTHER;}
     if(blocking)*blocking=visit.blocker;
     return visit.blocker==UINT32_MAX?SWEEP_CLEAR:visit.stationary?SWEEP_STATIONARY:SWEEP_OTHER;
 }
-SweepStatus sweep(const Actors *a,uint32_t i,const spatial::Point &from,const spatial::Point &to,uint32_t *blocking=nullptr) {
+SweepStatus sweep(const Actors *a,uint32_t i,const spatial::Point &from,const spatial::Point &to,
+                  uint32_t *blocking=nullptr,uint32_t *witness=nullptr) {
     if(blocking)*blocking=UINT32_MAX;
     if(!terrain_sweep(a->world->map,a->rows[i].radius,from,to))return SWEEP_TERRAIN;
-    return sweep_actors(a,i,from,to,blocking);
+    return sweep_actors(a,i,from,to,blocking,witness);
 }
 } // namespace
 namespace detail {
@@ -179,8 +199,15 @@ bool detour_search(const Actors *a,uint32_t row,const RouteSlot &route,uint32_t 
     const uint32_t x1=uint32_t(fmin(double(columns),double(cx)+ring+1));
     const uint32_t z1=uint32_t(fmin(double(rows),double(cz)+ring+1));
     const uint32_t width=x1-x0;
-    bool seen[detour_cells];
-    memset(seen,0,size_t(width)*(z1-z0)*sizeof(bool));
+    // Reachability depends on the immutable field and destination, not
+    // on the incoming edge. Reuse the existing byte per local cell: an
+    // obstructed edge can still be retried from another reachable parent.
+    enum CellSearch : uint8_t { CELL_UNKNOWN, CELL_REACHABLE, CELL_UNREACHABLE, CELL_QUEUED };
+    CellSearch seen[detour_cells];
+    // Only CELL_REACHABLE entries have an initialized witness. The same
+    // bounded window owns this scratch, no per-actor persistent allocation.
+    uint32_t witness[detour_cells];
+    memset(seen,CELL_UNKNOWN,size_t(width)*(z1-z0)*sizeof(CellSearch));
     DetourNode queue[detour_cells];
     uint32_t head=0,tail=0;
     const uint32_t target=destination(route,*a->rows[row].order);
@@ -191,12 +218,17 @@ bool detour_search(const Actors *a,uint32_t row,const RouteSlot &route,uint32_t 
         const uint32_t x=next%columns,z=next/columns;
         if(x<x0||x>=x1||z<z0||z>=z1)return;
         const uint32_t index=(x-x0)+(z-z0)*width;
-        if(seen[index])return;
-        const auto status=flow_check_to(route.field,map,next,target);
-        if(status!=FlowStatus::step&&status!=FlowStatus::reached)return;
+        auto &state=seen[index];
+        if(state==CELL_QUEUED||state==CELL_UNREACHABLE)return;
+        if(state==CELL_UNKNOWN){
+            const auto status=flow_check_to(route.field,map,next,target);
+            state=status==FlowStatus::step||status==FlowStatus::reached?CELL_REACHABLE:CELL_UNREACHABLE;
+            if(state==CELL_UNREACHABLE)return;
+            witness[index]=UINT32_MAX;
+        }
         spatial::Point to{row,0,0};
-        if(!map_cell_center(map,next,&to.x,&to.z)||sweep(a,row,from,to)!=SWEEP_CLEAR)return;
-        seen[index]=true;
+        if(!map_cell_center(map,next,&to.x,&to.z)||sweep(a,row,from,to,nullptr,witness+index)!=SWEEP_CLEAR)return;
+        state=CELL_QUEUED;
         if(first==no_waypoint&&!identical_position(p,to))first=next;
         queue[tail++]={next,first,steps+uint32_t(!identical_position(from,to))}; // each local cell enqueued at most once
     };

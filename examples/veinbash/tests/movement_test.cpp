@@ -225,6 +225,33 @@ static void retained_detour_repair() {
           order(w,entities[0]).detour_goal==UINT32_MAX,"replacement repair delivered actual actor to final goal");
     v::actors_destroy(actors);v::world_destroy(&w);v::content_destroy(&content);
 }
+// A failed local edge is not a blocked destination. Off-center bodies can
+// obstruct one predecessor but leave a different approach to the same
+// cell open. This actual maze stalls if the first collision permanently
+// marks the destination unreachable instead of revalidating its witness.
+static void detour_incoming_edge_repair(){
+    v::Content content{};scenario(&content,16,12,1,false);
+    v::World w{};check(v::world_create(&w,&content,{{24,32,32},1<<20}),"incoming edge repair world");
+    auto *actors=v::actors_create(&w,{16,4,1<<20,64,3,6});e::EcsEntity owner{},ids[9]{};
+    check(actors&&v::world_add_player(&w,0,&owner)==e::ECS_OK,"incoming edge repair runtime");
+    const v::ActorSpawn initial[]{{owner,0,-5.5f,.5f},{owner,0,-4.5f,.5f},
+        {owner,0,-.75f,3},{owner,0,-.75f,1.75f},{owner,0,-2.25f,1},
+        {owner,0,-3.75f,0},{owner,0,-2.25f,3.25f},{owner,0,1,3},{owner,0,-1.5f,3.25f}};
+    check(v::actors_spawn(actors,initial,9,ids)==v::ACTORS_OK&&
+          v::actors_move(actors,owner,ids,1,4.5f,.5f)==v::ACTORS_OK,"incoming edge repair command");
+    for(unsigned tick=0;tick<80&&order(w,ids[0]).state!=v::MOVE_ARRIVED;++tick){
+        const auto before=pos(w,ids[0]);check(v::actors_tick(actors,.2f),"incoming edge repair tick");
+        const auto after=pos(w,ids[0]);
+        check(hypotf(after.x-before.x,after.z-before.z)<=.40001f&&
+              v::map_footprint_clear(w.map,after.x,after.z,.7f,.7f),"incoming edge repair safe step");
+        for(unsigned j=1;j<9;++j){const auto body=pos(w,ids[j]);
+            check(same_pos(body,{initial[j].x,0,initial[j].z})&&
+                  hypotf(after.x-body.x,after.z-body.z)>=.7f-1e-6f,"incoming edge repair respects stationary bodies");}
+    }
+    check(order(w,ids[0]).state==v::MOVE_ARRIVED&&same_pos(pos(w,ids[0]),{4.5f,0,.5f}),
+          "failed incoming edge does not prevent a different valid approach");
+    v::actors_destroy(actors);v::world_destroy(&w);v::content_destroy(&content);
+}
 static void blocked_player_click(){
     v::Content content{};scenario(&content,16,12,1,true);
     v::World w{};check(v::world_create(&w,&content,{{16,32,32},1024*1024}),"blocked click world");
@@ -907,7 +934,7 @@ static void swept_circle_differential(){
     printf("Swept circle differential: 100000 exact comparisons, %u overlaps\n",hits);
 }
 int main(int argc,char **argv){
-    if(argc==1){swept_circle_differential();weighted_segment_differential();swept_graph_cost();partial_uniform_los();partial_uniform_segment_los();shared_clearance_cache();exact_corridor(nextafterf(.5f,0),true);exact_corridor(.5f,true);exact_corridor(nextafterf(.5f,INFINITY),false);straight_targets();access_near_side();actual_body_scale();equal_cost_corner();logic();elevated();stationary_detour();retained_detour_repair();physical_detour_radius();blocked_player_click();formation_through_gap();return 0;}
+    if(argc==1){swept_circle_differential();weighted_segment_differential();swept_graph_cost();partial_uniform_los();partial_uniform_segment_los();shared_clearance_cache();exact_corridor(nextafterf(.5f,0),true);exact_corridor(.5f,true);exact_corridor(nextafterf(.5f,INFINITY),false);straight_targets();access_near_side();actual_body_scale();equal_cost_corner();logic();elevated();stationary_detour();retained_detour_repair();detour_incoming_edge_repair();physical_detour_radius();blocked_player_click();formation_through_gap();return 0;}
     check(argc==3 && (!strcmp(argv[1],"--scale")||!strcmp(argv[1],"--formation-scale")||!strcmp(argv[1],"--addressed-formation-scale")),"usage: movement_test [--scale|--formation-scale|--addressed-formation-scale count]");
     char *end{}; unsigned long n=strtoul(argv[2],&end,10); check(*argv[2]&&!*end&&n<=UINT32_MAX,"unit count");
     scale(uint32_t(n),strcmp(argv[1],"--scale")!=0,!strcmp(argv[1],"--addressed-formation-scale"));
