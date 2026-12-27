@@ -13,6 +13,11 @@ size_t asset_pack_metadata_bytes(const AssetPack *);
 const PackEntry *asset_pack_entry(const AssetPack *,uint32_t);
 const PackEntry *asset_pack_find(const AssetPack *,const char *canonical_key);
 AssetError asset_pack_read(const AssetPack *,const char *canonical_key,void *output,size_t size);
+// Read an exact borrowed TOC entry from this live pack without another key
+// lookup. Copies, foreign entries, and out-of-range pointers are rejected;
+// caller must not keep an entry beyond the lifetime of its pack. Same pinned
+// file snapshot, size and CRC verification as the key API.
+AssetError asset_pack_read_entry(const AssetPack *,const PackEntry *,void *output,size_t size);
 // Explicit manifest of canonical root-relative paths; no traversal or
 // extraction. Existing destination is never replaced, even on failure.
 AssetError asset_pack_write(const char *root,const char *destination,const char *const *keys,uint32_t count,const PackLimits &);

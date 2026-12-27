@@ -54,7 +54,7 @@ uint32_t key_slot(const AssetServer *s, uint64_t hash, size_t length, uint32_t t
         const uint32_t id = s->table[i] - 1;
         const auto &m = s->meta[id];
         if (m.hash == hash && m.length == length && m.variant == variant && m.memory == memory &&
-            s->slots[id].type == type && !memcmp(m.key, s->scratch, length))
+            s->slots[id].type == type && !memcmp(detail::metadata_key(m), s->scratch, length))
             break;
         i = (i + 1) & mask;
     }
@@ -113,7 +113,7 @@ void retire(AssetServer *s, uint32_t id) {
         --s->failed;
     destroy_value(s, id, slot.value);
     detail::arena_clear(&m.resident);
-    detail::budget_free(s, m.key, m.length + 1);
+    if(!m.borrowed)detail::budget_free(s, m.key, m.length + 1);
     // Generation changes at final strong release (not deferred cleanup), so
     // a canceled job revived by key cannot resurrect any old handle.
     const uint32_t generation = slot.generation;
@@ -195,18 +195,26 @@ AssetStatus request(AssetServer *s, AssetTypeId type, const char *path, uint64_t
     }
     if (s->free_slot == none || s->free_work == none)
         return ASSET_LIMIT;
+    // A mounted package owns its canonical TOC keys for the server lifetime.
+    // Resolve each distinct packed key once; retain a borrowed entry rather
+    // than allocate a duplicate name. Missing keys retain asynchronous IO
+    // failure semantics; disk and memory requests still own their names.
+    const auto *entry=!memory&&s->pack?asset_pack_find(s->pack,s->scratch):nullptr;
     AssetStatus status;
-    auto *key = static_cast<char *>(detail::budget_alloc(s, length + 1, &status));
-    if (!key)
-        return status;
-    memcpy(key, s->scratch, length + 1);
+    char *key=nullptr;
+    if(!entry){
+        key=static_cast<char *>(detail::budget_alloc(s,length+1,&status));
+        if(!key)return status;
+        memcpy(key,s->scratch,length+1);
+    }
     const uint32_t id = s->free_slot;
     auto &slot = s->slots[id];
     auto &meta = s->meta[id];
     s->free_slot = meta.next;
     const uint32_t generation = slot.generation;
     slot = {nullptr, generation, 1, type.index, none, 0, ASSET_LOADING, {ASSET_OK, 0}};
-    meta = {key, length, hash, variant, 0, {s, nullptr, ASSET_OK}, none, memory};
+    meta = {key, length, hash, variant, 0, {s, nullptr, ASSET_OK}, none, memory, false};
+    if(entry){meta.entry=entry;meta.borrowed=true;}
     s->table[bucket] = id + 1;
     ++s->entries;
     status = enqueue(s, id, bytes, size);
@@ -325,11 +333,11 @@ static AssetStatus destroy_server(AssetServer *s) {
                 detail::free_work_payload(s, s->work[i]);
     if (s->entries && s->slots && s->meta)
         for (uint32_t i = 0; i < s->config.max_assets; ++i)
-            if (s->meta[i].key) {
+            if (detail::metadata_key(s->meta[i])) {
                 if (!destroy_value(s, i, s->slots[i].value))
                     ok = false;
                 detail::arena_clear(&s->meta[i].resident);
-                detail::budget_free(s, s->meta[i].key, s->meta[i].length + 1);
+                if(!s->meta[i].borrowed)detail::budget_free(s, s->meta[i].key, s->meta[i].length + 1);
             }
     if (s->cond_ready)
         pthread_cond_destroy(&s->available);
@@ -615,7 +623,7 @@ bool matches_key(const AssetServer *s,AssetHandle h,AssetTypeId type,const char 
     const auto *slot=lookup(s,h);
     if(!slot||!valid_type(s,type)||slot->type!=type.index||!key)return false;
     const auto &m=s->meta[h.slot];
-    return (!file_only||!m.memory)&&size==m.length&&variant==m.variant&&!memcmp(m.key,key,size);
+    return (!file_only||!m.memory)&&size==m.length&&variant==m.variant&&!memcmp(detail::metadata_key(m),key,size);
 }
 }
 bool asset_matches_key(const AssetServer *s,AssetHandle h,AssetTypeId type,const char *key,size_t size,uint64_t variant){

@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V221 — reveal клавиатурного фокуса (27.12.2026). Ранее записанные
+Текущий проверенный срез: V222 — vngpck exact entry + borrowed keys (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -29,6 +29,45 @@
   V216 revalidated 99/99 CPU (21.87s) and 99/99 ASan/UBSan (32.31s)
   with explicitly non-profiling official Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V222: vngpck без повторных key lookup и копий
+
+- Реальный baseline AssetServer/CLI перечитывал TOC после уже найденного
+  immutable PackEntry и копировал каждый canonical key в payload budget.
+  Новый `asset_pack_read_entry` проверяет exact membership текущего TOC
+  (без dereference непроверенного указателя), использует общий size + pinned
+  file snapshot + CRC32C kernel; key API/format неизменны. CLI verify/unpack
+  используют exact borrowed entry. Packed server на первом distinct request
+  резолвит запись один раз, хранит union owned key/borrowed PackEntry и
+  повторно использует на worker/reload. Missing key по-прежнему async IO
+  failure; disk/memory own key. No extra per-slot bytes measured, no
+  metadata lifetime change, pack lives until after final worker/resource.
+- Actual 20k unique 16B resources, 93B canonical keys, 2,660,040B real
+  package, one actual worker, all payloads and publish/release verified.
+  Two alternating 13-sample runs p50: direct sequential 13.755→10.524ms /
+  14.034→10.894ms; random find+read 25.030→19.944 / 25.691→21.031ms;
+  actual AssetServer request+publish 34.900→20.051 / 45.843→25.678ms
+  (1.74–1.79×). Resident requested payload budget 3,140,000→1,280,000B
+  (−59.2%, exact 1,860,000B duplicate keys removed), metadata unchanged
+  7,083,304B. Warm cached small files; no claim about large assets/game FPS.
+  CLI verify p50 21.876→20.484 / 23.110→19.202ms; upper-tail first run
+  regressed, recorded in evidence. 12th of 13 samples, not p95 claim.
+  Important tradeoff: separate paired owner enqueue-only timing for 20k
+  requests p50 12.340→17.710ms (more work on owner, +0.27µs/request);
+  12th observation 21.706→19.967ms. Total request-to-publication improved,
+  but not an unqualified owner latency win; next improve lookup/cache.
+- Exact measured 80B resident+source budget: baseline ASSET_LIMIT before
+  request (93B key alone), candidate actual ready with 64B resident. Tests
+  direct/copy/foreign/misaligned/one-past/null/size, concurrent read, pinned
+  snapshot + CRC, aliases/variants, separate memory key, missing async IO,
+  native reload, canceled/revived borrowed generations and complete cleanup.
+  Werror39/39 (86.08s) incl actual packed runtime (73.43s), Viewer/CLI;
+  SDK consumer1/1 (5.71s); standalone assets module12/12 (0.35s).
+  ASan/UBSan15/15 (0.69s); actual verified 196-asset package, real SDL/Mesa
+  game under sanitizer 9 timber/27.70s, 9 events/99 particles, 121 starts
+  minimum620.148ms cap60, 17/1024000 RGB pixel difference vs V219 default
+  screenshot (inspected; art unchanged). No owner GPU/full269/LSan/whole
+  game performance claim. Stable owner binary untouched.
 
 ### 27 декабря — V221: reveal клавиатурного фокуса
 

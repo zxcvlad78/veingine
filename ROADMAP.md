@@ -88,6 +88,9 @@
 - [x] Jobs/Schedule: native C++ callback containment, drain ranges/batch,
   recover pool and checked access/structural lock, explicit failure status,
   actual serial/nested/worker and standalone Debug/Release/TSan tests.
+- [x] AssetServer/vngpck: direct exact TOC read, borrow canonical packed key
+  and entry across loads/reloads without duplicate payload memory; real 20k
+  request/read/CLI comparison and tight budget/lifecycle regression.
 - [ ] AssetServer: custom types/leases, безопасная загрузка и единая
   schema/codec, async/hot reload diagnostics, зависимые asset references,
   portable mounts, packaged mod pipeline and version compatibility.

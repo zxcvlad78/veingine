@@ -478,3 +478,26 @@ explicit scroll clipping. Release Werror32/32 (41.94s), ASan/UBSan14/14
 (4.06s), actual SDL/Mesa OpenGL. The complete 128×128 RGBA fixture and
 1120×700 SDL focus demo BMP match exactly across Release and sanitizer.
 No owner GPU, native Windows/macOS, full aggregate or leak-free claim.
+
+## V222 exact packed entry and borrowed canonical key
+
+Actual package fixture contains 20,000 shared-prefix 16-byte files; compare
+exact V221 baseline static library/tool with final V222 builds in alternating
+trials. Every read and native resource was verified, all released; see
+[measured workloads](assets.md#direct-immutable-package-entry-access). An
+80-byte budget reproduced actual baseline failure because of copied 93-byte
+key, and succeeds with exact 64-byte resident after removing duplicate keys.
+Pack tests cover valid and empty direct entries, copied/foreign/misaligned/
+one-past/null/wrong-size entry requests, concurrent exact reads, mutation of
+mounted snapshot and checksum failure. Real AssetServer covers normalized
+alias, variants, independent memory key ownership, reload, missing-key async
+error, canceled/revived stale generations and final cleanup. Targeted
+pack/server tests 2/2; aggregate Release Werror39/39 (86.08s), including
+actual packed runtime, CLI and Viewer; external SDK consumer1/1 (5.71s),
+standalone assets module12/12 (0.35s). ASan/UBSan15/15 (0.69s) and
+actual verified 196-asset package/SDL/Mesa game under sanitizer: 9 timber
+in 27.70 simulated seconds, 9 extraction events/99 particles, cap60
+121 draw starts/minimum 620.148 ms software GL. Actual screenshot 17 of
+1,024,000 RGB pixels different from V219 default; inspected. No owner GPU,
+full aggregate, LSan, or whole-game performance claim. See measured owner
+enqueue-only regression in the asset guide.

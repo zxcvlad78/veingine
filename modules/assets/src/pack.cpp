@@ -134,12 +134,26 @@ AssetError asset_pack_open(const char *path,const PackLimits &l,AssetPack **out)
     if(!snapshot(p->fd,p->file))return fail(ASSET_IO);
     *out=p;return {ASSET_OK,0};
 }
+namespace {
+AssetError read_payload(const AssetPack *p,const PackEntry &e,void *output,size_t size){
+    if(size!=e.size||(size&&!output))return {ASSET_INVALID,0};
+    if(!snapshot(p->fd,p->file)||!read_at(p->fd,e.offset,output,size)||!snapshot(p->fd,p->file))return {ASSET_IO,EAGAIN};
+    return crc(output,size)==e.crc?AssetError{ASSET_OK,0}:AssetError{ASSET_DECODE,0};
+}
+}
 AssetError asset_pack_read(const AssetPack *p,const char *key,void *output,size_t size){
     const auto *e=asset_pack_find(p,key);
-    if(!e)return {ASSET_IO,ENOENT};
-    if(size!=e->size||(size&&!output))return {ASSET_INVALID,0};
-    if(!snapshot(p->fd,p->file)||!read_at(p->fd,e->offset,output,size)||!snapshot(p->fd,p->file))return {ASSET_IO,EAGAIN};
-    return crc(output,size)==e->crc?AssetError{ASSET_OK,0}:AssetError{ASSET_DECODE,0};
+    return e?read_payload(p,*e,output,size):AssetError{ASSET_IO,ENOENT};
+}
+AssetError asset_pack_read_entry(const AssetPack *p,const PackEntry *entry,void *output,size_t size){
+    if(!p||!entry)return {ASSET_INVALID,0};
+    // Compare integer offsets, never subtract unrelated C++ pointers or
+    // dereference caller metadata before proving exact array membership.
+    const uintptr_t base=reinterpret_cast<uintptr_t>(p->entries),address=reinterpret_cast<uintptr_t>(entry);
+    if(address<base)return {ASSET_INVALID,0};
+    const uintptr_t offset=address-base,index=offset/sizeof(PackEntry);
+    if(offset%sizeof(PackEntry)||index>=p->count)return {ASSET_INVALID,0};
+    return read_payload(p,p->entries[index],output,size);
 }
 AssetError asset_pack_write(const char *root,const char *dest,const char *const *keys,uint32_t count,const PackLimits &l){
     if(!root||!dest||!*dest||!limits_valid(l)||(count&&!keys))return {ASSET_INVALID,0};

@@ -13,7 +13,7 @@ namespace {
 using namespace assets;
 AssetError io(){return {ASSET_IO,errno};}
 AssetError copy_payload(const AssetPack *pack,const PackEntry &entry,uint8_t *buffer){
-    return asset_pack_read(pack,entry.key,buffer,size_t(entry.size));
+    return asset_pack_read_entry(pack,&entry,buffer,size_t(entry.size));
 }
 size_t payload_limit(const AssetPack *pack){
     size_t max=0;

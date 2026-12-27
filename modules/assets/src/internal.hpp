@@ -18,12 +18,12 @@ struct Slot {
     AssetError error;
 };
 struct Metadata {
-    char *key;
+    union {char *key;const PackEntry *entry;}; // owned normalized key or borrowed immutable TOC entry
     size_t length;
     uint64_t hash, variant, revision;
     AssetArena resident;
     uint32_t next;
-    bool memory;
+    bool memory,borrowed;
 };
 struct Work {
     uint32_t slot, next;
@@ -65,6 +65,7 @@ struct AssetServer {
 };
 namespace detail {
 inline constexpr uint32_t none = UINT32_MAX;
+inline const char *metadata_key(const Metadata &m){return m.borrowed?m.entry->key:m.key;}
 bool normalize_path(const char *,char *,size_t,size_t *);
 bool valid_path_utf8(const char *);
 inline bool ranges_overlap(const void *a, size_t an, const void *b, size_t bn) {

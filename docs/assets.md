@@ -31,6 +31,11 @@ registered with its own decode/finalize/destroy functions.
   caller bytes for asynchronous decode. Deduplicate by (type, normalized key,
   variant, disk/memory). A duplicate request retains the existing handle,
   does not parse/copy/load another resource. Different variants are independent.
+  A mounted immutable pack resolves each distinct known file key once and
+  borrows its canonical TOC entry through decode/reload; it does not allocate
+  another key string. Missing file keys retain asynchronous IO failure and
+  an owned normalized key until release. Disk and memory requests still own
+  their normalized keys, including memory requests on a mounted server.
   Linux file loading uses openat2 with RESOLVE_BENEATH and RESOLVE_NO_SYMLINKS
   (Linux 5.6+), O_PATH regular-file verification and a pinned descriptor reopen
   via procfs; unavailable protection fails closed. Slash and dot paths normalize;
@@ -120,7 +125,9 @@ jumps, a native code sandbox or guarantee of external resource cleanup. Callback
 responsible for their external resources, may not use nonlocal jumps or
 terminate/cancel threads, and must not corrupt memory or reenter mutations.
 Explicit max_payload_bytes budgets CPU input buffers,
-keys, arena blocks and padding, with atomic bounds across workers.
+owned keys, arena blocks and padding, with atomic bounds across workers.
+Known packed keys are already accounted in the immutable pack metadata;
+there is no duplicate payload allocation.
 Each fresh arena starts from actual requested bytes and required alignment
 padding when `arena_initial_block_bytes=0` (default). Repeated allocations
 grow the next block geometrically, capped by `arena_block_bytes` unless one
@@ -373,3 +380,53 @@ validates owner/generation/type/tag and returns the ready payload and
 optional exact revision. It does not construct an AssetInfo then perform
 a second slot lookup. One-shot playback/pose APIs also use this path
 directly without constructing a read-pass cache.
+
+## Direct immutable package entry access
+
+`asset_pack_read_entry(pack, entry, output, size)` reads the exact borrowed
+`PackEntry*` from `asset_pack_find` or `asset_pack_entry` on that live pack.
+The entry must not outlive the pack. Copies, pointers to other live packs,
+misaligned/out-of-range addresses, wrong buffer size and null nonempty
+outputs are rejected before accessing caller-supplied entry data. The key
+API shares the same actual read kernel. Both preserve the pinned file
+snapshot checks before/after positional reads and CRC32C verification.
+There is no new wire format, trust boundary or caller-defined raw offset.
+The CLI verify/unpack and the packed server use this direct read.
+
+The packed server stores either the owned key or the borrowed immutable
+TOC entry in the existing metadata pointer slot. It does not duplicate
+a canonical packed key or search the table again in each worker/reload.
+The server destroys resources, drains/joins workers and only then closes
+the pack. Borrowed keys are never freed as owned strings. Existing type,
+variant, file/memory identity, normalized alias, cancellation/revival and
+revision rules remain authoritative.
+
+V222 benchmark: actual 20,000 distinct 16-byte resources in a 2,660,040-byte
+package with 93-byte keys (including terminator); warmed file cache, same
+host, one worker, two sets of 13 alternating baseline/candidate trials.
+Every source payload matched, all 20,000 native resources were published
+and released. The resident requested payload budget decreased from
+3,140,000 to 1,280,000 bytes (1,860,000 duplicate key bytes removed); metadata
+remained 7,083,304 bytes. Actual 80-byte measured resident+source budget
+failed before the baseline request (key alone 93 bytes) but succeeds with
+64-byte resident on the new server.
+
+| Workload, milliseconds | Baseline / candidate p50, run 1 | Run 2 |
+|---|---:|---:|
+| Sequential indexed read | 13.755 / 10.524 | 14.034 / 10.894 |
+| Random find + read | 25.030 / 19.944 | 25.691 / 21.031 |
+| Actual AssetServer request through publication | 34.900 / 20.051 | 45.843 / 25.678 |
+| CLI verify | 21.876 / 20.484 | 23.110 / 19.202 |
+
+The 12th ordered observation out of 13 for CLI verify was 23.051→27.772 ms
+in the first run (regression), 28.324→23.599 ms in the second. Actual server
+was 50.734→38.444 and 56.969→45.712 ms. These are isolated small-resource
+workloads, not a generalized asset-loading or game-FPS guarantee.
+
+A separate 13-pair enqueue-only timing shows the explicit trade-off:
+the owner-side request loop p50 for the same 20,000 distinct keys rose
+12.340→17.710 ms (about +0.27 µs/request), while the 12th observation fell
+21.706→19.967 ms. Lookup is now done once on the owner rather than twice
+on the worker; no owner file IO. Total request-to-publication improves
+and duplicate resident memory drops, but owner enqueue is not universally
+faster. Optimize the TOC working set/lookup separately.

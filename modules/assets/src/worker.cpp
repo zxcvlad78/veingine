@@ -24,18 +24,18 @@ void free_work_payload(AssetServer *s, Work &w) {
     arena_clear(&w.arena);
     w.decoded = nullptr;
 }
-static AssetError read_file(AssetServer *s, Work &work, const char *path) {
-    if(s->pack){
-        const auto *e=asset_pack_find(s->pack,path);if(!e)return {ASSET_IO,ENOENT};
-        if(e->size>s->config.max_source_bytes||e->size>SIZE_MAX)return {ASSET_LIMIT,0};
-        const size_t size=size_t(e->size);
-        if(size){
-            AssetStatus status;work.input=static_cast<uint8_t *>(budget_alloc(s,size,&status));
-            if(!work.input)return {status,0};
-            work.input_size=size;
-        }
-        return asset_pack_read(s->pack,path,work.input,size);
+static AssetError read_pack(AssetServer *s,Work &work,const PackEntry *entry){
+    if(!entry)return {ASSET_IO,ENOENT};
+    if(entry->size>s->config.max_source_bytes||entry->size>SIZE_MAX)return {ASSET_LIMIT,0};
+    const size_t size=size_t(entry->size);
+    if(size){
+        AssetStatus status;work.input=static_cast<uint8_t *>(budget_alloc(s,size,&status));
+        if(!work.input)return {status,0};
+        work.input_size=size;
     }
+    return asset_pack_read_entry(s->pack,entry,work.input,size);
+}
+static AssetError read_file(AssetServer *s, Work &work, const char *path) {
     const int fd = reopen_regular(open_confined_path(s->root_fd, path, O_PATH | O_CLOEXEC));
     if (fd < 0)
         return {ASSET_IO, errno};
@@ -109,9 +109,10 @@ void *worker(void *opaque) {
         } else {
             const auto &m = s->meta[w.slot];
             const auto &loader = s->types[s->slots[w.slot].type - 1];
-            w.result = m.memory ? AssetError{ASSET_OK, 0} : read_file(s, w, m.key);
+            w.result = m.memory?AssetError{ASSET_OK,0}:s->pack?
+                read_pack(s,w,m.borrowed?m.entry:nullptr):read_file(s,w,m.key);
             if (w.result.status == ASSET_OK) {
-                const AssetInput input{w.input, w.input_size, m.key, m.variant};
+                const AssetInput input{w.input, w.input_size, metadata_key(m), m.variant};
                 try {
                     w.result = loader.decode(input, &w.arena, loader.user, &w.decoded);
                 } catch (...) {

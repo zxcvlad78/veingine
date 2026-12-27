@@ -8,6 +8,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <pthread.h>
 namespace a=veingine::assets;
 void check(bool pass,const char *label){if(!pass){fprintf(stderr,"pack: %s\n",label);exit(1);}}
 void make(const char *path,const char *str){FILE *f=fopen(path,"wb");check(f&&fwrite(str,1,strlen(str),f)==strlen(str)&&fclose(f)==0,"write source");}
@@ -18,6 +19,28 @@ uint32_t reference_crc(const uint8_t *bytes,size_t n){
 }
 void write_fixture(const char *path,const uint8_t *data,size_t size){
     FILE *f=fopen(path,"wb");check(f&&fwrite(data,1,size,f)==size&&fclose(f)==0,"write malformed fixture");
+}
+struct ReadJob {const a::AssetPack *pack;const a::PackEntry *entry;bool ok;};
+void *read_job(void *opaque){
+    auto &j=*static_cast<ReadJob *>(opaque);j.ok=true;
+    for(unsigned i=0;i<1000&&j.ok;++i){char bytes[5]{};
+        j.ok=a::asset_pack_read_entry(j.pack,j.entry,bytes,sizeof(bytes)).status==a::ASSET_OK&&!memcmp(bytes,"hello",sizeof(bytes));}
+    return nullptr;
+}
+bool wait_ready(a::AssetServer *s,a::AssetHandle h,a::AssetInfo *info){
+    for(unsigned i=0;i<2000;++i){a::asset_pump(s,16);if(a::asset_info(s,h,info)!=a::ASSET_OK)return false;if(!info->pending)return true;usleep(1000);}return false;
+}
+void tight_packed_budget(const char *pack,const a::PackLimits &limits){
+    a::AssetConfig config{nullptr,2,1,1,1,128,4096,4096,512};
+    auto *memory=a::asset_server_create(config);a::AssetTypeId type{};a::AssetHandle h{};a::AssetInfo info{};
+    check(memory&&a::asset_register(memory,a::raw_bytes_asset_loader(),&type)==a::ASSET_OK,"memory budget reference");
+    check(a::asset_request_memory(memory,type,"a",0,"hello",5,&h)==a::ASSET_OK&&wait_ready(memory,h,&info)&&info.state==a::ASSET_READY,"measure exact native resident");
+    const size_t resident=a::asset_stats(memory).payload_bytes-sizeof("a");
+    check(a::asset_server_destroy(memory)==a::ASSET_OK,"destroy budget reference");
+    config.max_payload_bytes=resident+5;auto *s=a::asset_server_create_packed(config,pack,limits);
+    check(s&&a::asset_register(s,a::raw_bytes_asset_loader(),&type)==a::ASSET_OK,"exact packed budget mount");
+    check(a::asset_request(s,type,"a",0,&h)==a::ASSET_OK&&wait_ready(s,h,&info)&&info.state==a::ASSET_READY,"known packed resource fits exact resident+source budget");
+    check(a::asset_stats(s).payload_bytes==resident&&a::asset_server_destroy(s)==a::ASSET_OK,"no duplicate packed key allocation");
 }
 int main(int argc,char **argv){
     const bool integration=argc==2&&!strcmp(argv[1],"--server");if(argc>1&&!integration)return 2;
@@ -87,6 +110,22 @@ int main(int argc,char **argv){
     char buf[5];check(a::asset_pack_read(p,"a",buf,5).status==a::ASSET_OK&&!memcmp(buf,"hello",5),"payload");
     check(a::asset_pack_read(p,"b",nullptr,0).status==a::ASSET_OK,"empty payload");
     check(a::asset_pack_read(p,"../a",buf,5).status!=a::ASSET_OK,"no alias pack lookup");
+    const auto *entry=a::asset_pack_find(p,"a");const auto *empty=a::asset_pack_entry(p,1);
+    check(entry&&entry==a::asset_pack_entry(p,0)&&a::asset_pack_read_entry(p,entry,buf,5).status==a::ASSET_OK&&!memcmp(buf,"hello",5)&&
+          a::asset_pack_read_entry(p,empty,nullptr,0).status==a::ASSET_OK,"same direct and key payloads including empty");
+    const auto copied=*entry;memset(buf,'!',5);
+    a::AssetPack *foreign{};check(a::asset_pack_open(two,l,&foreign).status==a::ASSET_OK,"foreign identical pack");
+    check(a::asset_pack_read_entry(p,&copied,buf,5).status==a::ASSET_INVALID&&
+          a::asset_pack_read_entry(p,a::asset_pack_entry(foreign,0),buf,5).status==a::ASSET_INVALID&&
+          a::asset_pack_read_entry(p,nullptr,buf,5).status==a::ASSET_INVALID&&
+          a::asset_pack_read_entry(p,entry+2,buf,5).status==a::ASSET_INVALID&&
+          a::asset_pack_read_entry(p,reinterpret_cast<const a::PackEntry *>(reinterpret_cast<uintptr_t>(entry)+1),buf,5).status==a::ASSET_INVALID&&
+          a::asset_pack_read_entry(p,entry,buf,4).status==a::ASSET_INVALID&&
+          a::asset_pack_read_entry(p,entry,nullptr,5).status==a::ASSET_INVALID&&!memcmp(buf,"!!!!!",5),"reject invalid TOC identity and size before write");
+    a::asset_pack_close(foreign);
+    ReadJob jobs[]{{p,entry,false},{p,entry,false}};pthread_t threads[2]{};
+    for(unsigned i=0;i<2;++i)check(pthread_create(&threads[i],nullptr,read_job,&jobs[i])==0,"read thread start");
+    for(unsigned i=0;i<2;++i)check(pthread_join(threads[i],nullptr)==0&&jobs[i].ok,"concurrent exact borrowed entry reads");
     a::asset_pack_close(p);p=nullptr;
     if(integration){
     // Ordinary requests retain the same loader and normalized key contract.
@@ -101,12 +140,41 @@ int main(int argc,char **argv){
     for(unsigned i=0;i<2000;++i){a::asset_pump(s,4);check(a::asset_info(s,handle,&info)==a::ASSET_OK,"info");if(!info.pending)break;usleep(1000);}
     const auto *raw=static_cast<const a::RawBytes *>(a::asset_get(s,handle,type));
     check(raw&&raw->size==5&&!memcmp(raw->bytes,"hello",5),"same native decoder");
-    a::asset_server_destroy(s);
+    const size_t packed_bytes=a::asset_stats(s).payload_bytes;const auto revision=info.revision;
+    a::AssetHandle alias{},memory{},variant{},missing{};
+    check(a::asset_request(s,type,"a",0,&alias)==a::ASSET_OK&&alias.owner==handle.owner&&alias.slot==handle.slot&&alias.generation==handle.generation&&
+          a::asset_stats(s).payload_bytes==packed_bytes&&a::asset_release(s,alias)==a::ASSET_OK,"dedup normalized borrowed key");
+    check(a::asset_request_memory(s,type,"a",0,"hello",5,&memory)==a::ASSET_OK&&memory.slot!=handle.slot&&wait_ready(s,memory,&info)&&info.state==a::ASSET_READY&&
+          a::asset_stats(s).payload_bytes==2*packed_bytes+sizeof("a")&&a::asset_matches_key(s,memory,type,"a",1,0)&&
+          !a::asset_matches_file_key(s,memory,type,"a",1,0)&&a::asset_matches_file_key(s,handle,type,"a",1,0),"memory source owns separate exact key");
+    check(a::asset_release(s,memory)==a::ASSET_OK&&a::asset_stats(s).payload_bytes==packed_bytes,"memory key cleanup preserves borrowed resource");
+    check(a::asset_request(s,type,"a",7,&variant)==a::ASSET_OK&&variant.slot!=handle.slot&&wait_ready(s,variant,&info)&&info.state==a::ASSET_READY&&
+          a::asset_stats(s).payload_bytes==2*packed_bytes&&a::asset_matches_file_key(s,variant,type,"a",1,7),"variants share immutable TOC name, own resident");
+    check(a::asset_release(s,variant)==a::ASSET_OK&&a::asset_reload(s,handle)==a::ASSET_OK&&wait_ready(s,handle,&info)&&info.state==a::ASSET_READY&&
+          info.revision==revision+1&&a::asset_stats(s).payload_bytes==packed_bytes,"reload keeps borrowed key and exact budget");
+    check(a::asset_request(s,type,"missing",0,&missing)==a::ASSET_OK&&wait_ready(s,missing,&info)&&info.state==a::ASSET_FAILED&&info.error.status==a::ASSET_IO&&info.error.detail==ENOENT&&
+          a::asset_release(s,missing)==a::ASSET_OK&&a::asset_stats(s).payload_bytes==packed_bytes,"missing key preserves async IO failure and cleanup");
+    check(a::asset_release(s,handle)==a::ASSET_OK&&a::asset_stats(s).payload_bytes==0,"release borrowed payload not TOC");
+    a::AssetHandle canceled{};
+    check(a::asset_request(s,type,"a",0,&canceled)==a::ASSET_OK&&a::asset_release(s,canceled)==a::ASSET_OK&&
+          a::asset_request(s,type,"./a",0,&handle)==a::ASSET_OK&&handle.slot==canceled.slot&&handle.generation!=canceled.generation&&
+          a::asset_info(s,canceled,&info)==a::ASSET_STALE&&wait_ready(s,handle,&info)&&info.state==a::ASSET_READY&&
+          a::asset_stats(s).payload_bytes==packed_bytes,"revive pending borrowed identity without resurrecting stale handle");
+    a::AssetHandle abandoned{};
+    check(a::asset_request(s,type,"b",0,&abandoned)==a::ASSET_OK&&a::asset_release(s,abandoned)==a::ASSET_OK,"cancel empty borrowed resource");
+    for(unsigned i=0;i<2000&&a::asset_stats(s).pending;++i){a::asset_pump(s,4);usleep(1000);}
+    check(!a::asset_stats(s).pending&&a::asset_stats(s).payload_bytes==packed_bytes&&a::asset_info(s,abandoned,&info)==a::ASSET_STALE,"canceled borrowed resource reclaimed");
+    check(a::asset_server_destroy(s)==a::ASSET_OK,"destroy live borrowed resident before pack");
+    tight_packed_budget(one,l);
     }
-    // Alter payload in-place; lazy CRC rejects the bad source, header remains valid.
+    // Existing mounted entries retain exactly the same pinned-file snapshot checks.
+    check(a::asset_pack_open(one,l,&p).status==a::ASSET_OK,"mount before mutation");
     int fd=open(one,O_WRONLY);check(fd>=0&&pwrite(fd,"x",1,40)==1&&close(fd)==0,"corrupt payload");
+    check(a::asset_pack_read_entry(p,a::asset_pack_entry(p,0),buf,5).status==a::ASSET_IO,"changed mounted snapshot rejected for direct read");
+    a::asset_pack_close(p);p=nullptr;
+    // Lazy CRC rejects the bad source, header remains valid.
     check(a::asset_pack_open(one,l,&p).status==a::ASSET_OK,"mount intact toc");
-    check(a::asset_pack_read(p,"a",buf,5).status==a::ASSET_DECODE,"corruption detected");
+    check(a::asset_pack_read(p,"a",buf,5).status==a::ASSET_DECODE&&a::asset_pack_read_entry(p,a::asset_pack_entry(p,0),buf,5).status==a::ASSET_DECODE,"corruption detected through both reads");
     a::asset_pack_close(p);p=nullptr;
     fd=open(one,O_WRONLY);check(fd>=0&&pwrite(fd,"x",1,45)==1&&close(fd)==0,"corrupt toc");
     check(a::asset_pack_open(one,l,&p).status!=a::ASSET_OK&&!p,"toc rejection");

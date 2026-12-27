@@ -34,3 +34,7 @@ in addition to TOC and bounded path scratch. CRC32C is integrity checking only,
 not authenticity. Linux filesystem APIs (openat2, procfs, renameat2) are required
 currently; portability work is separate. This CLI does not implement a GUI viewer
 or format compression.
+
+`verify` and `unpack` read the already selected immutable TOC entry directly,
+using the same snapshot/size/CRC validation as the key API. See the measured
+[packed AssetServer workload](../../docs/assets.md#direct-immutable-package-entry-access).
