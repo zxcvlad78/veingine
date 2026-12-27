@@ -224,6 +224,53 @@ int main() {
         check(n==count,"all reference rows checked");
     }
     puts("LOD 200k reference comparisons (including yaw and nonuniform scaling): exact selection match.");
+    // Real ECS and typed AssetServer metadata, identical near-threshold
+    // projected size on all rows, with no GPU resource/draw work in this fixture.
+    s::Transform uniform{};uniform.translation={0,0,-20};
+    s::Matrix4 uniform_matrix{};
+    check(s::transform_matrix(uniform,&uniform_matrix)&&s::transform_matrix(s::Transform{},&cg->matrix),
+          "jitter fixture transforms");
+    check(e::ecs_query_begin(world,{&lod,1},{},&query)==e::ECS_OK,"jitter matrix query");
+    while(e::ecs_query_next(&query,&rows)==e::ECS_OK){
+        size_t stride{};auto *transforms=static_cast<s::GlobalTransform *>(e::ecs_batch_column(&rows,scene.global,&stride));
+        check(transforms&&stride==sizeof(s::GlobalTransform),"jitter transform column");
+        for(uint32_t i=0;i<rows.count;++i)transforms[i].matrix=uniform_matrix;
+    }
+    r::Matrix4 jitter_vp{};
+    double unit_pixels{};
+    check(r::camera3d_matrix(&jitter_vp,{{0,0,0},{0,0,-1},{0,1,0},c.vertical_fov,c.aspect,c.near_plane,c.far_plane})&&
+          r::lod_projected_pixels(jitter_vp,uniform_matrix,set.bounds,c.aspect,1,c.near_plane,&unit_pixels)&&unit_pixels>0,
+          "unit viewport projected size");
+    const float lower=float(levels[0].min_pixels*.98/unit_pixels),upper=float(levels[0].min_pixels*1.02/unit_pixels);
+    const auto jitter_bytes=e::ecs_stats(world).allocated_bytes;
+    constexpr unsigned jitter_samples=12;
+    auto stable=set;stable.hysteresis=.1f;
+    const r::MeshLodSet *policies[]{&set,&stable};
+    for(unsigned policy=0;policy<2;++policy){
+        const auto *selected=policies[policy];
+        check(r::lod_prepare(server,type,selected,1,offsets,triangles,3,&prepared)&&
+              r::lod_update_prepared(world,ids,lod,prepared,server,camera,upper,&stats)&&
+              stats.selected_triangles==uint64_t(count)*triangles[0],"warm start above boundary");
+        uint64_t changes=0;double jitter_ms[jitter_samples]{};
+        for(unsigned i=0;i<jitter_samples;++i){
+            const auto start=now();
+            check(r::lod_update_prepared(world,ids,lod,prepared,server,camera,i%2?upper:lower,&stats),
+                  "actual jitter selection");
+            jitter_ms[i]=(now()-start)*1000;
+            changes+=stats.changed;
+            check(stats.entities==count&&stats.selected_triangles==uint64_t(count)*triangles[policy||i%2?0:1],
+                  "jitter selected geometry statistics");
+        }
+        check(changes==(policy?0:uint64_t(jitter_samples)*count)&&e::ecs_stats(world).allocated_bytes==jitter_bytes,
+              "jitter changes and exact ECS memory");
+        for(unsigned i=1;i<jitter_samples;++i)
+            for(unsigned j=i;j&&jitter_ms[j]<jitter_ms[j-1];--j){const auto tmp=jitter_ms[j];jitter_ms[j]=jitter_ms[j-1];jitter_ms[j-1]=tmp;}
+        printf("LOD jitter policy=%u rows=%u frames=%u changes=%llu p50=%.3f ms max=%.3f ms ECS=%zu bytes (CPU metadata only)\n",
+            policy,count,jitter_samples,(unsigned long long)changes,
+            (jitter_ms[jitter_samples/2-1]+jitter_ms[jitter_samples/2])*.5,jitter_ms[jitter_samples-1],jitter_bytes);
+    }
+    // Return the shared scratch to the original immutable set for reload tests.
+    check(r::lod_prepare(server,type,&set,1,offsets,triangles,3,&prepared),"restore stateless preparation");
     const auto mid=levels[1].mesh;
     auto wait=[&] {
         const double deadline=now()+5;

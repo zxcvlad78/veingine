@@ -13,6 +13,11 @@ struct MeshLodSet {
     const MeshLodLevel *levels;
     uint32_t count;
     Bounds3D bounds; // local union of every level, including every animated pose
+    // Optional relative deadband [0,1). Zero preserves stateless selection.
+    // A lower-detail transition uses pixels/(1-hysteresis), a higher-detail
+    // transition pixels/(1+hysteresis), bounded to the requested direction.
+    // Existing MeshRenderer.mesh is the retained level; no extra per-row state.
+    float hysteresis{};
 };
 // Optional ECS component. Index into shared immutable descriptors owned by
 // the application; no per-entity resource leases or duplicated thresholds.

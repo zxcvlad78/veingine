@@ -102,6 +102,8 @@
 - [x] 3D: exact compact stable transparent depth order, ordered fast path,
   inverse permutation without allocation; real 100k varied depths/overlap and
   differential signed/tie tests.
+- [x] 3D: optional shared LOD hysteresis without extra per-entity state;
+  real rigid mesh pixel reference and measured 100k camera jitter.
 - [ ] 3D: further LOD/particles and advanced material/lighting features.
 - [ ] 2D/3D: advance batching, materials, lighting/shadows, culling, animated
   assets, transparent rendering, particles, LOD/streaming, profiling actual

@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V214 — trusted native validator failure containment (27.12.2026). Ранее записанные
+Текущий проверенный срез: V215 — authored LOD hysteresis (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -26,6 +26,50 @@
 - Последний verified build: 99/99 CPU, 99/99 ASan/UBSan с actual .NET;
   16/16 Veinbash transport tests (TCP/TLS, 8/16/32 seats),
   3/3 реальный SDL/Mesa GL. Видеокарта владельца и текущий бинарник не затронуты.
+
+### 27 декабря — V215: shared LOD hysteresis
+
+- Опциональная data-driven fraction `MeshLodSet::hysteresis` [0,1).
+  Нулевой default сохраняет существующее точное stateless selection;
+  текущий `MeshRenderer.mesh` используется как retained level, без
+  дополнительного состояния компонента/аллокации. Если target mesh уже
+  совпадает или policy zero, нет поиска retained mesh. При истинной
+  смене direction-aware normalized pixels/(1±fraction), binary search
+  существующих thresholds, clamp к направлению; возможен multi-level
+  jump. Unknown previous handle selects stateless; repeated handles
+  choose closest matching level, tie finer. Near-plane crossing selects
+  highest detail. Invalid fractions fail validation before renderer write;
+  prepared revision semantics unchanged.
+- Actual typed AssetServer + SDL/Mesa GL: 3 real meshes 4/2/1 triangles,
+  distinct test colors; 13 captured frames each byte-identical to
+  independent explicit mesh override reference at same camera. Red/green/
+  blue diagnostic captures confirm retained geometry under jitter and
+  true transitions. Near-plane selection, invalid fraction, duplicate
+  retained handle/actual downgrade verified. No fake GPU claim for
+  metadata benchmark, no art change in production game.
+- Seven counterbalanced pinned process pairs, real 100k ECS and synthetic
+  resident typed mesh metadata, V214→V215 default-zero policy:
+  unprepared median p50/max 5.571/5.872→5.547/5.963ms,
+  prepared5.122/5.429→5.157/5.352, production(stats off)
+  5.075/5.381→5.079/5.352ms. Exact 200k reference selections and previous
+  86870 lower meshes/131710500 theoretical triangles. No material default
+  regression. 12 jitter frames ×100k real rows: 1,200,000→0 handle changes,
+  p50/max5.204/5.570→5.522/6.085ms with enabled policy (~6.1% median
+  selection cost in that fixture), both ECS25603616 bytes exact. Not
+  render FPS or actual 100k game benchmark.
+- Werror actual raster42/42 (6.47s incl LOD scale/math/GL), targeted
+  LOD3/3, GPU ASan/UBSan12/12 (8.70s, LSan disabled, driver external).
+  CPU Werror99/99 (21.84s), ASan/UBSan99/99 (34.34s); actual physics
+  and .NET evidence as before, no LSan claim.
+  Local transport16/16 (45.85s), SDL/Mesa GL3/3 (0.28s),
+  11 skin RGBA exact vs V214; menu25/614400 and game44/1024000 differing
+  RGB pixels. Actual 9 timber/27.70s cap60, 121 starts min517.023ms
+  software GL; dedicated60 ticks2405 entities/dropped0.
+- [Shared LOD policy](docs/scene.md#shared-mesh-lod-hysteresis), existing
+  Veinbash authored content default 0 unchanged. This generic feature
+  is ready for opt-in; independently authored modular geometry group
+  synchronization not asserted. No owner GPU/binary replacement,
+  Win/macOS/WAN/full-game 100k FPS claims.
 
 ### 27 декабря — V214: исключения нативных валидаторов
 

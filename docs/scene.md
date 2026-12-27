@@ -63,6 +63,7 @@ See [AssetServer](assets.md) for native mesh/texture loading and tested hot relo
 - [Bounded 3D resource working set](#bounded-3d-resource-working-set)
 - [Repeated render keys](#repeated-render-keys)
 - [Frustum culling diagnostics](#frustum-culling-diagnostics)
+- [Shared mesh LOD hysteresis](#shared-mesh-lod-hysteresis)
 - [Optional cascaded directional shadow atlas](#optional-cascaded-directional-shadow-atlas)
 - [Variable-duration atlas animation (optional renderer2d binding)](#variable-duration-atlas-animation-optional-renderer2d-binding)
   - [Portable authored sprite and atlas source binding](#portable-authored-sprite-and-atlas-source-binding)
@@ -398,6 +399,39 @@ and visibility checks over those same objects. This optional diagnostic
 memory is not production renderer scratch. Direct probe timings are
 not full-frame timings; offscreen test geometry does not simulate game
 logic or measure owner GPU performance.
+
+## Shared mesh LOD hysteresis
+
+`renderer3d::MeshLodSet` is an immutable authored shared descriptor, with
+levels ordered highest-to-lowest detail, decreasing pixel thresholds and
+final threshold zero. Use `lod_prepare` / `lod_update_prepared` to validate
+and reuse the native mesh metadata until the AssetServer ready revision
+changes, or `lod_update` for direct validation. Run after the hierarchy
+and camera updates and before color and shadow rendering.
+
+Optional `MeshLodSet::hysteresis` is a relative fraction in `[0,1)`;
+zero (default) maintains the exact existing stateless policy. For example,
+a level whose threshold is 100 pixels with hysteresis 0.1 is entered from
+a lower-detail mesh at approximately 110 pixels, and retained while
+shrinking until below approximately 90 pixels. The implementation uses
+projected pixels divided by `1+hysteresis` or `1-hysteresis` and the
+existing sorted threshold selection; direction is clamped so overlapping
+bands cannot cause opposite-direction changes. Large size changes may
+skip levels. Bounds crossing the near plane still select the finest.
+
+The renderer's existing mesh handle is the retained level; no extra
+per-entity component, persistent cache, or allocation. Initial/unknown
+handles select statelessly. Repeated handles use the matching authored
+level nearest the stateless target, ties finer. A zero policy or already
+matching mesh avoids the retained-handle search. Invalid shared policy is
+rejected before renderer writes. The selection applies to all passes and
+`LodStats` counts actual selected levels/handle changes.
+
+This opt-in core policy does not alter current Veinbash authored content
+or claim LOD synchronization of independently authored modular geometry.
+If an application requires parts to change as one group, it must share
+that presentation decision. Perspective projection remains the current
+camera contract.
 
 ## Optional cascaded directional shadow atlas
 

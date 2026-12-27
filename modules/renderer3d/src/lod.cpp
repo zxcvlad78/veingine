@@ -34,7 +34,7 @@ bool valid_mesh(const Mesh3D &m) {
 }
 bool validate_set(const assets::AssetServer *server, assets::AssetTypeId type, const MeshLodSet &set, uint64_t *triangles_out = nullptr) {
     if (!set.levels || !set.count || size_t(set.count) > size_t(PTRDIFF_MAX) / sizeof(MeshLodLevel) ||
-        !valid_bounds(set.bounds))
+        !valid_bounds(set.bounds)||!isfinite(set.hysteresis)||set.hysteresis<0||set.hysteresis>=1)
         return false;
     const Mesh3D *base{};
     uint64_t previous_triangles = UINT64_MAX;
@@ -123,6 +123,27 @@ uint32_t select(const MeshLodSet &set, double pixels) {
     }
     return first;
 }
+// The common zero-policy path is exactly the existing binary selection.
+// Only a potential change with a nonzero policy searches the immutable
+// descriptors for the retained handle. Duplicate mesh handles are legal:
+// choose the matching level nearest the stateless target, ties finer.
+uint32_t select_retained(const MeshLodSet &set,double pixels,assets::AssetHandle current){
+    const uint32_t target=select(set,pixels);
+    if(!set.hysteresis||same(current,set.levels[target].mesh))return target;
+    uint32_t previous=UINT32_MAX,distance=UINT32_MAX;
+    for(uint32_t i=0;i<set.count;++i){
+        if(!same(current,set.levels[i].mesh))continue;
+        const uint32_t d=i>target?i-target:target-i;
+        if(d<distance){previous=i;distance=d;}
+    }
+    if(previous==UINT32_MAX)return target;
+    if(target>previous){
+        const auto level=select(set,pixels/(1-double(set.hysteresis)));
+        return level>previous?level:previous;
+    }
+    const auto level=select(set,pixels/(1+double(set.hysteresis)));
+    return level<previous?level:previous;
+}
 Vec3 vec(scene::Vec3 p) { return {p.x, p.y, p.z}; }
 } // namespace
 ecs::EcsStatus lod_register(ecs::EcsWorld *w, const RenderComponents &ids, ecs::EcsComponent *id) {
@@ -202,8 +223,8 @@ static bool update(ecs::EcsWorld *w, const RenderComponents &ids, ecs::EcsCompon
             double pixels{};
             if (!projected_pixels(vp, transforms[i].matrix, set.bounds, width, height, c->near_plane, &pixels))
                 return false;
-            const uint32_t level = select(set, pixels);
             auto &renderer = renderers[i];
+            const uint32_t level = select_retained(set,pixels,renderer.mesh);
             const auto h = set.levels[level].mesh;
             const bool changed = !same(renderer.mesh, h);
             if (stats) {
