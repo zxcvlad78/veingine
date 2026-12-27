@@ -1806,3 +1806,53 @@ validation). Standalone v3 demos3/3 Release and3/3 ASan/UBSan; 2.4/Bullet/Jolt R
 root103/103, standalone legacy demos21/21, final installed legacy SDK
 retest1/1. ASan leak detection disabled. New versioned source only;
 no owner PC runtime/build/GPU, new push, Windows/macOS or game FPS claim.
+
+## V250 — native Box2D3 fixed-orientation casts and fixed-pose volumes
+
+Pinned SDK actual [world.c](https://github.com/erincatto/box2d/blob/8c661469c9507d3ad6fbd2fea3f1aa71669c2fe3/src/world.c)
+uses native GJK shape distance with radii and 0.1 × linear slop in
+`b2World_OverlapShape`, and native swept shape geometry in
+`b2World_CastShape`. Query source proxy uses authored world pose;
+native 3.1.1 zero-radius box/polygon and circle radius, no fake AABB
+verdict. Native volume iteration stops the current body-type tree only;
+adapter preserves the global visitor stop. Initial-overlap casts ignored.
+The common ECS result transaction handles all caller/world overflow,
+stale generations, exact ignore and sorted root publication.
+
+Independent exhaustive public native narrow-phase oracle runs against
+96 actual native circle/box shapes of all motion types, committed poses and
+bilateral filters. 10,000 fixed-orientation casts compare nearest actual
+native root, fraction, point and normal (8392 hits/1608 misses), and
+10,000 volumes compare exact unique native root sets (3203 roots emitted).
+Circle, oriented rectangle and strict convex polygon query sources.
+Boundary controls 0.2mm gap accepted within native 0.5mm tolerance,
+1mm gap rejected. Native world-budget/caller overflow restores untouched
+bytes, no extra array per native body; one-hit core stage only +12B.
+
+Actual Release Linux one-caller-worker ECS demos, native four substeps:
+100k circles+316 floors,180 ticks, 100k native supporting shape casts and
+100k actual local volumes in the same scene. Every query and physical
+body verified (max horizontal0, vertical.000244m, final speed0).
+Fixed tick p50 10.479ms, p95 74.372ms, max214.952ms; end-to-end6.903s
+including query validations; core17,254,956B and ECS18,864,712B.
+No native contact history available; no stable60Hz or game benchmark.
+
+| Workload | Actual queries | p50 (µs) | p95 (µs) |
+|---|---:|---:|---:|
+| Local sweeps on100,316 native bodies | 100,000 | 1.00 | 1.39 |
+| Local volumes on100,316 native bodies | 100,000 | 0.43 | 0.73 |
+| Long diagonal sweep on99,541 native static bodies | 1,000 | 16.94 | 23.19 |
+| Broad volume of all99,541 actual native roots | 16 | 47,187.41 | 54,826.90 |
+
+Broad result includes native geometry traversal, ECS resolution,
+sorting and publication; not a local query timing. No cross-major speed
+ratio: numerical tolerance and native broadphase differ.
+
+Final full headless Release -Werror with TLS 74/74 (22.27s), instrumented
+ASan/UBSan root74/74 (35.47s; independent native differential5.13s).
+Standalone v3 demos7/7 Release (.29s),7/7 ASan/UBSan (4.43s);
+legacy Jolt/Bullet/Box2D2.4 root103/103 (14.06s), demos21/21 (2.03s).
+Exact native 3.1.1 Release/instrumented Debug SDKs from V248/V249;
+relocated installed SDK exercised by both root suites. CPU preset list
+includes the new query differential. LSan disabled; no owner build,
+GPU, native Windows/macOS or game FPS claim.

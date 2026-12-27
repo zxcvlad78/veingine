@@ -54,8 +54,12 @@
   static/dynamic continuous collision and native registry lifecycle.
   Native 2.4.1 remains separately selectable, no competing implicit pool.
   Actual 100k ECS fixed loop verified by transforms and native support rays.
-- [ ] Box2D3: native contacts and sensor final-pose semantics, constraints,
-  edges/compound/polygon/chain, sweeps/volumes and differential tests.
+- [x] Box2D3: actual native fixed-orientation shape casts and fixed-pose
+  volumes, circle/box/strict polygon query sources, shared ECS result
+  transaction, external/native tolerance, global visitor termination and
+  independent exhaustive differential tests (20k). Actual 100k queries.
+- [ ] Box2D3: sensor final-pose semantics, public contact/manifold/impulse
+  semantics, constraints, edges/compound/polygon/chain body fixtures.
   Validate shared job budget and active-world scale; no fabricated manifolds
   or compatibility fallback. Stable60Hz is still unproven.
 - [ ] Jolt: расширять заявленные capabilities только реальными операциями

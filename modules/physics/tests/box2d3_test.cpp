@@ -17,7 +17,7 @@ void config_contract(){
     auto f=fixture();
     const auto backend=p::box2d3_backend();
     check(p::physics2d_backend_valid(backend)&&backend.capabilities==
-        (p::physics2d_substep_solver|p::physics2d_loads|p::physics2d_rays|p::physics2d_ccd),"exact implemented capability mask");
+        (p::physics2d_substep_solver|p::physics2d_loads|p::physics2d_rays|p::physics2d_ccd|p::physics2d_sweeps|p::physics2d_volume_queries),"exact implemented capability mask");
     const auto reject=[&](const p::PhysicsConfig2D &c){check(!p::physics2d_create(f.ecs,f.scene,f.ids,c,backend),"reject incompatible solver configuration");};
     reject(config2(2));
     auto cfg=config3(2);auto bad=cfg;bad.position_iterations=3;reject(bad);
@@ -26,7 +26,6 @@ void config_contract(){
     bad=cfg;bad.limits.max_linear_speed=1000;reject(bad);
     bad=cfg;bad.max_overlap_pairs=1;reject(bad);
     bad=cfg;bad.max_contact_pairs=1;reject(bad);
-    bad=cfg;bad.max_query_hits=1;reject(bad);
     auto old=backend;--old.version;
     check(!p::physics2d_create(f.ecs,f.scene,f.ids,cfg,old),"old ABI rejected");
     auto *w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,backend);check(w,"actual native v3 world");
@@ -171,6 +170,64 @@ void native_slot_and_ray_tie(){
     backend.destroy(context);
 }
 
+void ecs_queries(){
+    auto f=fixture();auto cfg=config3(5);cfg.gravity={};cfg.max_query_hits=3;
+    const auto a=spawn2(f,body(p::Motion2D::static_body),circle(.5f),{-4,0});
+    const auto b=spawn2(f,body(p::Motion2D::dynamic_body),circle(.5f),{0,0});
+    const auto c=spawn2(f,body(p::Motion2D::kinematic_body),rectangle({.2f,.6f}),{4,0},7,.6f);
+    const auto d=spawn2(f,body(p::Motion2D::static_body),circle(.5f),{8,0});
+    const auto filtered=spawn2(f,body(p::Motion2D::static_body,2,2),circle(.5f),{12,0});
+    auto *w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,p::box2d3_backend());check(w,"native ECS query world");steps2(w,1);
+    const p::OverlapQuery2D broad{rectangle({20,2}),{{},0},1,1};
+    p::PhysicsVolumeHit2D output[4]{{filtered,true},{filtered,true},{filtered,true},{filtered,true}},prior[4]{};
+    memcpy(prior,output,sizeof(output));uint32_t count=77;
+    check(p::physics2d_query_overlap(w,broad,output,4,&count).status==p::PhysicsStatus::query_capacity&&count==77&&
+        !memcmp(output,prior,sizeof(output))&&!p::physics2d_stats(w).faulted,"world budget preserves caller output");
+    check(p::physics2d_query_overlap(w,broad,output,2,&count,a).status==p::PhysicsStatus::query_capacity&&count==77&&
+        !memcmp(output,prior,sizeof(output)),"caller budget preserves caller output");
+    check(p::physics2d_query_overlap(w,broad,output,4,&count,a).status==p::PhysicsStatus::ok&&count==3&&
+        output[0].entity==b&&output[1].entity==c&&output[2].entity==d&&!output[0].sensor&&!output[1].sensor&&!output[2].sensor,
+        "true native roots sorted by ECS index, exact ignored/filter");
+    // Native 3.1.1 uses true shape distance with a documented .5mm
+    // tolerance; demonstrate the actual boundary rather than a fake AABB.
+    const p::OverlapQuery2D near{circle(.5f),{{-2.9998f,0},0},1,1};
+    const p::OverlapQuery2D outside{circle(.5f),{{-2.999f,0},0},1,1};
+    check(p::physics2d_query_overlap(w,near,output,4,&count).status==p::PhysicsStatus::ok&&count==1&&output[0].entity==a&&
+        p::physics2d_query_overlap(w,outside,output,4,&count).status==p::PhysicsStatus::ok&&!count,"native overlap tolerance boundary");
+    const p::OverlapQuery2D miss{circle(.1f),{{30,0},0},1,1};
+    check(p::physics2d_query_overlap(w,miss,nullptr,0,&count).status==p::PhysicsStatus::ok&&!count,"zero capacity actual miss");
+    const p::Polygon2D triangle{3,{{-.4f,-.2f},{.9f,-.2f},{-.4f,.7f}}};
+    const p::OverlapQuery2D polygon{{p::Shape2D::polygon,{}},{{4,0},.8f},1,1,p::SensorRayMode::exclude,&triangle};
+    check(p::physics2d_query_overlap(w,polygon,output,4,&count).status==p::PhysicsStatus::ok&&count==1&&output[0].entity==c,
+        "oriented strict polygon query on native rotated box");
+    p::Sweep2D sweep{circle(.2f),{-7,0},{10,0},0,1,1};
+    p::PhysicsHit2D hit{};
+    check(p::physics2d_sweep(w,sweep,&hit).status==p::PhysicsStatus::ok&&hit.entity==a&&fabsf(hit.fraction-2.3f/17)<.005f&&hit.normal.x<-.99f,
+        "native true swept radius and surface");
+    check(p::physics2d_sweep(w,sweep,&hit,a).status==p::PhysicsStatus::ok&&hit.entity==b,"native ignored nearest");
+    sweep.from={-4,0};
+    check(p::physics2d_sweep(w,sweep,&hit).status==p::PhysicsStatus::ok&&hit.entity==b,"initial overlap ignored");
+    sweep.shape=rectangle({.3f,.6f});sweep.angle=.7f;
+    check(p::physics2d_sweep(w,sweep,&hit).status==p::PhysicsStatus::ok&&hit.entity==b,"rotated box cast");
+    sweep.shape={p::Shape2D::polygon,{}};sweep.polygon=&triangle;
+    check(p::physics2d_sweep(w,sweep,&hit).status==p::PhysicsStatus::ok&&hit.entity==b,"polygon cast");
+    check(e::ecs_despawn(f.ecs,c)==e::ECS_OK,"retire native query root");
+    const auto recycled=spawn2(f,body(p::Motion2D::static_body),circle(.3f),{20,0});
+    check(recycled.index==c.index&&recycled.generation!=c.generation,"recycle query index");
+    memcpy(prior,output,sizeof(output));count=77;
+    check(p::physics2d_query_overlap(w,polygon,output,4,&count).status==p::PhysicsStatus::stale&&count==77&&!memcmp(output,prior,sizeof(output)),
+        "stale native result never publishes replacement");
+    check(p::physics2d_query_overlap(w,broad,output,4,&count,recycled).status==p::PhysicsStatus::stale&&count==77,
+        "new generation not yet committed");
+    steps2(w,1);
+    check(p::physics2d_query_overlap(w,polygon,output,4,&count).status==p::PhysicsStatus::ok&&!count,"old geometry retired");
+    const p::OverlapQuery2D fresh{circle(.2f),{{20,0},0},1,1};
+    check(p::physics2d_query_overlap(w,fresh,output,4,&count).status==p::PhysicsStatus::ok&&count==1&&output[0].entity==recycled&&
+        p::physics2d_query_overlap(w,fresh,output,4,&count,recycled).status==p::PhysicsStatus::ok&&!count,
+        "exact new root and ignore after commit");
+    p::physics2d_destroy(w);e::ecs_destroy(f.ecs);
+}
+
 namespace th=veingine::threading;
 struct Owners {th::AtomicWord32 ready[2]{},done[2]{};};
 void world_owner(Owners &o,uint32_t index){
@@ -207,4 +264,4 @@ void world_lifecycle(){
 }
 
 }
-int main(){config_contract();floor_rays_and_lifecycle();loads_and_motion();ccd();dynamic_ccd();native_slot_and_ray_tie();world_lifecycle();puts("Box2D3 ECS primitive adapter PASS");}
+int main(){config_contract();floor_rays_and_lifecycle();loads_and_motion();ccd();dynamic_ccd();native_slot_and_ray_tie();ecs_queries();world_lifecycle();puts("Box2D3 ECS primitive adapter PASS");}

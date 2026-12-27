@@ -1,6 +1,6 @@
 #include "veingine/physics/box2d3.hpp"
 #include "veingine/threading/sync.hpp"
-#include <box2d/box2d.h>
+#include "box2d3_internal.hpp"
 #include <float.h>
 #include <limits.h>
 #include <math.h>
@@ -8,33 +8,16 @@
 
 namespace veingine::physics {
 namespace {
+using namespace box2d3_detail;
 // Box2D allocates world IDs from a process-wide registry; independent live
 // worlds can step concurrently, but creation/destruction share this lock.
 constinit threading::Mutex registry_mutex=VEINGINE_THREADING_MUTEX_INITIALIZER;
-struct Context {
-    b2WorldId world{};
-    b2BodyId *bodies{};
-    uint32_t capacity{},substeps{};
-    bool stepped{};
-};
-b2Vec2 native(Vec2 p){return {p.x,p.y};}
-Vec2 engine(b2Vec2 p){return {p.x,p.y};}
 b2BodyType native_motion(Motion m){
     switch(m){
         case Motion::dynamic_body:return b2_dynamicBody;
         case Motion::kinematic_body:return b2_kinematicBody;
         default:return b2_staticBody;
     }
-}
-bool live(const Context &c,uint32_t slot){
-    return slot<c.capacity&&B2_IS_NON_NULL(c.bodies[slot]);
-}
-uint32_t body_slot(const Context &c,b2BodyId id){
-    // Native user-data refers to a stable, preallocated slot, not ECS memory.
-    const auto key=reinterpret_cast<uintptr_t>(b2Body_GetUserData(id));
-    if(!key||key>c.capacity)return UINT32_MAX;
-    const auto slot=uint32_t(key-1);
-    return live(c,slot)&&B2_ID_EQUALS(c.bodies[slot],id)?slot:UINT32_MAX;
 }
 void destroy(void *opaque){
     auto *c=static_cast<Context *>(opaque);
@@ -190,35 +173,15 @@ bool configure_ccd(void *opaque,uint32_t slot,bool enabled){
     if(b2Body_IsBullet(c.bodies[slot])!=enabled)b2Body_SetBullet(c.bodies[slot],enabled);
     return true;
 }
-struct RayQuery {const Context *context{};BackendHit2D *out{};bool valid{true};};
-float ray_candidate(b2ShapeId shape,b2Vec2 point,b2Vec2 normal,float fraction,void *opaque){
-    auto &query=*static_cast<RayQuery *>(opaque);
-    // Native closest-cast policy ignores initial overlaps (zero fraction,
-    // no surface normal); the common engine hit contract requires a normal.
-    if(fraction==0)return -1;
-    const auto slot=body_slot(*query.context,b2Shape_GetBody(shape));
-    if(slot==UINT32_MAX){query.valid=false;return 0;}
-    auto &out=*query.out;
-    if(!out.hit||fraction<out.fraction||(fraction==out.fraction&&slot<out.slot))
-        out={slot,fraction,engine(point),engine(normal),true};
-    // Keep an equal-fraction candidate visible to the native tree.
-    return nextafterf(out.fraction,1.f);
-}
-bool raycast(void *opaque,const Ray2D &ray,BackendHit2D *out){
-    auto &c=*static_cast<Context *>(opaque);
-    if(!out||ray.sensors!=SensorRayMode::exclude)return false;
-    *out={};RayQuery query{&c,out};
-    b2World_CastRay(c.world,native(ray.from),{ray.to.x-ray.from.x,ray.to.y-ray.from.y},
-        {ray.group,ray.mask},ray_candidate,&query);
-    return query.valid;
-}
+
 }
 Backend2D box2d3_backend(){
     Backend2D b{};
     b.version=physics_backend2d_abi;b.size=sizeof(b);
-    b.capabilities=physics2d_substep_solver|physics2d_rays|physics2d_loads|physics2d_ccd;
+    b.capabilities=physics2d_substep_solver|physics2d_rays|physics2d_loads|physics2d_ccd|physics2d_sweeps|physics2d_volume_queries;
     b.create=create;b.destroy=destroy;b.add=add;b.remove=remove;b.write=write;b.read=read;b.step=step;
-    b.raycast=raycast;b.apply_load=apply;b.configure_ccd=configure_ccd;
+    b.raycast=box2d3_detail::raycast;b.apply_load=apply;b.configure_ccd=configure_ccd;
+    b.sweep=box2d3_detail::sweep;b.query_overlap=box2d3_detail::query_overlap;
     return b;
 }
 } // namespace veingine::physics

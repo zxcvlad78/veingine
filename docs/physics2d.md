@@ -53,6 +53,7 @@ No ECS component, schema, asset or network wire format changes.
 
 Implemented capabilities: native box/circle static, kinematic and dynamic
 bodies; exact body mass/inertia, authored velocity, loads, ray queries,
+fixed-orientation convex shape casts and fixed-pose volume queries (V250),
 native continuous collision (static default and dynamic bullet opt-in).
 The solver runs on one caller worker, without a second worker pool. World
 creation/destruction synchronizes the process-wide native registry; distinct
@@ -65,13 +66,28 @@ not replace the SDK allocator or recovery policy for native allocation failures.
 Native 3.1.1 bullet behavior is not identical to 2.4, e.g. continuous impact
 can stop a body before the next discrete impulse solve.
 
-Sensor/solid manifolds, history, constraints, edges, compound, polygon,
-chains, native shape casts and volume queries are not yet exposed by this
-backend. Requested unsupported capabilities fail before native ECS body
+Sensor/solid manifolds, history, constraints, edges, compound, polygon
+body fixtures and chains are not yet exposed by this backend. Requested unsupported capabilities fail before native ECS body
 sync. The shared primitive demo verifies actual final transforms and native
 surface rays to each sphere and its floor, not fictitious contact counts.
 See [validation](validation.md) for measured results. Full game scale and
 stable 60Hz are not established.
+
+The V250 query adapter uses actual `b2World_CastShape` and
+`b2World_OverlapShape`; circle, oriented box and strict convex polygon
+**query sources** are supported independently of body-fixture capabilities.
+Native 3.1.1 uses zero-radius box/polygon proxies and a distance tolerance
+of 0.1 × native linear slop (0.5mm with the SI length scale).
+Initial overlaps are skipped by the cast; the volume query reports
+native intersecting roots (including its native tolerance). Neither API
+creates temporary bodies. Bilateral filters, exact ignored ECS generation,
+bounded caller and world result capacities, sorted publication and stale
+result rejection use the common engine path. The current native body has
+one shape, so there is no per-body query deduplication array; compound
+support will need to deduplicate actual native shape hits.
+The global visitor stop is tracked across the SDK's three body-type trees.
+No fabricated AABB-only verdict, native sensors or contact manifolds.
+
 
 ## Build and run
 

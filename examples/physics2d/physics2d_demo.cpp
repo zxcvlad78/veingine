@@ -30,6 +30,11 @@ p::Backend2D selected_backend(){
 // with actual bevelled corners: native octagon rather than a box proxy.
 constexpr p::Polygon2D octagon{8,{{-.3f,-radius},{.3f,-radius},{radius,-.2f},{radius,.2f},
     {.3f,radius},{-.3f,radius},{-radius,.2f},{-radius,-.2f}}};
+void configure_substeps(p::PhysicsConfig2D &config,uint32_t substeps){
+    if(!substeps)return;
+    config.velocity_iterations=config.position_iterations=0;config.native_substeps=substeps;
+    config.limits.max_angular_speed=40; // authored fixture, below native angular cap
+}
 struct Expected {e::EcsEntity body{},floor{},sensor{};float x{},y{},z{};uint32_t contacts{},overlaps{},expected_contacts{};};
 struct EventCounts {uint64_t begin{},persist{},end{};};
 struct Demo {
@@ -234,7 +239,7 @@ int long_chain_queries(uint32_t segments,uint32_t probes,bool volume){
     cleanup(d);return ok?0:1;
 }
 
-int grid_queries(uint32_t side,uint32_t probes,bool volume){
+int grid_queries(uint32_t side,uint32_t probes,bool volume,uint32_t substeps){
     const uint32_t bodies=side*(side-1)+1;Demo d{};d.ecs=e::ecs_create({bodies,s::scene_component_count+p::physics_component_count,24});
     d.sweep_samples=static_cast<uint64_t *>(calloc(probes,sizeof(uint64_t)));
     if(volume)d.volume_hits=static_cast<p::PhysicsVolumeHit2D *>(calloc(bodies,sizeof(p::PhysicsVolumeHit2D)));
@@ -245,7 +250,7 @@ int grid_queries(uint32_t side,uint32_t probes,bool volume){
         s::SceneComponents scene{};p::PhysicsComponents ids{};
         if(!d.ecs||!d.sweep_samples||(volume&&!d.volume_hits)||s::scene_register(d.ecs,&scene)!=e::ECS_OK||p::physics_register(d.ecs,scene,&ids)!=e::ECS_OK)break;
         p::PhysicsConfig2D cfg{bodies,16666667,{},8,3,{half+10,.01f,half+2,.01f,100,100,80,100,4,0,0,0,0}};
-        cfg.max_query_hits=volume?bodies:0;
+        cfg.max_query_hits=volume?bodies:0;configure_substeps(cfg,substeps);
         d.physics=p::physics2d_create(d.ecs,scene,ids,cfg,selected_backend());if(!d.physics)break;
         const p::RigidBody2D ground{p::Motion::static_body,0,.7f,0,0,0,1,1};
         const p::Collider2D circle{p::Shape2D::circle,{target_radius,0}};
@@ -335,7 +340,7 @@ int main(int argc,char **argv){
     }
     if(long_chain_segments||diagonal_side){const auto probes=volume_bench?volume_probes:sweep_probes;
         if(!probes||(volume_bench?sweep_probes:volume_probes)||(long_chain_segments&&diagonal_side)||joints||sensor_stride||ccd_stride||polygon_stride||track_contacts||compound||chain_floor)return 2;
-        return long_chain_segments?long_chain_queries(long_chain_segments,probes,volume_bench):grid_queries(diagonal_side,probes,volume_bench);}
+        return long_chain_segments?long_chain_queries(long_chain_segments,probes,volume_bench):grid_queries(diagonal_side,probes,volume_bench,substeps);}
     if((joints&&(sensor_stride||ccd_stride||polygon_stride||track_contacts||compound||chain_floor||sweep_probes||volume_probes))||(polygon_reorder&&!polygon_stride)||sweep_probes>bodies||volume_probes>bodies||(compound&&volume_probes))return 2;
     // Independent horizontal lanes. Each row has a real static Box2D
     // floor; no giant-coordinate single line or artificial clamping.
@@ -371,10 +376,7 @@ int main(int argc,char **argv){
             config.chains={d.assets,type,rows,columns+1,rows*columns};
         }
         if(joints){config.max_constraints=bodies;config.max_constraint_anchor=2;config.max_constraint_length=2;config.max_constraint_angle=4;}
-        if(native_substeps){
-            config.velocity_iterations=config.position_iterations=0;config.native_substeps=substeps;
-            config.limits.max_angular_speed=40; // authored lane fixture, below native angular cap
-        }
+        configure_substeps(config,substeps);
         auto backend=selected_backend();if(profile)backend.step=measured_step;
         d.physics=p::physics2d_create(d.ecs,scene,ids,config,backend);if(!d.physics)break;
         const p::RigidBody2D ground{p::Motion2D::static_body,0,.7f,0,0,0,1,1};

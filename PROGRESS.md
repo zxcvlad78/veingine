@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V249 — optional native Box2D 3.1.1 primitive ECS backend (27.12.2026). Ранее записанные
+Текущий проверенный срез: V250 — native Box2D 3.1.1 shape casts and volumes (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -15,7 +15,7 @@
   CSM, UI и пространственный звук. Editor существует, развитие отложено.
 - Опциональные реальные Bullet 3D и Box2D 2.4 2D с query/contacts/sensors,
   constraints/CCD/compound/asset geometry; Box2D 3.1.1 — самостоятельный
-  opt-in 2D backend (native substeps, primitives, loads, ray, CCD; остальные
+  opt-in 2D backend (native substeps, primitives, loads, ray/sweeps/volumes, CCD; остальные
   capabilities ещё не реализованы), Jolt 5.7.0 — opt-in 3D backend, primitive sweeps/volumes/sensors, point/fixed constraints, batched native insertion;
   asset convex hull and explicit static CCW triangle surfaces at zero outward margin;
   actual primitive/zero-margin convex compound roots;
@@ -31,6 +31,36 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V250: реальные query shape cast и volume в Box2D3
+
+- Native `b2World_CastShape` / `b2World_OverlapShape` for actual circle,
+  oriented box and strict convex polygon sources at authored poses;
+  targets remain real native primitive bodies. Shared query slot resolution,
+  filtering, exact ignored generation, bounded transactional sorted
+  publication, stale/overflow controls; no extra per-body cache or
+  temporary physics bodies. Native 0.5mm overlap tolerance explicitly
+  verified. Global early stop preserved across the three native trees.
+- Independent exhaustive native geometry oracle: 10,000 casts
+  (8,392 hits, 1,608 misses) and 10,000 volumes (3,203 actual matching
+  roots), exact sets/nearest native witness checked. All three native body
+  motion types, source orientation and category/mask filtering.
+- Actual scheduled ECS lane fixture: 100,000 dynamic circles +316 floors,
+  180 ticks, 100,000 local sweeps p50/p95 1.00/1.39µs and 100,000 local
+  volumes .43/.73µs; all actual roots/witnesses verified. One-hit stage
+  increases core allocation by exactly12B versus V249 (no per-body query
+  data). Actual 99,541 static bodies, 1,000 long diagonal sweeps p50/p95
+  16.94/23.19µs. Broad volume of all99,541 roots costs p50/p95
+  47.187/54.827ms (16 complete sorted sets). No stable60Hz whole game claim:
+  lane core tick p50/p95 10.479/74.372ms, max214.952ms.
+- Native query backend code isolated from body lifecycle by responsibility.
+  Backend ABI9 unchanged; native contact/sensor history, body polygon,
+  edge, compound, chain and joint capabilities still explicitly unsupported.
+  Final cloud Release -Werror with TLS 74/74 and ASan/UBSan 74/74;
+  native demos7/7 both, legacy root103/103 and standalone21/21.
+  Sanitizer native SDK instrumented; LSan disabled. No owner build/GPU,
+  Windows/macOS/new push. Next: genuine native sensor final-pose semantics
+  and contact data.
 
 ### 27 декабря — V249: нативный Box2D 3.1.1 через ECS
 
