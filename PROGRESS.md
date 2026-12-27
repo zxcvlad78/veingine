@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V258 — exact shared physics pair history (27.12.2026). Ранее записанные
+Текущий проверенный срез: V259 — единое редактирование текста UI (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -31,6 +31,63 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V259: редактирование текста и единый SDL input adapter
+
+- Проблема: common immediate/retained text reducer уже проверял UTF-8 по
+  скалярам, но длинные строки, пути и команды редактировались по одной
+  позиции; отдельные таблицы SDL клавиш в demo/Viewer, menu, console и
+  inventory расходились. Добавлен один modifier bit `UI_WORD`: Ctrl+Left/
+  Right, Ctrl+Shift+Left/Right и Ctrl+Backspace/Delete. Обе public widget
+  траектории используют один allocation-free reducer, прежние буферы,
+  cursor/anchor в byte offsets и один проход по скалярам. Существующая
+  выделенная область удаляется целиком; без Shift движение сворачивает
+  выделение. Unicode White_Space, ASCII identifier/punctuation runs:
+  это явная token policy, не полноценный language-aware word/grapheme
+  segmentation. Ни новых resident bytes, ни изменений размера UiInput,
+  ни новой зависимости или копии текста.
+- Один SDL adapter в существующем `examples/ui_input.hpp` заменяет
+  три локальные карты клавиш и старую example-таблицу. Caller сохраняет
+  разрешённый набор действий: menu Escape остаётся внешним Back, console
+  Tab/up/down — completion/history, quantity popup — единственное место
+  inventory clipboard. Keypad Enter, Ctrl+Shift, отказ от word modifier
+  при Ctrl+Alt/GUI, repeat для движения/удаления и запрет повторного
+  Enter/Space/clipboard проверены; никаких дополнительных OS clipboard
+  обращений. Ядро UI по-прежнему не зависит от SDL.
+- Один общий regression fixture для real immediate widget и ECS text
+  field: ASCII punctuation, Cyrillic, emoji, NBSP, ideographic space,
+  movement from middle, selection collapse, word delete и empty boundaries.
+  Дополнительно fixture включён в тест установленного relocatable SDK.
+  Первый aggregate обнаружил, что новый test-only include отсутствовал
+  в SDK fixture; исправлен его явный copy list. Повторный запуск с
+  SDL_AUDIODRIVER=dummy выявил конфликт с собственным SDL hint аудиотеста;
+  штатный запуск без этого process env прошёл, без изменения аудиомодуля.
+- Cloud GCC14 Werror Release: весь root build (render/audio/TLS/examples/
+  client/Viewer ON, optional physics/editor OFF); 126/126 выбранных root
+  и Veinbash CTest (34.80 s, в SDK также 9 actual consumer runtimes,
+  включая software GL/SDL audio dummy), procedural_style, module_boundaries,
+  dependency fixtures. Ещё 12/12 actual SDL/Mesa integration (77.24 s):
+  UI GL, UI demo и focus-scroll, два Viewer, connect menu с отдельным
+  локальным сервером, save menu, inventory popup, native console/debug,
+  exit и seed menu. Actual demo SDL event structures проверили
+  Ctrl+word selection/deletion и keypad Enter, итоговое имя Rune А,
+  1120×700 framebuffer визуально проверен. Также проверены реальные кадры
+  Connect (1280×800), Console (1280×800), Seed (960×640, 314159265 Ready).
+  Console реальной игры
+  проверяет редактирование команды echo и отправку keypad Enter;
+  seed menu — исправление невалидного draft через Ctrl+Shift+Right/Delete.
+  Inventory smoke проверяет обычный popup/drag, отдельный физический
+  quantity dialog не заявляется проверенным end-to-end.
+- Standalone UI Release Werror 9/9 (0.05 s), Debug Werror ASan/UBSan 9/9 (0.17 s), включая реальную
+  FreeType atlas fixture и обе edit paths. LSan disabled из-за ограничений
+  Cloud; это не подтверждение отсутствия всех утечек. Реальные кадры —
+  software Mesa, не GTX владельца, не измерение FPS. Нет заявлений
+  о native IME/preedit, bidi, shaping или Windows/macOS. Editor отложен.
+  No owner build/GPU run; стабильные client/server binaries и лимит
+  60 FPS не изменены. Следом продолжить широкое улучшение модулей ядра,
+  а не объявлять весь roadmap закрытым. Оригинальный локальный Astra
+  review от 23.12 сохранён отдельно, SHA256 сверена; полное повторное
+  ревью после выполнения плана остаётся открытым, старый review не заменён.
 
 ### 27 декабря — V258: общая сортировка физических событий
 

@@ -189,6 +189,10 @@
   repeat suppression, modal/pointer arbitration, theme-accent focus.
 - [x] UI: opt-in reveal of offscreen Tab focus for ordinary nested scroll
   containers, explicit relayout route, virtual-list separation and real UI demo.
+- [x] UI text editing: common scalar-safe Ctrl+word movement, selection and
+  deletion, one SDL keyboard event adapter for demo/Viewer/menu/console/
+  inventory, exact immediate/ECS/installed-SDK tests and actual SDL GL.
+  Token policy explicitly not Unicode language-aware segmentation or IME.
 - [ ] UI: improve retained layout, focus, editing, sliders, popup, drag/drop,
   keyboard/accessibility, shaping, themes and usability; editor features
   explicitly deferred until stable engine APIs.

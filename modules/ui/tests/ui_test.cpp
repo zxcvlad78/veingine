@@ -1,3 +1,4 @@
+#include "word_edit_fixture.hpp"
 #include "clipboard_fixture.hpp"
 #include "veingine/ui/context.hpp"
 #include "veingine/ui/draw.hpp"
@@ -171,6 +172,20 @@ static void interaction() {
               ui_scroll_begin(c, {0, 0, 50, 50}, 200, 20, &scroll, &content) && scroll == 150 &&
               content.y == -150 && ui_scroll_end(c) && ui_end(c) == UI_OK,
           "scroll bounds");
+    ui_destroy(c);
+}
+static void word_editing() {
+    auto *c=ui_create({4096,128,8,1,fixture_style});
+    check(c,"word edit context");
+    const auto id=ui_id("word");
+    char text[64]{};
+    check(ui_text_focus(c,id)==UI_OK,"word field focus");
+    auto run=[&](uint32_t keys){
+        if(ui_begin(c,{0,0,100,100},input(0,0,false,false,false,keys))!=UI_OK)return false;
+        const auto result=ui_text_input(c,id,{0,0,80,30},font,text,sizeof(text));
+        return ui_end(c)==UI_OK&&result.focused&&!result.submitted;
+    };
+    word_edit_fixture::exercise(text,run,check);
     ui_destroy(c);
 }
 static void clipboard_editing(){
@@ -460,7 +475,7 @@ int main(int argc, char **argv) {
     check(argc == 1, "args");
     lifecycle();projected_primitives();atlas_frame();
     interaction();
-    paste_and_scroll();clipboard_editing();
+    paste_and_scroll();clipboard_editing();word_editing();
     custom_control();
     utf8();
     malformed_font_metrics();

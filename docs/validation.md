@@ -48,6 +48,35 @@ System libraries are not necessarily instrumented.
 - Dedicated headless local transport or transport-disabled tests do not
   establish public WAN availability, authentication or attack resistance.
 
+## V259 UI editing regression (27 December 2026)
+
+The shared immediate/retained word edit fixture runs in `veingine_ui_test`,
+`veingine_ui_tree_test` and the relocated SDK's `sdk_ui`. Build the standalone
+UI module and use an explicit test list:
+
+```sh
+cmake -S modules/ui -B out/ui -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+cmake --build out/ui --parallel 2
+ctest --test-dir out/ui -N -R '^veingine_ui_(test|tree_test)$'
+ctest --test-dir out/ui --output-on-failure -R '^veingine_ui_(test|tree_test)$'
+```
+
+Actual SDL/Mesa integration (GUI build with `VEINGINE_GPU_TESTS=ON`) exercises
+the same input adapter through the UI demo, Viewer, Veinbash console and
+seed menu. Run only on a permitted graphical environment; software GL
+frames do not prove physical GPU performance:
+
+```sh
+ctest --test-dir out/gui -N -R '^(veingine_ui_demo|veinbash_console_smoke|veinbash_menu_seed_smoke)$'
+ctest --test-dir out/gui --output-on-failure -R '^(veingine_ui_demo|veinbash_console_smoke|veinbash_menu_seed_smoke)$'
+```
+
+Validated V259: full Werror Release build, named aggregate 126/126 including
+the relocated SDK consumer (9 actual tests), 12/12 additional SDL/Mesa routes,
+standalone ASan/UBSan UI 9/9 (LSan disabled). No native IME or OS-level
+input-method test, owner-GPU test or platform runtime claim. The SDK's
+audio fixture selects its own SDL driver; do not set SDL_AUDIODRIVER for it.
+
 ## Latest measured engine snapshot (V215, 27 December 2026)
 
 | Check | Result |

@@ -1,3 +1,4 @@
+#include "word_edit_fixture.hpp"
 #include "clipboard_fixture.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
@@ -601,6 +602,24 @@ static void retained_clipboard(){
     check(ecs_despawn(w,popup)==ECS_OK&&run(UI_PASTE)==TREE_STALE&&state.reads==1,"stale tree no read");
     ui_tree_destroy(tree);ecs_destroy(w);
 }
+static void retained_word_editing() {
+    auto *w=ecs_create({32,ui_component_count(),16});UiComponents ids{};
+    auto *tree=ui_tree_create({32,8,0});
+    check(w&&tree&&ui_register_components(w,&ids)==ECS_OK,"word field registry");
+    const UiGlyph glyphs[]{{63,4,8,0,8,5,{0,0,.1f,.1f}}};
+    const UiFont font{glyphs,1,10,8,1,63,10};
+    Node n{};n.position_type=PositionType::Absolute;n.width=px(80);n.height=px(30);
+    auto e=spawn(w,ids,n);char text[64]{};
+    const TextFont tf{&font,10};const TextField field{text,sizeof(text)};
+    check(ecs_add(w,e,ids.text_font,&tf)==ECS_OK&&ecs_add(w,e,ids.text_field,&field)==ECS_OK&&
+          ui_tree_layout(tree,w,ids,{0,0,100,100})==TREE_OK&&ui_tree_focus(tree,e)==TREE_OK,"word field focus");
+    auto run=[&](uint32_t keys){
+        UiInput in{};in.keys_pressed=keys;UiTreeRoute route{};
+        return ui_tree_interact(tree,in,&route)==TREE_OK&&route.focused==e&&route.keyboard_consumed;
+    };
+    word_edit_fixture::exercise(text,run,check);
+    ui_tree_destroy(tree);ecs_destroy(w);
+}
 static void retained_text_field(){
     auto *w=ecs_create({32,ui_component_count(),16});UiComponents ids{};
     check(w&&ui_register_components(w,&ids)==ECS_OK,"text field registry");
@@ -759,6 +778,6 @@ int main(int argc, char **argv) {
     popup_interaction();keyboard_activation();
     retained_slider();
     retained_label_overflow();
-    retained_text_field();retained_clipboard();
+    retained_text_field();retained_clipboard();retained_word_editing();
     puts("ECS UI tests passed");
 }

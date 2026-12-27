@@ -28,32 +28,38 @@ inline ui::UiInput ui_cancel(UiEventState &state) {
     in.keys_pressed = ui::UI_ESCAPE;
     return in; // No release edge: cancel capture without a click.
 }
-inline uint32_t ui_key(SDL_Keycode key) {
-    switch (key) {
-    case SDLK_TAB:
-        return ui::UI_TAB;
-    case SDLK_SPACE:return ui::UI_SPACE;
-    case SDLK_UP:return ui::UI_UP;
-    case SDLK_DOWN:return ui::UI_DOWN;
-    case SDLK_LEFT:
-        return ui::UI_LEFT;
-    case SDLK_RIGHT:
-        return ui::UI_RIGHT;
-    case SDLK_HOME:
-        return ui::UI_HOME;
-    case SDLK_END:
-        return ui::UI_END;
-    case SDLK_BACKSPACE:
-        return ui::UI_BACKSPACE;
-    case SDLK_DELETE:
-        return ui::UI_DELETE;
-    case SDLK_RETURN:
-        return ui::UI_ENTER;
-    case SDLK_ESCAPE:
-        return ui::UI_ESCAPE;
-    default:
-        return 0;
+// Key mapping shared by demo/viewer and game overlays. Each caller chooses
+// which actions it routes; console completion/history keep their own policy.
+inline bool ui_keyboard(ui::UiInput &in,const SDL_KeyboardEvent &event,uint32_t allowed=UINT32_MAX,
+                        bool clipboard=true) {
+    if(clipboard&&ui_clipboard_shortcut(in,event)){
+        if(event.mod&SDL_KMOD_SHIFT)in.keys_pressed|=ui::UI_SHIFT;
+        return true;
     }
+    const auto code=event.scancode==SDL_SCANCODE_UNKNOWN?SDL_GetScancodeFromKey(event.key,nullptr):event.scancode;
+    uint32_t key{};
+    switch(code){
+        case SDL_SCANCODE_TAB:key=ui::UI_TAB;break;
+        case SDL_SCANCODE_SPACE:key=ui::UI_SPACE;break;
+        case SDL_SCANCODE_UP:key=ui::UI_UP;break;
+        case SDL_SCANCODE_DOWN:key=ui::UI_DOWN;break;
+        case SDL_SCANCODE_LEFT:key=ui::UI_LEFT;break;
+        case SDL_SCANCODE_RIGHT:key=ui::UI_RIGHT;break;
+        case SDL_SCANCODE_HOME:key=ui::UI_HOME;break;
+        case SDL_SCANCODE_END:key=ui::UI_END;break;
+        case SDL_SCANCODE_BACKSPACE:key=ui::UI_BACKSPACE;break;
+        case SDL_SCANCODE_DELETE:key=ui::UI_DELETE;break;
+        case SDL_SCANCODE_RETURN:case SDL_SCANCODE_KP_ENTER:key=ui::UI_ENTER;break;
+        case SDL_SCANCODE_ESCAPE:key=ui::UI_ESCAPE;break;
+        default:return false;
+    }
+    if(!(allowed&key)||(event.repeat&&(key&(ui::UI_ENTER|ui::UI_SPACE))))return false;
+    in.keys_pressed|=key;
+    if(event.mod&SDL_KMOD_SHIFT)in.keys_pressed|=ui::UI_SHIFT;
+    if((key&(ui::UI_LEFT|ui::UI_RIGHT|ui::UI_BACKSPACE|ui::UI_DELETE))&&
+       (event.mod&SDL_KMOD_CTRL)&&!(event.mod&(SDL_KMOD_ALT|SDL_KMOD_GUI)))
+        in.keys_pressed|=ui::UI_WORD;
+    return true;
 }
 inline UiEventKind ui_event(UiEventState &state, const SDL_Event &event, ui::UiInput *out) {
     switch (event.type) {
@@ -96,10 +102,7 @@ inline UiEventKind ui_event(UiEventState &state, const SDL_Event &event, ui::UiI
         if (event.type == SDL_EVENT_KEY_UP)
             break;
         *out = ui_snapshot(state);
-        if(event.key.repeat&&(event.key.key==SDLK_SPACE||event.key.key==SDLK_RETURN))return UiEventKind::ignored;
-        out->keys_pressed |= ui_key(event.key.key);
-        ui_clipboard_shortcut(*out,event.key);
-        return UiEventKind::input;
+        return ui_keyboard(*out,event.key)?UiEventKind::input:UiEventKind::ignored;
     case SDL_EVENT_TEXT_INPUT:
         *out = ui_snapshot(state);
         out->text = event.text.text;

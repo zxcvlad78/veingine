@@ -1,4 +1,4 @@
-#include "ui_clipboard.hpp"
+#include "ui_input.hpp"
 #include "client/ui/inventory_popup.hpp"
 #include "client/ui/inventory_model.hpp"
 #include "client/ui/inventory_grid_view.hpp"
@@ -494,16 +494,6 @@ bool open(Client &c,InventoryPopup &o,ecs::EcsEntity target){
 bool clicked(InventoryPopup &o,ecs::EcsEntity e){
     const auto *state=get<ui::Interaction>(o.world,e,o.ids.interaction);return state&&state->clicked;
 }
-uint32_t keys(SDL_Scancode key,SDL_Keymod mod){
-    const uint32_t shift=(mod&SDL_KMOD_SHIFT)?uint32_t(ui::UI_SHIFT):0;
-    switch(key){
-        case SDL_SCANCODE_LEFT:return shift|ui::UI_LEFT;case SDL_SCANCODE_RIGHT:return shift|ui::UI_RIGHT;case SDL_SCANCODE_UP:return shift|ui::UI_UP;case SDL_SCANCODE_DOWN:return shift|ui::UI_DOWN;
-        case SDL_SCANCODE_HOME:return shift|ui::UI_HOME;case SDL_SCANCODE_END:return shift|ui::UI_END;
-        case SDL_SCANCODE_TAB:return shift|ui::UI_TAB;case SDL_SCANCODE_ESCAPE:return shift|ui::UI_ESCAPE;
-        case SDL_SCANCODE_RETURN:case SDL_SCANCODE_KP_ENTER:return shift|ui::UI_ENTER;case SDL_SCANCODE_SPACE:return shift|ui::UI_SPACE;
-        default:return shift;
-    }
-}
 bool route(Client &c,InventoryPopup &o,const SDL_Event &e){
     uint64_t revision{};
     if(!inventory_model_live_revision(o.model,*c.match,&revision))return close(c,o);
@@ -529,14 +519,8 @@ bool route(Client &c,InventoryPopup &o,const SDL_Event &e){
         if(e.button.button==SDL_BUTTON_LEFT){in.left_down=e.type==SDL_EVENT_MOUSE_BUTTON_DOWN;in.left_pressed=in.left_down;in.left_released=!in.left_down;}
     }else if(e.type==SDL_EVENT_MOUSE_WHEEL){in.mouse={e.wheel.mouse_x,e.wheel.mouse_y};in.wheel_y=e.wheel.direction==SDL_MOUSEWHEEL_FLIPPED?-e.wheel.y:e.wheel.y;}
     else if(e.type==SDL_EVENT_KEY_DOWN){
-        in.keys_pressed=keys(e.key.scancode,e.key.mod);
-        if(o.quantity.active&&!ui_clipboard_shortcut(in,e.key))switch(e.key.scancode){
-        case SDL_SCANCODE_LEFT:in.keys_pressed|=ui::UI_LEFT;break;
-        case SDL_SCANCODE_RIGHT:in.keys_pressed|=ui::UI_RIGHT;break;
-        case SDL_SCANCODE_BACKSPACE:in.keys_pressed|=ui::UI_BACKSPACE;break;
-        case SDL_SCANCODE_DELETE:in.keys_pressed|=ui::UI_DELETE;break;
-        default:break;
-        }
+        const uint32_t allowed=o.quantity.active?UINT32_MAX:~uint32_t(ui::UI_BACKSPACE|ui::UI_DELETE);
+        ui_keyboard(in,e.key,allowed,o.quantity.active);
     }else if(o.quantity.active&&e.type==SDL_EVENT_TEXT_INPUT&&e.text.text){in.text=e.text.text;in.text_bytes=strlen(e.text.text);}
     else return true;
     ui::UiTreeRoute result{};if(ui::ui_tree_interact(o.tree,in,&result)!=ui::TREE_OK)return false;

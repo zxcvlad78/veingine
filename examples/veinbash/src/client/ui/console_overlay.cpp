@@ -1,4 +1,4 @@
-#include "ui_clipboard.hpp"
+#include "ui_input.hpp"
 #include "client/ui/console_overlay.hpp"
 #include "client/app/save_slots.hpp"
 #include "client/app/world_runtime.hpp"
@@ -95,20 +95,6 @@ bool open(Client &c,ConsoleOverlay &o){
     c.mx=c.my=-1;SDL_ShowCursor();
     o.input={};o.input.mouse={-1,-1};o.suppress_toggle_text=o.toggle==SDL_SCANCODE_GRAVE;return true;
 }
-uint32_t key_bits(SDL_Scancode key,SDL_Keymod mod){
-    uint32_t bits=(mod&SDL_KMOD_SHIFT)?uint32_t(ui::UI_SHIFT):0;
-    switch(key){
-        case SDL_SCANCODE_LEFT:return bits|ui::UI_LEFT;
-        case SDL_SCANCODE_RIGHT:return bits|ui::UI_RIGHT;
-        case SDL_SCANCODE_HOME:return bits|ui::UI_HOME;
-        case SDL_SCANCODE_END:return bits|ui::UI_END;
-        case SDL_SCANCODE_BACKSPACE:return bits|ui::UI_BACKSPACE;
-        case SDL_SCANCODE_DELETE:return bits|ui::UI_DELETE;
-        case SDL_SCANCODE_RETURN:case SDL_SCANCODE_KP_ENTER:return bits|ui::UI_ENTER;
-        case SDL_SCANCODE_ESCAPE:return bits|ui::UI_ESCAPE;
-        default:return bits;
-    }
-}
 const ui::ComputedNode *field_rect(const ConsoleOverlay &o){
     return static_cast<const ui::ComputedNode *>(ecs::ecs_get_const(o.world,o.field,o.ids.computed));
 }
@@ -160,8 +146,8 @@ bool route_event(Client &c,ConsoleOverlay &o,const SDL_Event &e,bool *consumed){
         if(active&&in.wheel_y<0&&o.scroll)--o.scroll;
     }else if(e.type==SDL_EVENT_KEY_DOWN){
         o.suppress_toggle_text=false;
-        in.keys_pressed=key_bits(e.key.scancode,e.key.mod);
-        ui_clipboard_shortcut(in,e.key);
+        ui_keyboard(in,e.key,ui::UI_LEFT|ui::UI_RIGHT|ui::UI_HOME|ui::UI_END|
+                    ui::UI_BACKSPACE|ui::UI_DELETE|ui::UI_ENTER|ui::UI_ESCAPE);
     }else if(e.type==SDL_EVENT_TEXT_INPUT){
         if(!e.text.text)return true;
         if(o.suppress_toggle_text&&strcmp(e.text.text,"`")==0){o.suppress_toggle_text=false;return true;}
@@ -363,7 +349,7 @@ bool console_overlay_smoke(Client &c,const char *capture_path,bool debug_capture
     if(!pinned)return false; // authored smoke includes a typed command
     printf("Console: %u live descriptor pins, ordinary reload/release refused.\n",pinned);
     ui::UiStyle previous{};if(ui::ui_get_style(c.hud,&previous)!=ui::UI_OK)return false;
-    auto key=[&](SDL_Scancode code){SDL_Event e{};e.type=SDL_EVENT_KEY_DOWN;e.key.scancode=code;return client_input_event(c,e);};
+    auto key=[&](SDL_Scancode code,SDL_Keymod mod=SDL_KMOD_NONE){SDL_Event e{};e.type=SDL_EVENT_KEY_DOWN;e.key.scancode=code;e.key.mod=mod;return client_input_event(c,e);};
     auto text=[&](const char *value){SDL_Event e{};e.type=SDL_EVENT_TEXT_INPUT;e.text.text=value;return client_input_event(c,e);};
     auto line=[&](const char *value){return text(value)&&key(SDL_SCANCODE_RETURN);};
     auto output=[&](const char *value){const auto *row=console_model_row(o.model,0);return row&&!strcmp(row,value);};
@@ -372,6 +358,11 @@ bool console_overlay_smoke(Client &c,const char *capture_path,bool debug_capture
        !text("te")||!key(SDL_SCANCODE_TAB)||strcmp(console_model_line(o.model),"echo text=")||
        !line("sample")||!output("sample")||!key(SDL_SCANCODE_UP)||strcmp(console_model_line(o.model),"echo text=sample")||
        !key(SDL_SCANCODE_DOWN)||*console_model_line(o.model))return false;
+    if(!text("echo text=wrong")||!key(SDL_SCANCODE_LEFT,SDL_Keymod(SDL_KMOD_CTRL|SDL_KMOD_SHIFT))||
+       !text("sample")||strcmp(console_model_line(o.model),"echo text=sample")||
+       !text(" discard")||!key(SDL_SCANCODE_BACKSPACE,SDL_KMOD_CTRL)||!key(SDL_SCANCODE_BACKSPACE)||
+       strcmp(console_model_line(o.model),"echo text=sample")||!key(SDL_SCANCODE_KP_ENTER)||!output("sample"))return false;
+    puts("Console: shared SDL Ctrl+word selection/deletion and keypad Enter PASS");
     if(!line("lua code=\"console_print(42)\"")||!output("42"))return false;
     if(!line("about")||!output("VEINBASH | Reach of the Fallen"))return false;
     if(!text("insp")||!key(SDL_SCANCODE_TAB)||strcmp(console_model_line(o.model),"inspect ")||

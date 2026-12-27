@@ -22,6 +22,43 @@ static size_t boundary(const char *text, size_t bytes, size_t offset) {
         --offset;
     return offset;
 }
+// Single-line token navigation. Unicode White_Space is the delimiter;
+// ASCII punctuation is its own run, with underscore joining identifiers.
+// Other non-ASCII scalars stay together (not a UAX #29 segmenter).
+enum class Token : uint8_t { whitespace, word, punctuation };
+static Token token_next(const char *text, size_t bytes, size_t *offset) {
+    const uint32_t cp=ui_utf8_next(text,bytes,offset);
+    if((cp>=0x9&&cp<=0xd)||cp==0x20||cp==0x85||cp==0xa0||cp==0x1680||
+       (cp>=0x2000&&cp<=0x200a)||cp==0x2028||cp==0x2029||cp==0x202f||cp==0x205f||cp==0x3000)
+        return Token::whitespace;
+    if(cp>=0x80||(cp>='a'&&cp<='z')||(cp>='A'&&cp<='Z')||(cp>='0'&&cp<='9')||cp=='_')
+        return Token::word;
+    return Token::punctuation;
+}
+static size_t previous_word(const char *text,size_t bytes,size_t offset) {
+    Token kind=Token::whitespace;
+    while(offset){
+        const size_t start=previous(text,offset);
+        size_t end=start;
+        const Token current=token_next(text,bytes,&end);
+        if(kind!=Token::whitespace&&current!=kind)break;
+        kind=current;
+        offset=start;
+    }
+    return offset;
+}
+static size_t next_word(const char *text,size_t bytes,size_t offset) {
+    if(offset==bytes)return offset;
+    Token kind=token_next(text,bytes,&offset);
+    while(offset<bytes){
+        size_t end=offset;
+        const Token current=token_next(text,bytes,&end);
+        if(current!=kind&&current!=Token::whitespace)break;
+        kind=current;
+        offset=end;
+    }
+    return offset;
+}
 static bool insertable(uint32_t cp, size_t bytes) {
     return cp >= 32 && cp != 127 && (cp != 0xfffd || bytes == 3);
 }
@@ -152,6 +189,7 @@ bool detail::text_edit(UiTextEditState &state,UiRect inner,const UiFont &font,fl
     *result={};size_t length=*out_length;
     if(!buffer||!cap||length>=cap||buffer[length])return false;
     const uint32_t keys=in.keys_pressed;
+    const bool word=(keys&UI_WORD)!=0;
     if(focused&&pressed){
         if(!already_focused)state.scroll=0;
         if(!isfinite(state.scroll))state.scroll=0;
@@ -173,11 +211,11 @@ bool detail::text_edit(UiTextEditState &state,UiRect inner,const UiFont &font,fl
             else if (keys & UI_LEFT)
                 state.cursor = !(keys & UI_SHIFT) && state.anchor != state.cursor
                                 ? (state.anchor < state.cursor ? state.anchor : state.cursor)
-                                : previous(buffer, state.cursor);
+                                : word?previous_word(buffer,length,state.cursor):previous(buffer,state.cursor);
             else if (keys & UI_RIGHT)
                 state.cursor = !(keys & UI_SHIFT) && state.anchor != state.cursor
                                 ? (state.anchor > state.cursor ? state.anchor : state.cursor)
-                                : next(buffer, length, state.cursor);
+                                : word?next_word(buffer,length,state.cursor):next(buffer,length,state.cursor);
             if (!(keys & UI_SHIFT))
                 state.anchor = state.cursor;
         }
@@ -189,12 +227,12 @@ bool detail::text_edit(UiTextEditState &state,UiRect inner,const UiFont &font,fl
         }else{
             if (keys & UI_BACKSPACE) {
                 if (state.anchor == state.cursor)
-                    state.anchor = previous(buffer, state.cursor);
+                    state.anchor = word?previous_word(buffer,length,state.cursor):previous(buffer,state.cursor);
                 result->changed |= erase_selection(state, buffer, length);
             }
             if (keys & UI_DELETE) {
                 if (state.anchor == state.cursor)
-                    state.anchor = next(buffer, length, state.cursor);
+                    state.anchor = word?next_word(buffer,length,state.cursor):next(buffer,length,state.cursor);
                 result->changed |= erase_selection(state, buffer, length);
             }
             result->changed |= insert_text(state,buffer,cap,length,in.text,in.text_bytes);

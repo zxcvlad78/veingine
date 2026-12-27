@@ -328,8 +328,18 @@ MenuResult main_menu(Client &c,RunOptions &o,SessionLaunchPaths &launch){
                                 if(click(active,MenuAction::seed_change,0).action!=MenuAction::none){result=MenuResult::error;break;}
                                 SDL_Event select{};select.type=SDL_EVENT_KEY_DOWN;select.key.scancode=SDL_SCANCODE_A;select.key.mod=SDL_KMOD_CTRL;
                                 if(menu_tree_event(active,select).action!=MenuAction::none){result=MenuResult::error;break;}
-                                SDL_Event text{};text.type=SDL_EVENT_TEXT_INPUT;text.text.text=seed_smoke_step==0?"4294967296":"314159265";
+                                SDL_Event text{};text.type=SDL_EVENT_TEXT_INPUT;text.text.text=seed_smoke_step==0?"4294967296":"junk 314159265";
                                 intent=menu_tree_event(active,text);if(intent.action!=MenuAction::seed_change){result=MenuResult::error;break;}
+                                if(seed_smoke_step==2){
+                                    SDL_Event home{};home.type=SDL_EVENT_KEY_DOWN;home.key.scancode=SDL_SCANCODE_HOME;
+                                    SDL_Event word=home;word.key.scancode=SDL_SCANCODE_RIGHT;word.key.mod=SDL_Keymod(SDL_KMOD_CTRL|SDL_KMOD_SHIFT);
+                                    SDL_Event erase=home;erase.key.scancode=SDL_SCANCODE_DELETE;
+                                    if(menu_tree_event(active,home).action!=MenuAction::none||menu_tree_event(active,word).action!=MenuAction::none){
+                                        result=MenuResult::error;break;
+                                    }
+                                    intent=menu_tree_event(active,erase);
+                                    if(intent.action!=MenuAction::seed_change){result=MenuResult::error;break;}
+                                }
                             }else if(seed_smoke_step==1){
                                 if(session.seed_valid){result=MenuResult::error;break;}
                                 intent=click(active,MenuAction::start,0);
@@ -339,7 +349,7 @@ MenuResult main_menu(Client &c,RunOptions &o,SessionLaunchPaths &launch){
                                 if(o.capture_path&&!capture(c,o.capture_path)){result=MenuResult::error;break;}
                                 intent=click(active,MenuAction::start,0);
                                 if(intent.action!=MenuAction::start){result=MenuResult::error;break;}
-                                puts("Seed menu: retained field, SDL text/select-all, overflow rejected, valid seed accepted PASS");
+                                puts("Seed menu: retained field, SDL text/select-all/word editing, overflow rejected, valid seed accepted PASS");
                             }
                             ++seed_smoke_step;target={};
                         }

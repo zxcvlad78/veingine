@@ -398,6 +398,25 @@ static bool capture(int w, int h, const char *path, RenderError *e) {
     free(pixels);
     return ok;
 }
+static bool keyboard_adapter_smoke(){
+    namespace ex=veingine::examples;
+    SDL_KeyboardEvent event{};event.scancode=SDL_SCANCODE_LEFT;event.mod=SDL_Keymod(SDL_KMOD_CTRL|SDL_KMOD_SHIFT);
+    event.repeat=true;UiInput in{};
+    if(!ex::ui_keyboard(in,event)||in.keys_pressed!=(UI_LEFT|UI_WORD|UI_SHIFT))return false;
+    in={};event.mod=SDL_Keymod(SDL_KMOD_CTRL|SDL_KMOD_ALT);
+    if(!ex::ui_keyboard(in,event)||in.keys_pressed!=UI_LEFT)return false;
+    in={};event.repeat=false;event.mod=SDL_KMOD_GUI;
+    if(!ex::ui_keyboard(in,event)||in.keys_pressed!=UI_LEFT)return false;
+    in={};event.mod=SDL_KMOD_CTRL;
+    if(ex::ui_keyboard(in,event,UI_ENTER)||in.keys_pressed)return false;
+    event.scancode=SDL_SCANCODE_V;
+    if(ex::ui_keyboard(in,event,UINT32_MAX,false)||in.keys_pressed||in.clipboard)return false;
+    if(!ex::ui_keyboard(in,event)||in.keys_pressed!=UI_PASTE||!in.clipboard)return false;
+    in={};event.scancode=SDL_SCANCODE_KP_ENTER;event.mod=SDL_KMOD_NONE;event.repeat=true;
+    if(ex::ui_keyboard(in,event)||in.keys_pressed)return false;
+    event.repeat=false;
+    return ex::ui_keyboard(in,event)&&in.keys_pressed==UI_ENTER;
+}
 int main(int argc, char **argv) {
     bool smoke = false, light = false, focus_scroll_smoke=false;
     const char *capture_path = nullptr, *path = nullptr;
@@ -434,6 +453,7 @@ int main(int argc, char **argv) {
     UiGlRenderer render{};
     check(window_open(&window, {"Veingine ECS UI", 1120, 700, 3, 3, 0, smoke, true}, &we), we.message);
     SDL_SetWindowMinimumSize(window.handle, 720, 560);
+    if(smoke)check(keyboard_adapter_smoke(),"shared SDL keyboard event policy");
     check(texture_create(&font_texture, int(atlas.width), int(atlas.height), TextureFormat::mask8,
                          TextureFilter::linear, atlas.pixels, &error) &&
               ui_gl_create(&render, &error),
@@ -582,10 +602,20 @@ int main(int argc, char **argv) {
             const auto *n=static_cast<const ComputedNode *>(ecs_get_const(demo.world,demo.name_field,demo.ids.computed));
             const UiPoint point{n->rect.x+n->rect.width*.5f,n->rect.y+n->rect.height*.5f};
             SDL_Event select{};select.type=SDL_EVENT_KEY_DOWN;select.key.key=SDLK_A;select.key.mod=SDL_KMOD_CTRL;
-            SDL_Event text{};text.type=SDL_EVENT_TEXT_INPUT;text.text.text="Rune \xD0\x90";
-            SDL_Event submit{};submit.type=SDL_EVENT_KEY_DOWN;submit.key.key=SDLK_RETURN;
-            ok=deliver(ex::ui_button_event(point,true))&&deliver(ex::ui_button_event(point,false))&&deliver(select)&&deliver(text)&&deliver(submit)&&
-                !strcmp(demo.name,"Rune \xD0\x90")&&static_cast<const TextField *>(ecs_get_const(demo.world,demo.name_field,demo.ids.text_field))->submitted;
+            SDL_Event text{};text.type=SDL_EVENT_TEXT_INPUT;text.text.text="Rune /\xD0\x90  Beta";
+            SDL_Event home{};home.type=SDL_EVENT_KEY_DOWN;home.key.scancode=SDL_SCANCODE_HOME;
+            SDL_Event word{};word.type=SDL_EVENT_KEY_DOWN;word.key.scancode=SDL_SCANCODE_RIGHT;word.key.mod=SDL_KMOD_CTRL;
+            SDL_Event extend=word;extend.key.mod=SDL_Keymod(SDL_KMOD_CTRL|SDL_KMOD_SHIFT);
+            SDL_Event erase=word;erase.key.scancode=SDL_SCANCODE_DELETE;
+            SDL_Event back=word;back.key.scancode=SDL_SCANCODE_BACKSPACE;
+            SDL_Event submit{};submit.type=SDL_EVENT_KEY_DOWN;submit.key.key=SDLK_KP_ENTER;
+            ok=deliver(ex::ui_button_event(point,true))&&deliver(ex::ui_button_event(point,false))&&deliver(select)&&deliver(text)&&
+                deliver(home)&&deliver(word)&&deliver(word)&&deliver(extend)&&deliver(erase)&&!strcmp(demo.name,"Rune /Beta")&&
+                deliver(erase)&&!strcmp(demo.name,"Rune /")&&deliver(back)&&!strcmp(demo.name,"Rune ");
+            text.text.text="\xD0\x90";
+            ok=ok&&deliver(text)&&deliver(submit)&&!strcmp(demo.name,"Rune \xD0\x90")&&
+                static_cast<const TextField *>(ecs_get_const(demo.world,demo.name_field,demo.ids.text_field))->submitted;
+            if(ok)puts("UI demo: SDL Ctrl+word selection/deletion and keypad Enter PASS");
         }
         else if(smoke&&frames==7){
             const auto *n=static_cast<const ComputedNode *>(ecs_get_const(demo.world,demo.radio_choices[1],demo.ids.computed));

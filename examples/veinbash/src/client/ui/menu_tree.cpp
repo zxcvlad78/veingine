@@ -1,4 +1,4 @@
-#include "ui_clipboard.hpp"
+#include "ui_input.hpp"
 #include "client/ui/menu_tree.hpp"
 #include "client/app/util.hpp"
 #include "veingine/ecs/query.hpp"
@@ -187,21 +187,7 @@ MenuIntent menu_tree_event(MenuTree &m,const SDL_Event &ev){
         in.wheel_y=ev.wheel.direction==SDL_MOUSEWHEEL_FLIPPED?-ev.wheel.y:ev.wheel.y;
         if(in.left_down)return {}; // capture already suppresses the hint
     }else if(ev.type==SDL_EVENT_KEY_DOWN){
-        if(!ui_clipboard_shortcut(in,ev.key))switch(ev.key.scancode){
-        case SDL_SCANCODE_LEFT:in.keys_pressed=ui::UI_LEFT;break;
-        case SDL_SCANCODE_RIGHT:in.keys_pressed=ui::UI_RIGHT;break;
-        case SDL_SCANCODE_HOME:in.keys_pressed=ui::UI_HOME;break;
-        case SDL_SCANCODE_END:in.keys_pressed=ui::UI_END;break;
-        case SDL_SCANCODE_TAB:in.keys_pressed=ui::UI_TAB;break;
-        case SDL_SCANCODE_BACKSPACE:in.keys_pressed=ui::UI_BACKSPACE;break;
-        case SDL_SCANCODE_DELETE:in.keys_pressed=ui::UI_DELETE;break;
-        case SDL_SCANCODE_RETURN:case SDL_SCANCODE_KP_ENTER:if(ev.key.repeat)return {};in.keys_pressed=ui::UI_ENTER;break;
-        case SDL_SCANCODE_SPACE:if(ev.key.repeat)return {};in.keys_pressed=ui::UI_SPACE;break;
-        case SDL_SCANCODE_UP:in.keys_pressed=ui::UI_UP;break;
-        case SDL_SCANCODE_DOWN:in.keys_pressed=ui::UI_DOWN;break;
-        default:return {};
-        }
-        if(ev.key.mod&SDL_KMOD_SHIFT)in.keys_pressed|=ui::UI_SHIFT;
+        if(!ui_keyboard(in,ev.key,~uint32_t(ui::UI_ESCAPE)))return {};
         // The menu keeps focus through window deactivation for navigation,
         // but a stale event must never reach the OS clipboard.
         if(!m.window_focused)in.clipboard=nullptr;
