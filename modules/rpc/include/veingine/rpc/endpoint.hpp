@@ -23,6 +23,7 @@ struct Rpc {
     uint8_t* scratch{};
     uint32_t remote_count{};
     uint32_t outgoing_count{}, incoming_count{};
+    bool authorizing{}; // typed authorization callback may inspect, not mutate, this endpoint
     uint64_t next_call{};
     uint64_t client_transport_generation{}; // includes a connection before handshake completes
 };

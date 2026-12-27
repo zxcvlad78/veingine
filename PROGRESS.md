@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V199 — scoped Lua multi-component projection (27.12.2026). Ранее записанные
+Текущий проверенный срез: V200 — typed RPC host authorization и bounded rejection (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -24,7 +24,70 @@
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
 - Последний verified build: 96/96 CPU, 96/96 ASan/UBSan с actual .NET;
+  16/16 реальные Veinbash transport tests (TCP/TLS, 8/16/32 seats),
   3/3 реальный SDL/Mesa GL. Видеокарта владельца и текущий бинарник не затронуты.
+
+### 27 декабря — V200: typed RPC authorization, exact reply and bounded rejection
+
+- Найдена проблема: typed decode при malformed request отправлял coarse
+  error один раз; если TX ring заполнен, входящий слот оставался pending
+  до timeout без обработчика. Теперь общий rejection path с unknown
+  methods утилизирует тот же bounded slot, повторяет error автоматически
+  через poll, не позволяет отвечать/допускать отклонённый слот. Timeout,
+  cancellation, disconnect используют прежний lifecycle. Нет новых wire
+  status/version/payload/queue или per-call allocation.
+- TypedMethod access — локальная immutable metadata, не поле wire.
+  Host authorizer после exact signature/direction/schema decode получает
+  peer generation и native request; nonzero access без callback, false,
+  exception → local rpc_denied + coarse application_error. No value/raw
+  payload exposure for rejected/malformed request or malformed response;
+  callback reentry into registry/endpoint mutations is rejected. Trusted
+  native callback is not a sandbox. Typed reply now requires exact live
+  admitted (endpoint, peer generation, call, method). Raw RPC preserved.
+- Veinbash protocol14 unchanged. Method descriptors separate pending
+  admission vs assigned-seat access. Actual server gate checks exact
+  generation/current valid assigned seat *before dispatch*. Credential
+  verification, rate/ownership/fog/visibility/desynchronization and
+  canonical MatchRuntime rules remain authoritative. Wrong-phase and
+  invalid/congested peer denied/revoked; repeat authentication cannot
+  change seat. No generic remote ECS mutation or WAN-security claim.
+- Standalone Werror RPC 2/2 with TLS and 1/1 without. Real local TCP and
+  authenticated TLS regression: no grant/wrong generation/request value/
+  exception/no authorizer, guarded reentry, malformed bypass prevented,
+  exact wrong method/endpoint/stale/raw-only reply refusal, invalid error
+  response bytes not exposed. Separate real TX ring fixture 128 B full:
+  reject returns backpressure, one retained slot, normal reply/admit
+  refused, later polling sends exactly one error and releases both slots.
+- Final Werror core 96/96 (17.88s), ASan/UBSan 96/96 (23.68s) with actual
+  CLR and instrumented Jolt SDK (not LSan claim). Actual Veinbash transport
+  16/16 (46.38s): authoritative local TCP, TLS trust rejection, four
+  authenticated principal reconnect/restart, 8/16/32 seats, actual
+  two-player 4096-row projection chunks, bounded recovery and dependency
+  check. First isolated Cloud LuaJIT path was absent from CMake runtime
+  dependency resolution; explicit Cloud-only RPATH fixed the check, no
+  source bypass. 32-seat Cloud server peak RSS 32,500 KiB, authentication
+  staged 88–138ms; local integration only, not public WAN/100k units.
+- Matched standalone raw RPC benchmark V199/V200: Release Werror, pinned
+  CPU0, 3 interleaved runs x256 RTT samples (32 warmup), median of p50s
+  5.801→5.741µs, p95 6.121→6.201µs; p99 highly variable (candidate
+  8.687/83.857/13.014µs). No material p50/p95 regression in this fixture
+  and no latency improvement claim. Idle capacity4096 p50 median
+  .283→.267µs. sizeof(Rpc)120 and MethodSchema32 unchanged;
+  RpcEvent160 unchanged, TypedEvent184→192B (endpoint identity); slot
+  layout unchanged and no extra per-call allocation. Host policy cost
+  depends on actual authorized application logic.
+- Actual SDL/Mesa GL 3/3, all 11 skin RGBA frames byte-identical to V199;
+  menu0/614400 and game17/1024000 differing RGB pixels. Screenshot
+  inspected; no art change/quality claim. Actual 9 timber / 27.70s,
+  9 extraction events, 99 particles, cargo/fog/skin/audio timing pass,
+  121 draw starts min478.841ms software GL, strict cap60 retained.
+  Dedicated60 ticks 2405 entities, dropped0, transport-disabled smoke.
+  Owner GPU, binaries, Win/macOS, public WAN not tested/changed.
+- Next: AssetServer memory use for small custom resources and
+  loader lifecycle/diagnostics; measure baseline/candidate resource
+  allocation/lookup and native mesh/texture regressions before adoption.
+  See [typed RPC](docs/rpc.md#typed-methods-and-host-authorization) and
+  [validation](docs/validation.md).
 
 ### 27 декабря — V199: scoped Lua multi-component projection
 

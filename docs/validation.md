@@ -48,23 +48,43 @@ System libraries are not necessarily instrumented.
 - Dedicated headless local transport or transport-disabled tests do not
   establish public WAN availability, authentication or attack resistance.
 
-## Latest measured engine snapshot (V199, 27 December 2026)
+## Latest measured engine snapshot (V200, 27 December 2026)
 
 | Check | Result |
 |---|---|
-| CPU aggregate, warnings as errors, Bullet + Box2D + Jolt + real .NET | 96/96; standalone without .NET 8/8 |
-| Same selection ASan/UBSan | 96/96; Jolt SDK instrumented, CoreCLR not instrumented; LSan not verified |
+| CPU aggregate, warnings as errors, Bullet + Box2D + Jolt + real .NET | 96/96 (17.88 s) |
+| Same selection ASan/UBSan | 96/96 (23.68 s); Jolt SDK instrumented, CoreCLR not instrumented; LSan not verified |
 | Previous standalone Jolt-only physics / comparison demo (V195) | 9/9 and 29/29 |
-| Standalone ECSDB (V199) | 8/8 without .NET, 9/9 with .NET; actual scoped Lua ScriptSystem and C# V1/V2/V3 |
+| Standalone RPC (V200) | 2/2 TLS-enabled, 1/1 TLS-disabled |
+| Previous standalone ECSDB (V199) | 8/8 without .NET, 9/9 with .NET; actual scoped Lua ScriptSystem and C# V1/V2/V3 |
 | Actual native/managed demos (V198) | 2/2; 1,000,000 managed ticks = 1,000,000 ECS counter |
 | Previous standalone LuaJIT module (V185) | 3/3 |
-| Actual SDL/Mesa GL (V199) | 3/3; 11 skin RGBA images identical to V198 |
+| Actual SDL/Mesa GL (V200) | 3/3; 11 skin RGBA images identical to V199 |
 | Actual Veinbash smoke | 9 timber / 27.70 simulated seconds; harvest, cargo, skin, fog, audio timing; cap60 retained |
 | Dedicated server | 60 ticks, 2,405 entities, zero dropped time; transport disabled |
+| Actual Veinbash transport regressions (V200) | 16/16 (46.38 s), local TCP/TLS and 8/16/32 authenticated principals |
 
 V197 restored the official SHA-512 verified .NET SDK 10.0.405 / CoreCLR
 10.0.16 and reran real managed tests on the unchanged V196 code. Windows/macOS
 and owner-GPU performance are not validated; no owner binary replaced.
+
+V200 adds an explicit local host authorization gate to typed RPC before
+request dispatch, binds replies to the exact admitted endpoint/peer generation/
+call/method, and retries malformed/denied errors inside the existing bounded
+incoming slots. It does not change the wire format or authenticate peers
+by itself. Veinbash's actual server now uses per-method phase permissions;
+TLS, credentials, authoritative ownership, fog and domain checks remain
+separate. Verified local clients at 8/16/32 seats, actual 4096-row snapshots
+for two seats, reconnect and restart. In the 32-seat Cloud fixture, server
+peak RSS 32,500 KiB, staged authentication 88–138 ms (mean 110.72 ms).
+This is a local integration measurement, not public WAN or arbitrary-N scale.
+The initial dynamic dependency scanner could not resolve the isolated Cloud
+LuaJIT path; explicitly setting the Cloud build RPATH resolved it without
+changing project sources. Matched raw loopback baseline/candidate Release
+benchmarks (pinned one CPU, three interleaved runs, 256 measured each):
+median of p50 5.801→5.741µs and p95 6.121→6.201µs, variable p99; no
+meaningful speed claim. Rpc endpoint and MethodSchema sizes are unchanged
+(120 and 32 B), TypedEvent +8 B for endpoint binding. See [RPC](rpc.md#typed-methods-and-host-authorization).
 
 V199 restricted scoped Lua uses V3 selected-field projection and explicit
 host component/field grants plus a required scope component. Actual 100k

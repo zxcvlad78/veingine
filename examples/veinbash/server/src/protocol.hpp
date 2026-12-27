@@ -25,7 +25,8 @@ inline constexpr uint32_t requests_per_tick=4;
 inline constexpr uint32_t events_per_peer_tick=16;
 inline constexpr size_t rpc_payload_limit=512;
 inline constexpr uint64_t call_timeout_ms=3000;
-rpc::TypedMethods *local_methods();
+enum MethodAccess : uint32_t { awaiting_admission=1, assigned_seat=2 };
+rpc::TypedMethods *local_methods(rpc::TypedAuthorization={});
 session::NetSessionConfig local_session_config();
 bool local_rpc_config(const rpc::TypedMethods *,uint32_t seats,rpc::RpcConfig *);
 } // namespace veingine::examples::veinbash::server

@@ -52,6 +52,12 @@ samples. This is a limited presentation path, not complete collision-aware
 prediction/reconciliation. See [mobility](../docs/MOBILITY.md).
 Default listener is disabled; local unauthenticated testing is opt-in and
 non-loopback requires TLS plus a validated private admission roster.
+V200 keeps wire protocol 14 unchanged and places the current exact live
+peer/seat phase check before typed request dispatch. Local method access
+descriptors separate admission from assigned-seat calls. Credentials,
+synchronization, command ownership, visibility and all native domain checks
+remain server-side; the gate does not grant remote ECS write access.
+See [typed RPC authorization](../../../docs/rpc.md#typed-methods-and-host-authorization).
 For a root headless build, use the [server preset](../../../docs/build.md#game-and-standalone-server).
 
 The following protocol milestone sections document how the current interface

@@ -76,7 +76,10 @@
 - [ ] UI: improve retained layout, focus, editing, sliders, popup, drag/drop,
   keyboard/accessibility, shaping, themes and usability; editor features
   explicitly deferred until stable engine APIs.
-- [ ] Networking: low/high-level RPC typing and permissions, authoritative
+- [x] Typed RPC: local descriptor access policy, admission before dispatch,
+  exact endpoint/peer/call/method response binding, bounded retry of rejected
+  requests under transmit congestion; actual Veinbash role gating and TCP/TLS tests.
+- [ ] Networking: further high/low-level RPC lifecycle and permission review, authoritative
   N-player server, interest/fog filtering, reconciliation/prediction,
   measured bandwidth/latency, malformed-input tests, WAN and security
   validation. Native scripts never network-provided executable code.

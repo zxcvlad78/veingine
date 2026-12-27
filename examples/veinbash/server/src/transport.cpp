@@ -24,6 +24,17 @@ Connection *find(LocalTransport &t,session::NetPeerId peer){
     auto &c=t.connections[peer.slot];
     return same(c.peer,peer)?&c:nullptr;
 }
+// The host policy is an exact live generation and phase check, not a
+// credential verifier or gameplay authority. Actual request handlers keep
+// ownership, visibility, synchronization, rate and domain validation.
+bool authorize(void *context,session::NetPeerId peer,const rpc::MethodSchema &method,const void *){
+    auto &t=*static_cast<LocalTransport *>(context);
+    const auto *c=find(t,peer);
+    if(!c||c->close_after_reply)return false;
+    if(t.admission&&c->seat==detail::no_seat)return (method.access&awaiting_admission)!=0;
+    return c->seat<t.seat_count&&t.seats[c->seat].assigned&&seat_valid(t,t.seats[c->seat])&&
+        (method.access&assigned_seat)!=0;
+}
 void retire(LocalTransport &t,Connection &c,uint64_t now){
     const auto peer=c.peer;
     // Remove authority immediately even if the bounded close cannot drain.
@@ -183,7 +194,7 @@ LocalTransport *transport_open(MatchRuntime *m,LocalTransportConfig cfg,uint16_t
         for(uint32_t j=0;j<i;++j)if(t->seats[j].player==player)return fail();
         t->seats[i]={m->players[player].entity,player,false};
     }
-    t->methods=local_methods();rpc::RpcConfig rpc_config{};
+    t->methods=local_methods({authorize,t});rpc::RpcConfig rpc_config{};
     auto session_cfg=local_session_config();session_cfg.security=cfg.security;session_cfg.pending_admission_limit=pending;
     // Endpoint and admission policy were checked before opening any socket.
     if(!t->methods||!local_rpc_config(t->methods,t->count,&rpc_config)||
@@ -221,22 +232,31 @@ bool transport_tick(LocalTransport *t,uint64_t now){
         const auto &e=event.transport;if(e.kind==rpc::rpc_none)break;
         if(e.kind==rpc::rpc_session_event){event_session(*t,e,now);continue;}
         auto *c=find(*t,e.peer);
+        if(e.kind==rpc::rpc_denied){
+            if(t->admission||(event.method&&(event.method->access&awaiting_admission)))scrub(*t,e.peer);
+            if(!c){session::net_server_disconnect(&t->listener,e.peer,now);continue;}
+            if((t->admission&&c->seat==detail::no_seat)||(event.method&&(event.method->access&awaiting_admission)))++t->stats.auth_denied;
+            else ++t->stats.rejected;
+            if(c->requests>=requests_per_tick)++t->stats.rate_limited;
+            else ++c->requests;
+            // Do not retain authority for unassigned or invalid seats, or
+            // accumulate denied responses behind a congested peer.
+            if(c->seat>=t->seat_count||!t->seats[c->seat].assigned||!seat_valid(*t,t->seats[c->seat])||
+               c->close_after_reply||e.transport.status!=net::net_ok)retire(*t,*c,now);
+            continue;
+        }
         if(e.kind==rpc::rpc_invalid_wire){
             ++t->stats.malformed;
             // A typed error reply may already have drained successfully. A
             // malformed peer unable to drain errors loses its authority,
             // rather than filling the global bounded RPC pending registry.
-            if(t->admission||(event.method&&!strcmp(event.method->key,admission_method)))scrub(*t,e.peer);
+            if(t->admission||(event.method&&(event.method->access&awaiting_admission)))scrub(*t,e.peer);
             if(c&&t->admission&&c->seat==detail::no_seat){++t->stats.auth_denied;retire(*t,*c,now);}
             else if(c&&e.transport.status!=net::net_ok)retire(*t,*c,now);
             continue;
         }
         if(!c){
-            if(t->admission||(event.method&&!strcmp(event.method->key,admission_method)))scrub(*t,e.peer);
-            if(e.kind==rpc::rpc_request&&event.valid){
-                rpc::typed_reply(t->methods,&t->endpoint,event,rpc::rpc_application_error,nullptr);
-                session::net_server_disconnect(&t->listener,e.peer,now);
-            }
+            if(t->admission||(event.method&&(event.method->access&awaiting_admission)))scrub(*t,e.peer);
             continue;
         }
         if(t->admission&&c->seat==detail::no_seat&&(e.kind==rpc::rpc_unknown_method||e.kind==rpc::rpc_overloaded)){
@@ -253,27 +273,15 @@ bool transport_tick(LocalTransport *t,uint64_t now){
             c->pending={};++t->stats.reply_failures;continue;
         }
         if(e.kind!=rpc::rpc_request||!event.valid||!event.method)continue;
-        if(c->close_after_reply){scrub(*t,c->peer);continue;}
-        if(t->admission&&c->seat==detail::no_seat){
-            if(!strcmp(event.method->key,admission_method))authenticate(*t,*c,event,now);
-            else {scrub(*t,c->peer);deny_admission(*t,*c,event,now);}
-            continue;
-        }
-        if(c->seat>=t->seat_count){retire(*t,*c,now);continue;}
-        const bool repeat_auth=!strcmp(event.method->key,admission_method);
-        if(repeat_auth)scrub(*t,c->peer);
+        // A request reaching this point has already passed the phase and
+        // live-seat gate in typed_poll. Admission still verifies credentials.
+        if(event.method->access&awaiting_admission){authenticate(*t,*c,event,now);continue;}
         if(c->requests>=requests_per_tick||c->pending.kind!=NONE||c->snapshot.logical){
             ++t->stats.rate_limited;
             send(*t,*c,pending_event(event,ERROR,rpc::rpc_busy),now);continue;
         }
         ++c->requests;
-        if(repeat_auth){
-            // A second authentication may never alter an assigned seat.
-            ++t->stats.auth_denied;
-            send(*t,*c,pending_event(event,ERROR,rpc::rpc_application_error),now);continue;
-        }
         const auto &seat=t->seats[c->seat];
-        if(!seat_valid(*t,seat)){++t->stats.rejected;retire(*t,*c,now);continue;}
         if(!strcmp(event.method->key,info_method)){
             auto p=pending_event(event,INFO);strcpy(p.info.player,t->match->players[seat.player].id);
             p.info.tick=t->match->tick;p.info.authority_fingerprint=t->authority_fingerprint;p.info.projection_limits=t->projection_limits;send(*t,*c,p,now);

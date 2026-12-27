@@ -3,8 +3,8 @@
 Asynchronous bidirectional request/response over established Veingine TCP
 sessions. The engine is independent of application methods and payload schemas.
 Server and client both issue calls and both may handle callbacks. RPC is
-a separate module (`veingine::rpc`) depending only on `veingine::session`
-and its underlying `veingine::net`. Public C++ API is in namespace
+a separate module (`veingine::rpc`) using `veingine::session` / `veingine::net` for transport and
+`veingine::schema` for the optional typed codec. Public C++ API is in namespace
 `veingine::rpc`: include `<veingine/rpc/types.hpp>` for identifiers,
 configuration and events, or `<veingine/rpc/endpoint.hpp>` for the owning RPC
 context and operations. Dependent session and transport types retain their
@@ -13,6 +13,7 @@ own namespaces.
 ## Contents
 
 - [Ownership and usage](#ownership-and-usage)
+- [Typed methods and host authorization](#typed-methods-and-host-authorization)
 - [Wire format](#wire-format)
 - [Limits and failure semantics](#limits-and-failure-semantics)
 - [Example and verification](#example-and-verification)
@@ -48,6 +49,63 @@ string, type, or game-specific value. A binary search locates the method.
 message data) is valid only until the next `rpc_poll` or close. Copy data needed
 for asynchronous work; retain only IDs/metadata across polls. Call/reply payloads
 are copied into the existing bounded transport TX ring before returning.
+
+## Typed methods and host authorization
+
+`<veingine/rpc/typed.hpp>` adds a registry of immutable `MethodSchema`
+descriptors. Stable keys are sorted into numeric method IDs; a signature
+identifies the key, request/response schema and direction. The exact
+canonical schema codec is shared with ECSDB. Native values and encoded
+scratch are borrowed, bounded by the largest actual registered schema, and
+must not be retained after another typed operation. One registry belongs to
+one serviced endpoint.
+
+An optional `TypedAuthorization` is supplied at registry creation:
+```cpp
+// Host-owned policy, not wire data. Resolve exact live peer generation,
+// authenticated identity and current role from the application's authority.
+bool authorize(void *context, veingine::session::NetPeerId peer,
+               const veingine::rpc::MethodSchema &method, const void *value);
+auto *methods = veingine::rpc::typed_methods_create(
+    descriptors, count, max_wire, max_native, {authorize, host_context});
+```
+
+- `MethodSchema::access` is an opaque local integer, **not** a wire field
+  or a role supplied by the remote. Nonzero access without an authorizer
+  denies incoming requests. Access zero preserves previous permissive
+  typed transport behavior when no policy is registered. An installed
+  callback decides all incoming requests, including access zero.
+- Exact direction, signature, canonical decode and schema domain validation
+  happen first. Policy sees the actual peer generation and decoded native
+  request, before the event is admitted. False or exception: local
+  `rpc_denied`, no native value or raw bytes exposed to handlers. The remote
+  receives the existing coarse `rpc_application_error` status. Malformed
+  typed requests produce `rpc_invalid_wire`, also without payload. Invalid
+  error responses discard unexpected bytes. No wire-version change.
+- A denied/malformed request retains only its already bounded incoming call
+  slot if TX is congested. Error enqueue is retried by normal RPC polling
+  until success, timeout, cancellation or disconnect. A rejected slot
+  cannot be answered through the normal reply API; no side rejection queue.
+  If the slot budget itself is exhausted, normal overload behavior applies.
+- `typed_reply` accepts only an admitted request originating from that
+  endpoint with matching live peer generation, call and method. The native
+  value may expire while these metadata remain usable for deferred replies.
+  Raw `rpc_reply` is a trusted lower-level API and intentionally supports raw
+  protocol integrations, including a request observed by typed polling.
+- The host callback is read-only and owner-thread-only. Reentrant mutation,
+  poll, registry destruction or scratch clearing on the same objects is
+  refused; native C++ callbacks remain trusted, not a sandbox. Keep
+  application authorization authoritative at action time as well, especially
+  for deferred work. Neither TLS nor schema validation grants ownership.
+
+Veinbash uses local access descriptors for pending admission versus a live
+assigned seat. The server verifies credentials separately and still checks
+current synchronized state, ownership, fog/visibility, rate and domain
+rules before applying each order. Wrong-phase requests receive an error
+without entering game dispatch. Unassigned, invalid or congested peers
+lose authority; a repeated authentication does not reassign the seat.
+This is not generic authentication, blanket remote ECS write access, or
+proof of public WAN operation.
 
 ## Wire format
 
@@ -105,7 +163,7 @@ Methods and peers must not be trusted merely because version handshake succeeded
 
 TCP provides ordered reliable bytes, not exactly-once execution. RPC does not
 provide authentication, encryption, retry, durable deduplication, distributed
-transactions, server discovery, authorization, UDP reliability, or automatic
+transactions, server discovery, automatic application authorization, UDP reliability, or automatic
 rollback. A timed-out call may have executed remotely. A reply received before
 the timeout proves only that a remote application sent a response, not that any
 durable state change was committed.
@@ -133,4 +191,10 @@ loopback echo benchmark (32 warmups, 256 measured samples, nearest-rank
 p50/p95/p99/max). Timing values are diagnostics, not fixed performance assertions.
 The explicit `--bench` diagnostics also compare empty real-loopback RPC polls
 at capacities 2 and 4096, interleaving 128 samples per capacity (32 polls plus
-pending count per sample). No tests open public ports or require Internet access.
+pending count per sample). Typed tests run on actual local TCP and verified TLS: denied host phase/peer
+generation and request values, missing policy, callback exception and
+reentry, invalid response data, attempted wrong-method/cross-endpoint replies,
+raw-versus-admitted slots and malformed requests. A separate local transport
+fixture fills the real TX ring, proves rejected slots are not replyable and
+verifies the error arrives exactly once when space returns. No tests open
+public ports or require Internet access.

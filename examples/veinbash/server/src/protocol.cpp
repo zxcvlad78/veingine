@@ -48,22 +48,22 @@ constexpr Property stock_reply_fields[]{
     {"quantity","Actual quantity",PropertyType::u64,offsetof(StockReply,quantity),0}};
 constexpr schema::Schema stock_reply{"veinbash.stock.read.reply","Stock reply",stock_reply_fields,nullptr,{sizeof(StockReply),alignof(StockReply),ecs::ECS_ARCHETYPE},2,false};
 // No remote state mutation or privileged metadata. Both endpoints borrow
-// these same immutable descriptors. Typed RPC validates schema and direction.
+// these same immutable descriptors. Typed RPC validates schema, direction and local phase policy.
 const rpc::MethodSchema methods[]{
-    {admission_method,&admission_request,&admission_reply,rpc::Direction::client_to_server},
-    {info_method,&info_request,&info_reply,rpc::Direction::client_to_server},
-    {order_method,&portable_order_schema,&order_reply,rpc::Direction::client_to_server},
-    {placement_method,&portable_placement_schema,&order_reply,rpc::Direction::client_to_server},
-    {production_method,&portable_production_schema,&order_reply,rpc::Direction::client_to_server},
-    {snapshot_method,&snapshot_request,&snapshot_reply,rpc::Direction::client_to_server},
-    {stock_method,&stock_request,&stock_reply,rpc::Direction::client_to_server}};
+    {admission_method,&admission_request,&admission_reply,rpc::Direction::client_to_server,awaiting_admission},
+    {info_method,&info_request,&info_reply,rpc::Direction::client_to_server,assigned_seat},
+    {order_method,&portable_order_schema,&order_reply,rpc::Direction::client_to_server,assigned_seat},
+    {placement_method,&portable_placement_schema,&order_reply,rpc::Direction::client_to_server,assigned_seat},
+    {production_method,&portable_production_schema,&order_reply,rpc::Direction::client_to_server,assigned_seat},
+    {snapshot_method,&snapshot_request,&snapshot_reply,rpc::Direction::client_to_server,assigned_seat},
+    {stock_method,&stock_request,&stock_reply,rpc::Direction::client_to_server,assigned_seat}};
 }
-rpc::TypedMethods *local_methods(){
+rpc::TypedMethods *local_methods(rpc::TypedAuthorization policy){
     constexpr size_t order_info_limit=sizeof(PortableOrderRequest)>sizeof(PeerInfo)?sizeof(PortableOrderRequest):sizeof(PeerInfo);
     constexpr size_t native_limit=sizeof(StockRequest)>order_info_limit?sizeof(StockRequest):order_info_limit;
     constexpr size_t command_limit=sizeof(PortablePlacementRequest)>native_limit?sizeof(PortablePlacementRequest):native_limit;
     constexpr size_t production_limit=sizeof(PortableProductionRequest)>command_limit?sizeof(PortableProductionRequest):command_limit;
-    return rpc::typed_methods_create(methods,sizeof(methods)/sizeof(*methods),rpc_payload_limit,sizeof(AdmissionRequest)>production_limit?sizeof(AdmissionRequest):production_limit);
+    return rpc::typed_methods_create(methods,sizeof(methods)/sizeof(*methods),rpc_payload_limit,sizeof(AdmissionRequest)>production_limit?sizeof(AdmissionRequest):production_limit,policy);
 }
 session::NetSessionConfig local_session_config(){
     // Session wire budget includes framing and RPC envelope, and permits

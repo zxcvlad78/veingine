@@ -1,4 +1,5 @@
 #include "veingine/rpc/typed.hpp"
+#include "rpc_internal.hpp"
 #include <stdlib.h>
 #include <string.h>
 namespace veingine::rpc {
@@ -20,11 +21,11 @@ uint64_t method_signature(const MethodSchema &m){
 bool allowed(Direction d,bool from_server){return (uint8_t(d)&uint8_t(from_server?Direction::server_to_client:Direction::client_to_server))!=0;}
 net::NetResult invalid(){return {net::net_invalid,0,0};}
 }
-struct TypedMethods {schema::Registry *registry;MethodEntry *entries;RpcMethodId *ids;uint32_t count;uint8_t *wire,*native;size_t max_wire,max_native;};
+struct TypedMethods {schema::Registry *registry;MethodEntry *entries;RpcMethodId *ids;uint32_t count;uint8_t *wire,*native;size_t max_wire,max_native;TypedAuthorization policy;bool authorizing;};
 namespace {
 const MethodEntry *find(const TypedMethods *r,const char *key){if(!r||!key)return nullptr;uint32_t lo=0,hi=r->count;while(lo<hi){const uint32_t m=lo+(hi-lo)/2;if(strcmp(r->entries[m].method->key,key)<0)lo=m+1;else hi=m;}return lo<r->count&&!strcmp(r->entries[lo].method->key,key)?r->entries+lo:nullptr;}
 const MethodEntry *find(const TypedMethods *r,RpcMethodId id){return r&&id.value&&id.value<=r->count?r->entries+id.value-1:nullptr;}
-bool bound(const TypedMethods *r,const Rpc *rpc){return r&&rpc&&rpc->config.methods==r->ids&&rpc->config.method_count==r->count&&rpc->config.max_payload>=r->max_wire&&(rpc->server||rpc->client);}
+bool bound(const TypedMethods *r,const Rpc *rpc){return r&&!r->authorizing&&rpc&&!rpc->authorizing&&rpc->config.methods==r->ids&&rpc->config.method_count==r->count&&rpc->config.max_payload>=r->max_wire&&(rpc->server||rpc->client);}
 bool encode(TypedMethods *r,const MethodEntry &m,const schema::RegistryEntry &e,const void *value,size_t *written){
     if((e.binding.schema->storage.size&&!value)||(!e.binding.schema->storage.size&&value)||e.wire_size>r->max_wire-signature_size||!schema::registry_wire_encode(e,value,r->wire+signature_size,e.wire_size))return false;
     put(r->wire,m.signature);*written=signature_size+e.wire_size;return true;
@@ -36,9 +37,9 @@ bool decode(TypedMethods *r,const MethodEntry &m,const schema::RegistryEntry &e,
     return schema::registry_wire_decode(e,event.data+signature_size,e.wire_size,r->native)&&schema::schema_value_valid(s,n?r->native:nullptr);
 }
 }
-TypedMethods *typed_methods_create(const MethodSchema *methods,uint32_t count,size_t max_wire,size_t max_native){
+TypedMethods *typed_methods_create(const MethodSchema *methods,uint32_t count,size_t max_wire,size_t max_native,TypedAuthorization policy){
     if(!methods||!count||count>UINT32_MAX/2||size_t(count)>SIZE_MAX/sizeof(MethodEntry)||size_t(count)*2>SIZE_MAX/sizeof(const schema::Schema *)||size_t(count)>SIZE_MAX/sizeof(RpcMethodId)||max_wire<signature_size)return nullptr;
-    auto *r=static_cast<TypedMethods *>(calloc(1,sizeof(TypedMethods)));if(!r)return nullptr;r->count=count;
+    auto *r=static_cast<TypedMethods *>(calloc(1,sizeof(TypedMethods)));if(!r)return nullptr;r->count=count;r->policy=policy;
     r->entries=static_cast<MethodEntry *>(calloc(count,sizeof(MethodEntry)));r->ids=static_cast<RpcMethodId *>(malloc(size_t(count)*sizeof(RpcMethodId)));
     auto **schemas=static_cast<const schema::Schema **>(malloc(size_t(count)*2*sizeof(schema::Schema *)));
     if(!r->entries||!r->ids||!schemas){free(schemas);typed_methods_destroy(r);return nullptr;}
@@ -62,10 +63,11 @@ TypedMethods *typed_methods_create(const MethodSchema *methods,uint32_t count,si
     r->wire=static_cast<uint8_t *>(malloc(r->max_wire));void *native{};
     if(!r->wire||posix_memalign(&native,alignment,r->max_native?r->max_native:1)!=0){typed_methods_destroy(r);return nullptr;}r->native=static_cast<uint8_t *>(native);return r;
 }
-void typed_methods_destroy(TypedMethods *r){if(r){schema::registry_destroy(r->registry);free(r->entries);free(r->ids);free(r->wire);free(r->native);free(r);}}
-bool typed_methods_config(const TypedMethods *r,RpcConfig *c){if(!r||!c||c->max_payload<r->max_wire)return false;c->methods=r->ids;c->method_count=r->count;return true;}
+void typed_methods_destroy(TypedMethods *r){if(r&&!r->authorizing){schema::registry_destroy(r->registry);free(r->entries);free(r->ids);free(r->wire);free(r->native);free(r);}}
+bool typed_methods_config(const TypedMethods *r,RpcConfig *c){if(!r||r->authorizing||!c||c->max_payload<r->max_wire)return false;c->methods=r->ids;c->method_count=r->count;return true;}
 size_t typed_methods_wire_bytes(const TypedMethods *r){return r?r->max_wire:0;}
 void typed_clear_sensitive(TypedMethods *r,Rpc *rpc){
+    if((r&&r->authorizing)||(rpc&&rpc->authorizing))return;
     if(r){net::net_secure_clear(r->wire,r->max_wire);net::net_secure_clear(r->native,r->max_native);}
     rpc_clear_scratch(rpc);
 }
@@ -75,28 +77,56 @@ net::NetResult typed_call(TypedMethods *r,Rpc *rpc,session::NetPeerId peer,const
     if(!m||!allowed(m->method->direction,rpc->server!=nullptr)||!encode(r,*m,*m->request,request,&n))return invalid();
     return rpc_call(rpc,peer,{uint32_t(m-r->entries)+1},r->wire,n,now,timeout,call);
 }
+namespace {
+bool authorize(TypedMethods *r,Rpc *rpc,session::NetPeerId peer,const MethodSchema &m,const void *value){
+    if(!r->policy.authorize)return m.access==0;
+    r->authorizing=rpc->authorizing=true;
+    bool ok=false;
+    try{ok=r->policy.authorize(r->policy.user,peer,m,value);}
+    catch(...){ok=false;}
+    r->authorizing=rpc->authorizing=false;
+    return ok;
+}
+void reject(Rpc *rpc,RpcEvent &ev,RpcEventKind kind,bool request){
+    if(request){ev.status=rpc_application_error;ev.transport=detail::rpc_reject_typed(rpc,ev.peer,ev.call,ev.method);}
+    ev.kind=kind;ev.data=nullptr;ev.size=0;
+}
+}
 net::NetResult typed_poll(TypedMethods *r,Rpc *rpc,uint64_t now,TypedEvent *out){
-    if(!out)return invalid();
+    if(!out||(r&&r->authorizing)||(rpc&&rpc->authorizing))return invalid();
     *out={};if(!bound(r,rpc))return invalid();
     auto result=rpc_poll(rpc,now,&out->transport);if(result.status!=net::net_ok)return result;
     auto &ev=out->transport;const bool request=ev.kind==rpc_request,response=ev.kind==rpc_response;
     if(!request&&!response)return result;
-    const auto *m=find(r,ev.method);if(!m){ev.kind=rpc_invalid_wire;return result;}
+    const auto *m=find(r,ev.method);
+    if(!m){reject(rpc,ev,rpc_invalid_wire,request);return result;}
     out->method=m->method;
-    if(response&&ev.status!=rpc_success){out->valid=ev.size==0;if(!out->valid)ev.kind=rpc_invalid_wire;return result;}
-    const auto &entry=*(request?m->request:m->response);
-    const bool direction=allowed(m->method->direction,request?rpc->client!=nullptr:rpc->server!=nullptr);
-    if(!direction||!decode(r,*m,entry,ev)){
-        if(request)ev.transport=rpc_reply(rpc,ev.peer,ev.call,rpc_application_error,nullptr,0);
-        ev.kind=rpc_invalid_wire;ev.data=nullptr;ev.size=0;return result;
+    if(!allowed(m->method->direction,request?rpc->client!=nullptr:rpc->server!=nullptr)){
+        reject(rpc,ev,rpc_invalid_wire,request);return result;
     }
-    out->valid=true;out->value=entry.binding.schema->storage.size?r->native:nullptr;return result;
+    if(response&&ev.status!=rpc_success){
+        if(ev.size)reject(rpc,ev,rpc_invalid_wire,false);
+        else{out->valid=true;ev.data=nullptr;}
+        return result;
+    }
+    const auto &entry=*(request?m->request:m->response);
+    if(!decode(r,*m,entry,ev)){reject(rpc,ev,rpc_invalid_wire,request);return result;}
+    const void *value=entry.binding.schema->storage.size?r->native:nullptr;
+    if(request){
+        if(!authorize(r,rpc,ev.peer,*m->method,value)){
+            reject(rpc,ev,rpc_denied,true);return result;
+        }
+        if(!detail::rpc_admit_typed(rpc,ev.peer,ev.call,ev.method)){
+            reject(rpc,ev,rpc_invalid_wire,true);return result;
+        }
+    }
+    out->valid=true;out->value=value;out->endpoint=request?rpc:nullptr;return result;
 }
 net::NetResult typed_reply(TypedMethods *r,Rpc *rpc,const TypedEvent &event,RpcStatus status,const void *response){
-    if(!bound(r,rpc)||!event.valid||event.transport.kind!=rpc_request)return invalid();
+    if(!bound(r,rpc)||!event.valid||event.endpoint!=rpc||event.transport.kind!=rpc_request)return invalid();
     const auto *m=find(r,event.transport.method);if(!m||event.method!=m->method||!allowed(m->method->direction,rpc->client!=nullptr))return invalid();
-    if(status!=rpc_success){if(response)return invalid();return rpc_reply(rpc,event.transport.peer,event.transport.call,status,nullptr,0);}
+    if(status!=rpc_success){if(response)return invalid();return detail::rpc_reply_typed(rpc,event.transport.peer,event.transport.call,event.transport.method,status,nullptr,0);}
     size_t n{};if(!encode(r,*m,*m->response,response,&n))return invalid();
-    return rpc_reply(rpc,event.transport.peer,event.transport.call,status,r->wire,n);
+    return detail::rpc_reply_typed(rpc,event.transport.peer,event.transport.call,event.transport.method,status,r->wire,n);
 }
 } // namespace veingine::rpc

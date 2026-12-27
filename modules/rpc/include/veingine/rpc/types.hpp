@@ -14,7 +14,7 @@ enum RpcStatus : uint32_t {
 enum RpcEventKind : uint8_t {
     rpc_none, rpc_session_event, rpc_request, rpc_response, rpc_timeout,
     rpc_cancelled, rpc_disconnected, rpc_unknown_method, rpc_overloaded,
-    rpc_invalid_wire, rpc_orphan_response
+    rpc_invalid_wire, rpc_orphan_response, rpc_denied
 };
 
 struct RpcEvent {
