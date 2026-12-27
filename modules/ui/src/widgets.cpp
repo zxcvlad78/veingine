@@ -97,7 +97,7 @@ UiStatus ui_text_focus(UiContext *c,UiId id,bool move_to_end){
     if(c->focus!=id||move_to_end){c->focus=id;c->edit={};c->active=0;}
     return UI_OK;
 }
-static UiEditResult edit_text(UiContext *c,UiId id,UiRect r,const UiFont &font,char *buffer,size_t cap,size_t *length){
+static UiEditResult edit_text(UiContext *c,UiId id,UiRect r,const UiFont &font,char *buffer,size_t cap,size_t *length,UiTextHistory *history){
     UiEditResult result{};
     if(!detail::active_frame(c))return result;
     if(!detail::text_buffer_length(buffer,cap,length)||!detail::font_metrics_valid(font)){
@@ -114,17 +114,25 @@ static UiEditResult edit_text(UiContext *c,UiId id,UiRect r,const UiFont &font,c
     UiInput in=c->input;
     // A simultaneous pointer press outside the old field must not grant its
     // clipboard action before the actual target has been routed.
-    if(in.left_pressed&&!pressed)in.keys_pressed&=~(UI_COPY|UI_CUT|UI_PASTE);
+    if(in.left_pressed&&!pressed&&(in.keys_pressed&(UI_COPY|UI_CUT|UI_PASTE|UI_UNDO|UI_REDO))){
+        in.keys_pressed&=UI_SHIFT;in.text=nullptr;in.text_bytes=0;
+    }
     if(!detail::text_edit(c->edit,inset(r,s.padding),font,1,fmaxf(1,s.border_width),buffer,cap,in,
-         focused,same,pressed,c->active==id&&(c->input.left_down||c->input.left_released),length,&result))
+         focused,same,pressed,c->active==id&&(c->input.left_down||c->input.left_released),length,&result,history))
         detail::fail(c,UI_INVALID);
     return result;
 }
 UiEditResult ui_text_input_update(UiContext *c,UiId id,UiRect r,const UiFont &font,char *buffer,size_t cap){
-    size_t length{};return edit_text(c,id,r,font,buffer,cap,&length);
+    return ui_text_input_update(c,id,r,font,buffer,cap,nullptr);
+}
+UiEditResult ui_text_input_update(UiContext *c,UiId id,UiRect r,const UiFont &font,char *buffer,size_t cap,UiTextHistory *history){
+    size_t length{};return edit_text(c,id,r,font,buffer,cap,&length,history);
 }
 UiEditResult ui_text_input(UiContext *c,UiId id,UiRect r,const UiFont &font,char *buffer,size_t cap){
-    size_t length{};auto result=edit_text(c,id,r,font,buffer,cap,&length);
+    return ui_text_input(c,id,r,font,buffer,cap,nullptr);
+}
+UiEditResult ui_text_input(UiContext *c,UiId id,UiRect r,const UiFont &font,char *buffer,size_t cap,UiTextHistory *history){
+    size_t length{};auto result=edit_text(c,id,r,font,buffer,cap,&length,history);
     if(!detail::active_frame(c))return result;
     const auto &s=c->config.style;
     ui_fill(c,r,result.focused?s.active:detail::control_color(c,id));

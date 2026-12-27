@@ -24,3 +24,16 @@ The local console registry is destroyed before schema leases or the configuratio
 The VM has no network, OS, file or authoritative world natives. Local command
 registration is not network RPC registration. The restriction is not an OS
 sandbox and custom scripts are trusted local content, not remotely supplied code.
+
+## Local line editing
+
+The optional authored `console.edit_history={records=64,bytes=16384}`
+reserves a bounded text-delta history independently of the submitted command
+history. Omit the table to disable edit undo/redo. Records range from 1 to 1024
+and bytes from 1 to 1 MiB; these are admission limits, not implicit defaults.
+Ctrl/Cmd+Z undoes a local text edit; Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y redoes it.
+Tab completion and Up/Down command-history replacement clear the edit stack.
+Submission also clears it: undo cannot rerun, undo or replay commands, Lua,
+save actions or network messages. Keyboard editing stays local to the focused
+console and never grants authority in the simulation. The text history does
+not go into saves or replication.

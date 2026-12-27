@@ -255,6 +255,10 @@
   deletion, one SDL keyboard event adapter for demo/Viewer/menu/console/
   inventory, exact immediate/ECS/installed-SDK tests and actual SDL GL.
   Token policy explicitly not Unicode language-aware segmentation or IME.
+- [x] UI text editing: bounded optional shared UTF-8 undo/redo deltas,
+  exact selection/replay and circular eviction, immediate/ECS focus,
+  SDL shortcuts, installed SDK and actual demo/Veinbash console;
+  command submit/completion/history invalidates local edit stack.
 - [ ] UI: improve retained layout, focus, editing, sliders, popup, drag/drop,
   keyboard/accessibility, shaping, themes and usability; editor features
   explicitly deferred until stable engine APIs.

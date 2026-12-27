@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V274 — sparse/dense audio voice slot index (28.12.2026). Ранее записанные
+Текущий проверенный срез: V275 — bounded UI text undo/redo (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -31,6 +31,59 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 28 декабря — V275: общая ограниченная история редактирования UI
+
+- Explicit `UiTextHistory` reserve (one allocation) with caller-defined
+  record/byte budgets: circular removed/inserted UTF-8 deltas, old/new
+  caret and selection; no second authoritatively stored text. Oldest
+  records evicted without memmoving history; real edits that do not fit
+  clear history (Budget) but still edit the buffer. No implicit memory
+  for callers that don't opt in, no per-edit allocation. The shared
+  text_edit reducer supports both immediate overloads and ECS TextField
+  borrowing a history (source-compatible aggregates, native rebuild).
+- Replay validates exact affected bytes/bounds, restores geometry and
+  updates text before reveal. Explicit reset/rebind contract plus current
+  pointer/capacity/length and shared text fingerprint guard accidental
+  external edits; no hash on idle/draw or disabled history. One pre/post
+  fingerprint per actual input even when several mutations are recorded.
+  Undo/redo don't replay clipboard callbacks, other keyboard events, raw
+  text or submission; identical replacement/empty/failed edit doesn't
+  add a record or clear redo. Ambiguous history/clipboard and outside
+  pointer old-focus shortcuts suppressed. Ctrl/Cmd+Z, Shift+Z and Y
+  through shared SDL bridge, no repeat for these actions. History is
+  native owner-thread data, not saved/replicated; not for password fields.
+- Native test: 3000 actual random ring edit/replay operations against
+  independent full-snapshot oracle, exact selection/caret and received
+  UTF-8 deltas, wrapped four-byte scalar, record and byte eviction,
+  stale external edits/rebind, no-op redo preservation, multi-action
+  frame, copy/cut/paste failure and replay, independent immediate/ECS
+  fields and Tab/disabled/pointer routes. Linux linker wrap verified one
+  malloc-equivalent reserve, zero observed malloc/calloc/realloc during
+  3000 operations. Config validates optional authored history budgets
+  including absence and malformed/out-of-range fields.
+- Opt-in actual same-build 5 paired Release samples, 1000 input frames
+  (delete and insert same byte), median history off→on:
+  32B text .944→1.019ms, 1024B 25.521→27.714ms,
+  8192B 207.383→226.253ms; exact same final text digests, explicit
+  128 records and 4096B delta arena reserve=14,424B on 64-bit.
+  This is overhead of optional editing history, not overall UI FPS.
+- Actual UI demo enables history; actual Veinbash console opts in via
+  `console.edit_history={records=64,bytes=16384}`, independent from command
+  history. Omission disables; bounds parsed from data. Completion,
+  Up/Down replacement and successful submit clear it. Real SDL Ctrl+Z
+  and redo verified exact text/no command output/dispatch; after submit
+  undo cannot revive executed line. No new Lua/network authority.
+- Root Werror incremental 139+100+27 + final test wrapper; CPU 259/259
+  (48.39s), additional runtime/startup assets2/2 (0.29s), real SDL/Mesa GL
+  14/14 (136.15s) including UI demo/kerning, actual console/debug/typed
+  schema rejection and gameplay. Actual packed runtime1/1 (81.80s). Installed SDK inner12/12;
+  standalone UI10/10 and final focused ASan/UBSan10/10 (0.65s),
+  additional final wrapper fixture rerun1/1. Leak detector disabled;
+  no owner GPU/device validation, native Windows/macOS or WAN claim.
+  Only selected tests of397, not complete release readiness. Stable user
+  build assets/binaries untouched; new authored source config requires
+  current source build. Next: measured mixed sparse ECS membership scans.
 
 ### 28 декабря — V274: компактный индекс активных аудиоголосов
 

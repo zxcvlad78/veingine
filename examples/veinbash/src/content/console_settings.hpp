@@ -13,5 +13,6 @@ struct ConsoleSettings {
     uint32_t line_bytes,history_entries,scrollback_rows,commands,fields;
     uint32_t lua_memory_kib,lua_source_bytes,lua_instructions,lua_references,schema_source_bytes;
     uint32_t height_percent,padding,gap,row_height,input_height,font_size,field_padding,field_border;
+    uint32_t edit_history_records{},edit_history_bytes{}; // optional local line-edit undo, not command history
 };
 }

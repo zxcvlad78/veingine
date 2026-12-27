@@ -30,7 +30,9 @@ enum UiKey : uint32_t {
     UI_COPY = 1u << 14,
     UI_CUT = 1u << 15,
     UI_PASTE = 1u << 16,
-    UI_WORD = 1u << 17 // held word modifier for left/right/backspace/delete
+    UI_WORD = 1u << 17, // held word modifier for left/right/backspace/delete
+    UI_UNDO = 1u << 18,
+    UI_REDO = 1u << 19
 };
 // Caller-owned clipboard adapter, invoked only for an explicit focused
 // text edit action. A successful read borrows disjoint bytes until release;

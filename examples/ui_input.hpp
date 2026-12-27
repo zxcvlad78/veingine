@@ -32,7 +32,7 @@ inline ui::UiInput ui_cancel(UiEventState &state) {
 // which actions it routes; console completion/history keep their own policy.
 inline bool ui_keyboard(ui::UiInput &in,const SDL_KeyboardEvent &event,uint32_t allowed=UINT32_MAX,
                         bool clipboard=true) {
-    if(clipboard&&ui_clipboard_shortcut(in,event)){
+    if(clipboard&&ui_text_shortcut(in,event,allowed)){
         if(event.mod&SDL_KMOD_SHIFT)in.keys_pressed|=ui::UI_SHIFT;
         return true;
     }

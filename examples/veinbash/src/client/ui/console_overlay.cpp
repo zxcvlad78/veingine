@@ -25,6 +25,7 @@ struct ConsoleOverlay {
     ui::UiTree *tree{};
     ui::UiComponents ids{};
     ui::UiContext *edit{}; // borrowed HUD context
+    ui::UiTextHistory *edit_history{}; // local line editing only
     ui::UiStyle style{},previous_style{};
     ecs::EcsEntity popup{},field{},*rows{};
     SDL_Scancode toggle{};
@@ -114,12 +115,13 @@ bool edit(Client &c,ConsoleOverlay &o,const ui::UiInput &in){
     const auto *r=field_rect(o);
     if(!r||!r->visible||ui::ui_begin(o.edit,{0,0,float(o.width),float(o.height)},in)!=ui::UI_OK)return false;
     const auto result=ui::ui_text_input_update(o.edit,ui::ui_id("console.input"),r->rect,c.font.font,
-        console_model_line(o.model),console_model_line_capacity(o.model));
+        console_model_line(o.model),console_model_line_capacity(o.model),o.edit_history);
     if(ui::ui_end(o.edit)!=ui::UI_OK)return false;
     if(result.changed)console_model_changed(o.model);
     if(result.submitted){
         o.scroll=0;
         if(!console_model_submit(o.model))return false;
+        ui::ui_text_history_reset(o.edit_history); // never undo a submitted command
         if(o.debug_requested){
             o.debug_requested=false;
             return switch_debug(c,o);
@@ -146,8 +148,9 @@ bool route_event(Client &c,ConsoleOverlay &o,const SDL_Event &e,bool *consumed){
         if(active&&in.wheel_y<0&&o.scroll)--o.scroll;
     }else if(e.type==SDL_EVENT_KEY_DOWN){
         o.suppress_toggle_text=false;
+        const uint32_t local_history=o.edit_history?uint32_t(ui::UI_UNDO|ui::UI_REDO):0;
         ui_keyboard(in,e.key,ui::UI_LEFT|ui::UI_RIGHT|ui::UI_HOME|ui::UI_END|
-                    ui::UI_BACKSPACE|ui::UI_DELETE|ui::UI_ENTER|ui::UI_ESCAPE);
+                    ui::UI_BACKSPACE|ui::UI_DELETE|ui::UI_ENTER|ui::UI_ESCAPE|local_history);
     }else if(e.type==SDL_EVENT_TEXT_INPUT){
         if(!e.text.text)return true;
         if(o.suppress_toggle_text&&strcmp(e.text.text,"`")==0){o.suppress_toggle_text=false;return true;}
@@ -182,7 +185,7 @@ bool route_event(Client &c,ConsoleOverlay &o,const SDL_Event &e,bool *consumed){
         if(e.key.scancode==SDL_SCANCODE_TAB)changed=console_model_complete(o.model);
         else if(e.key.scancode==SDL_SCANCODE_UP||e.key.scancode==SDL_SCANCODE_DOWN)
             changed=console_model_history(o.model,e.key.scancode==SDL_SCANCODE_UP);
-        if(changed)return reset_edit(o,true);
+        if(changed){ui::ui_text_history_reset(o.edit_history);return reset_edit(o,true);}
         if(e.key.scancode==SDL_SCANCODE_TAB||e.key.scancode==SDL_SCANCODE_UP||e.key.scancode==SDL_SCANCODE_DOWN)return true;
     }
     if(route.keyboard_target!=o.field){in.keys_pressed=0;in.text=nullptr;in.text_bytes=0;}
@@ -200,6 +203,7 @@ bool console_overlay_create(Client &c){
     o->toggle=SDL_GetScancodeFromName(s.input);
     if(o->toggle==SDL_SCANCODE_UNKNOWN||o->toggle==SDL_SCANCODE_ESCAPE){status(c,"Invalid console toggle");return false;}
     o->model=console_model_create(s,probe,&c);if(!o->model)return false;
+    if(s.edit_history_records){o->edit_history=ui::ui_text_history_create(s.edit_history_records,s.edit_history_bytes);if(!o->edit_history)return false;}
     if(!console_assets_register(c.assets,o->model)){status(c,"Console custom command rejected");return false;}
     if(c.save_directory&&c.authority_fingerprint&&
        (!console_model_register_local(o->model,"save","Create a local save; slot=name",client_save_named,&c,&save_slot_schema)||
@@ -245,6 +249,7 @@ void console_overlay_destroy(Client &c){
     auto *o=c.console;if(!o)return;
     if(popup(*o)&&popup(*o)->open)SDL_StopTextInput(c.window.handle);
     debug_panel_destroy(o->debug);ui::ui_tree_destroy(o->tree);ecs::ecs_destroy(o->world);console_model_destroy(o->model);
+    ui::ui_text_history_destroy(o->edit_history);
     free(o->rows);free(o);c.console=nullptr;
 }
 bool console_overlay_open(const Client &c){return c.console&&popup(*c.console)&&popup(*c.console)->open;}
@@ -300,7 +305,7 @@ bool console_overlay_draw(Client &c){
     if(ui::ui_tree_draw(o.tree,c.hud)!=ui::TREE_OK)return false;
     if(!active)return true;
     const auto *r=field_rect(o);if(!r||!r->visible)return false;
-    ui::ui_text_input(c.hud,ui::ui_id("console.input"),r->rect,c.font.font,console_model_line(o.model),console_model_line_capacity(o.model));
+    ui::ui_text_input(c.hud,ui::ui_id("console.input"),r->rect,c.font.font,console_model_line(o.model),console_model_line_capacity(o.model),o.edit_history);
     return true;
 }
 bool console_overlay_save_smoke(Client &c){
@@ -354,6 +359,13 @@ bool console_overlay_smoke(Client &c,const char *capture_path,bool debug_capture
     auto line=[&](const char *value){return text(value)&&key(SDL_SCANCODE_RETURN);};
     auto output=[&](const char *value){const auto *row=console_model_row(o.model,0);return row&&!strcmp(row,value);};
     if(!key(o.toggle)||!console_overlay_open(c)||!SDL_TextInputActive(c.window.handle)||!text("`")||*console_model_line(o.model))return false;
+    if(o.edit_history){
+        const auto rows=console_model_rows(o.model);
+        if(!text("undo fixture")||!key(SDL_SCANCODE_Z,SDL_KMOD_CTRL)||*console_model_line(o.model)||
+           !key(SDL_SCANCODE_Z,SDL_Keymod(SDL_KMOD_CTRL|SDL_KMOD_SHIFT))||strcmp(console_model_line(o.model),"undo fixture")||
+           !key(SDL_SCANCODE_Z,SDL_KMOD_CTRL)||*console_model_line(o.model)||console_model_rows(o.model)!=rows)return false;
+        puts("Console: local text undo/redo, no command dispatch PASS");
+    }
     if(!text("ec")||!key(SDL_SCANCODE_TAB)||strcmp(console_model_line(o.model),"echo ")||
        !text("te")||!key(SDL_SCANCODE_TAB)||strcmp(console_model_line(o.model),"echo text=")||
        !line("sample")||!output("sample")||!key(SDL_SCANCODE_UP)||strcmp(console_model_line(o.model),"echo text=sample")||
@@ -363,6 +375,7 @@ bool console_overlay_smoke(Client &c,const char *capture_path,bool debug_capture
        !text(" discard")||!key(SDL_SCANCODE_BACKSPACE,SDL_KMOD_CTRL)||!key(SDL_SCANCODE_BACKSPACE)||
        strcmp(console_model_line(o.model),"echo text=sample")||!key(SDL_SCANCODE_KP_ENTER)||!output("sample"))return false;
     puts("Console: shared SDL Ctrl+word selection/deletion and keypad Enter PASS");
+    if(o.edit_history&&(!key(SDL_SCANCODE_Z,SDL_KMOD_CTRL)||*console_model_line(o.model)||!output("sample")))return false;
     if(!line("lua code=\"console_print(42)\"")||!output("42"))return false;
     if(!line("about")||!output("VEINBASH | Reach of the Fallen"))return false;
     if(!text("insp")||!key(SDL_SCANCODE_TAB)||strcmp(console_model_line(o.model),"inspect ")||

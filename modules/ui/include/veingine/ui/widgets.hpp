@@ -18,6 +18,8 @@ UiStatus ui_text_focus(UiContext *,UiId,bool move_to_end=false);
 // Identical editing semantics to ui_text_input, without draw commands.
 // Call once in an open input frame with already-routed UiInput.
 UiEditResult ui_text_input_update(UiContext *,UiId,UiRect,const UiFont &,char *,size_t);
+UiEditResult ui_text_input_update(UiContext *,UiId,UiRect,const UiFont &,char *,size_t,UiTextHistory *);
 // Caller-owned null-terminated UTF-8; cursor movement/editing at UTF-8 scalar boundaries.
 UiEditResult ui_text_input(UiContext *, UiId, UiRect, const UiFont &, char *buffer, size_t capacity);
+UiEditResult ui_text_input(UiContext *,UiId,UiRect,const UiFont &,char *,size_t,UiTextHistory *);
 } // namespace veingine::ui

@@ -39,6 +39,7 @@ int main(int argc,char **argv){
     const auto *c=static_cast<const v::ClientConfig *>(a::asset_get(server,handle,type));
     check(c&&c->color_count&&c->local_player_id[0]&&c->hud_art.columns>0,"validated dynamic definitions");
     check(c->menu.background[0],"authored menu background asset path");
+    check(c->console.edit_history_records&&c->console.edit_history_bytes,"authored optional console edit history budget");
     check(c->hud_presentation.present&&c->hud_presentation.command_max_px>=c->hud_presentation.command_label_min_px&&
         c->frame_hz==60&&c->background_frame_hz==20,"shipped adaptive HUD and unchanged frame caps");
     check(c->hud_art.top_resource_count&&c->hud_art.top_resources&&c->hud_art.top_resources[0].key[0],"authored top resource pins");
@@ -286,6 +287,28 @@ conf.hud_presentation={command_width_percent=28,command_max_px=64,command_column
             check(profile&&profile->hud_presentation.present&&profile->hud_presentation.command_columns==8&&profile->hud_height==192,"adaptive profile parsed");
         }else check(info.state==a::ASSET_FAILED,"invalid HUD presentation refused");
         check(a::asset_release(server,handle)==a::ASSET_OK,"HUD fixture release");
+    }
+    const char *edit_history_variants[]{
+        "client_config(conf)",
+        "conf.console.edit_history={records=32,bytes=8192}; client_config(conf)",
+        "conf.console.edit_history=true; client_config(conf)",
+        "conf.console.edit_history={records=0,bytes=8192}; client_config(conf)",
+        "conf.console.edit_history={records=32}; client_config(conf)",
+        "conf.console.edit_history={records=1025,bytes=8192}; client_config(conf)",
+        "conf.console.edit_history={records=32,bytes=1048577}; client_config(conf)",
+        "conf.console.edit_history={records=32,bytes=8192,extra=1}; client_config(conf)"
+    };
+    for(uint32_t i=0;i<sizeof(edit_history_variants)/sizeof(*edit_history_variants);++i){
+        const int n=snprintf(source,sizeof(source),"%s%s",prefix,edit_history_variants[i]);
+        check(n>0&&size_t(n)<sizeof(source),"edit history fixture source");
+        check(a::asset_request_memory(server,type,"edit_history.lua",i,source,size_t(n),&handle)==a::ASSET_OK&&
+              veinbash_test::wait_asset(server,handle,&info,5000),"edit history asset completion");
+        if(i<2){
+            const auto *profile=static_cast<const v::ClientConfig *>(a::asset_get(server,handle,type));
+            check(profile&&profile->console.edit_history_records==(i?32u:0u)&&
+                  profile->console.edit_history_bytes==(i?8192u:0u),"optional or exact authored edit history budget");
+        }else check(info.state==a::ASSET_FAILED,"invalid edit history budget rejected");
+        check(a::asset_release(server,handle)==a::ASSET_OK,"edit history fixture release");
     }
     const char *variants[]{"conf.menu.background='custom/menu.tex'; conf.menu.settings_help={foreground='A\\nB',background='C',volume='D',fullscreen='E',delay_ms=123,font=18,padding=7,border=2,spacing=3}; conf.hud_art.top_resources={'test_b','test_a'}; conf.frame_hz=30; conf.actions[1],conf.actions[2]=conf.actions[2],conf.actions[1]; conf.actions[2].label='Advance'; client_config(conf)","table.remove(conf.actions,10); client_config(conf)","table.remove(conf.actions,#conf.actions); client_config(conf)","conf.tick_hz=60; client_config(conf)",
         "conf.group_input={'1','1'}; client_config(conf)","conf.group_double_click_ms=0; client_config(conf)","conf.fog_memory_darkness=1.1; client_config(conf)","conf.fog_budget_mib=8; client_config(conf)","conf.frame_hz=61; client_config(conf)","conf.console=nil; client_config(conf)","conf.console.line_bytes=4097; client_config(conf)","conf.console.local_eval=1; client_config(conf)","conf.console.debug.labels[11]=nil; client_config(conf)","conf.console.debug.refresh_ms=0; client_config(conf)","conf.console.custom={{key='a',help='x',source='x.lua'},{key='a',help='y',source='y.lua'}}; client_config(conf)","conf.console.custom={{key='x',help='bad',source='../x.lua'}}; client_config(conf)","conf.console.schema_source_bytes=0; client_config(conf)","conf.console.custom={{key='x',help='bad',source='x.lua',schema='../x.txt'}}; client_config(conf)","conf.console.custom={{key='x',help='bad',source='x.lua',schema=true}}; client_config(conf)","conf.console.enabled=false; conf.console.local_eval=true; client_config(conf)","conf.frame_hz=0; client_config(conf)","conf.background_frame_hz=61; client_config(conf)",

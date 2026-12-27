@@ -113,7 +113,7 @@ bool slider_style_valid(const SliderStyle &);
 bool slider_input(UiTree *,Record &,const UiInput &,bool pointer);
 bool slider_draw(const UiTree *,const Record &,UiContext *);
 bool text_field_valid(const UiTree *,const Record &,float *scale=nullptr,size_t *length=nullptr);
-bool text_field_input(UiTree *,Record &,const UiInput &,bool already_focused,bool pointer,bool keyboard,UiClipboardResult *);
+bool text_field_input(UiTree *,Record &,const UiInput &,bool already_focused,bool pointer,bool keyboard,UiClipboardResult *,UiHistoryResult *);
 bool text_field_draw(const UiTree *,const Record &,UiContext *);
 } // namespace tree_detail
 } // namespace veingine::ui

@@ -138,6 +138,7 @@ struct Popup {
 struct TextField {
     char *bytes{};size_t capacity{};UiTextEditState edit{};
     bool changed{},submitted{};
+    UiTextHistory *history{}; // optional borrow, one live editor per history
 };
 // Optional per-node colors and positive caret width in logical pixels.
 // BackgroundColor/BorderColor/TextColor and Node padding/borders remain shared.

@@ -397,7 +397,7 @@ int parse(lua_State *l) {
     lua_read::field(l,1,"console");require(l,lua_istable(l,-1),"console configuration");
     const int console=lua_gettop(l);
     lua_read::keys(l,console,{"enabled","local_eval","input","title","hint","prompt","panel_alpha","line_bytes","history_entries","scrollback_rows","commands","fields",
-        "lua_memory_kib","lua_source_bytes","lua_instructions","lua_references","schema_source_bytes","custom","height_percent","padding","gap","row_height","input_height","font_size","field_padding","field_border","debug"});
+        "lua_memory_kib","lua_source_bytes","lua_instructions","lua_references","schema_source_bytes","custom","height_percent","padding","gap","row_height","input_height","font_size","field_padding","field_border","debug","edit_history"});
     auto &con=c.console;
     string(l,console,"input",con.input,sizeof(con.input));string(l,console,"title",con.title,sizeof(con.title));string(l,console,"hint",con.hint,sizeof(con.hint));string(l,console,"prompt",con.prompt,sizeof(con.prompt));
     con.panel_alpha=lua_read::real(l,console,"panel_alpha",0.5f,1.f);
@@ -409,6 +409,15 @@ int parse(lua_State *l) {
     CON(lua_memory_kib,128,8192);CON(lua_source_bytes,64,4096);CON(lua_instructions,1000,1000000);CON(lua_references,1,128);CON(schema_source_bytes,64,1024*1024);
     CON(height_percent,30,90);CON(padding,0,40);CON(gap,0,16);CON(row_height,16,40);CON(input_height,24,64);CON(font_size,12,24);CON(field_padding,0,12);CON(field_border,1,4);
 #undef CON
+    lua_read::field(l,console,"edit_history");
+    if(!lua_isnil(l,-1)){
+        require(l,lua_istable(l,-1),"console edit history table");
+        const int history=lua_gettop(l);
+        lua_read::keys(l,history,{"records","bytes"});
+        con.edit_history_records=integer(l,history,"records",1,1024);
+        con.edit_history_bytes=integer(l,history,"bytes",1,1024*1024);
+    }
+    lua_pop(l,1);
     require(l,con.row_height>=con.font_size&&con.input_height>=con.font_size+2*con.field_padding&&
               2*con.padding+con.input_height+2*con.row_height+3*con.gap<640*con.height_percent/100,
               "console layout too small");

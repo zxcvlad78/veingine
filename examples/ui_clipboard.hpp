@@ -27,7 +27,7 @@ inline constexpr ui::UiClipboard adapter{nullptr,write,read,release};
 }
 // No OS clipboard access here. The focused text reducer is the only caller
 // of the adapter, after routing an explicit non-repeating shortcut.
-inline bool ui_clipboard_shortcut(ui::UiInput &in,const SDL_KeyboardEvent &event) {
+inline bool ui_text_shortcut(ui::UiInput &in,const SDL_KeyboardEvent &event,uint32_t allowed) {
     if(event.repeat||!(event.mod&(SDL_KMOD_CTRL|SDL_KMOD_GUI))||(event.mod&SDL_KMOD_ALT))
         return false;
     const auto code=event.scancode==SDL_SCANCODE_UNKNOWN?SDL_GetScancodeFromKey(event.key,nullptr):event.scancode;
@@ -37,10 +37,13 @@ inline bool ui_clipboard_shortcut(ui::UiInput &in,const SDL_KeyboardEvent &event
         case SDL_SCANCODE_C:key=ui::UI_COPY;break;
         case SDL_SCANCODE_X:key=ui::UI_CUT;break;
         case SDL_SCANCODE_V:key=ui::UI_PASTE;break;
+        case SDL_SCANCODE_Z:key=(event.mod&SDL_KMOD_SHIFT)?ui::UI_REDO:ui::UI_UNDO;break;
+        case SDL_SCANCODE_Y:key=ui::UI_REDO;break;
         default:return false;
     }
+    if((key&(ui::UI_UNDO|ui::UI_REDO))&&!(allowed&key))return false;
     in.keys_pressed|=key;
-    if(key!=ui::UI_SELECT_ALL)in.clipboard=&clipboard_detail::adapter;
+    if(key&(ui::UI_COPY|ui::UI_CUT|ui::UI_PASTE))in.clipboard=&clipboard_detail::adapter;
     return true;
 }
 }

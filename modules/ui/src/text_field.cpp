@@ -22,19 +22,22 @@ bool text_field_valid(const UiTree *t,const Record &r,float *out_scale,size_t *o
     if(valid&&out_length)*out_length=length;
     return valid;
 }
-bool text_field_input(UiTree *t,Record &r,const UiInput &input,bool already_focused,bool pointer,bool keyboard,UiClipboardResult *clipboard){
+bool text_field_input(UiTree *t,Record &r,const UiInput &input,bool already_focused,bool pointer,bool keyboard,UiClipboardResult *clipboard,UiHistoryResult *history){
     float scale{};size_t length{};if(r.disabled||!text_field_valid(t,r,&scale,&length))return false;
     auto &field=*r.text_field;const auto *skin=style(t,r);
     // Raw keyboard/text is granted at most once by UiTree. Pointer Shift
     // remains meaningful for selection even when Tab consumes keyboard.
     UiInput in=input;
-    if(!keyboard){in.keys_pressed&=UI_SHIFT;in.text=nullptr;in.text_bytes=0;}
+    if(!keyboard||(input.left_pressed&&!pointer&&(in.keys_pressed&(UI_COPY|UI_CUT|UI_PASTE|UI_UNDO|UI_REDO)))){
+        in.keys_pressed&=UI_SHIFT;in.text=nullptr;in.text_bytes=0;
+    }
     UiEditResult result{};
     if(!detail::text_edit(field.edit,r.computed.content,*font(t,r)->font,scale,skin?skin->caret_width:1,
         field.bytes,field.capacity,in,true,already_focused,pointer&&r.interaction->pressed,
-        pointer&&(r.interaction->held||r.interaction->released),&length,&result))return false;
+        pointer&&(r.interaction->held||r.interaction->released),&length,&result,field.history))return false;
     field.changed=result.changed;field.submitted=result.submitted;
     if(clipboard)*clipboard=result.clipboard;
+    if(history)*history=result.history;
     return true;
 }
 bool text_field_draw(const UiTree *t,const Record &r,UiContext *ctx){

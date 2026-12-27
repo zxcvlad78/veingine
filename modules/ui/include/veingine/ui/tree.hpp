@@ -42,6 +42,7 @@ struct UiTreeRoute {
     UiDragEndpoint drag_started{};
     UiDragDrop drop{}; // single completed release; caller revalidates authoritative action
     UiClipboardResult clipboard{}; // focused TextField action only
+    UiHistoryResult history{}; // focused TextField history outcome
 
 };
 // Frontmost visible pickable node wins; popup layers use the same paint order.

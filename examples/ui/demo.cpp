@@ -48,6 +48,7 @@ struct Demo {
     EcsEntity radio_group{},radio_choices[2]{},combo{},combo_popup{},combo_options[3]{};
     char count_text[64]{}, toggle_text[64]{}, exposure_text[64]{}, selected_text[64]{},radio_text[64]{};
     char name[64]="Veinbash";
+    UiTextHistory *name_history{};
     EcsEntity list{},row_nodes[demo_row_pool]{};
     char rows[demo_row_pool][40]{};
 };
@@ -207,7 +208,7 @@ static void construct(Demo &d) {
     Node edit{};edit.height=px(32);edit.flex_shrink=0;edit.padding=all(px(5));edit.border=all(px(1));
     d.name_field=node(d,middle,7,edit);paint(d,d.name_field,d.colors.normal,6,true);
     const TextFont name_font{d.font,17};const TextColor name_color{d.colors.text};
-    const TextField field{d.name,sizeof(d.name)};
+    TextField field{d.name,sizeof(d.name)};field.history=d.name_history;
     const TextFieldStyle field_skin{d.colors.accent,d.colors.text,d.colors.muted,1};
     add(d,d.name_field,d.ids.text_font,&name_font);add(d,d.name_field,d.ids.text_color,&name_color);
     add(d,d.name_field,d.ids.text_field,&field);add(d,d.name_field,d.ids.text_field_style,&field_skin);
@@ -412,6 +413,15 @@ static bool keyboard_adapter_smoke(){
     event.scancode=SDL_SCANCODE_V;
     if(ex::ui_keyboard(in,event,UINT32_MAX,false)||in.keys_pressed||in.clipboard)return false;
     if(!ex::ui_keyboard(in,event)||in.keys_pressed!=UI_PASTE||!in.clipboard)return false;
+    in={};event.scancode=SDL_SCANCODE_Z;event.mod=SDL_KMOD_CTRL;
+    if(!ex::ui_keyboard(in,event)||in.keys_pressed!=UI_UNDO||in.clipboard)return false;
+    in={};event.mod=SDL_Keymod(SDL_KMOD_GUI|SDL_KMOD_SHIFT);
+    if(!ex::ui_keyboard(in,event)||in.keys_pressed!=(UI_REDO|UI_SHIFT)||in.clipboard)return false;
+    in={};event.scancode=SDL_SCANCODE_Y;event.mod=SDL_KMOD_CTRL;
+    if(ex::ui_keyboard(in,event,UI_ENTER)||in.keys_pressed)return false;
+    if(!ex::ui_keyboard(in,event)||in.keys_pressed!=UI_REDO)return false;
+    in={};event.repeat=true;
+    if(ex::ui_keyboard(in,event)||in.keys_pressed)return false;
     in={};event.scancode=SDL_SCANCODE_KP_ENTER;event.mod=SDL_KMOD_NONE;event.repeat=true;
     if(ex::ui_keyboard(in,event)||in.keys_pressed)return false;
     event.repeat=false;
@@ -480,6 +490,8 @@ int main(int argc, char **argv) {
     check(ctx && tree && demo.world && ui_register_components(demo.world, &demo.ids) == ECS_OK &&
               ecs_register(demo.world, {sizeof(Action), alignof(Action), ECS_SPARSE}, &demo.action) == ECS_OK,
           "data registry");
+    demo.name_history=ui_text_history_create(64,sizeof(demo.name)*8);
+    check(demo.name_history,"text history reserve");
     construct(demo);
     if(focus_scroll_smoke){
         // Force overflow in an ordinary panel without changing the normal demo.
@@ -624,6 +636,11 @@ int main(int argc, char **argv) {
             ok=ok&&deliver(text)&&deliver(submit)&&!strcmp(demo.name,"Rune \xD0\x90")&&
                 static_cast<const TextField *>(ecs_get_const(demo.world,demo.name_field,demo.ids.text_field))->submitted;
             if(ok)puts("UI demo: SDL Ctrl+word selection/deletion and keypad Enter PASS");
+            SDL_Event undo{};undo.type=SDL_EVENT_KEY_DOWN;undo.key.scancode=SDL_SCANCODE_Z;undo.key.mod=SDL_KMOD_CTRL;
+            SDL_Event redo=undo;redo.key.mod=SDL_Keymod(SDL_KMOD_CTRL|SDL_KMOD_SHIFT);
+            ok=ok&&deliver(undo)&&!strcmp(demo.name,"Rune ")&&deliver(undo)&&!strcmp(demo.name,"Rune /")&&
+                deliver(redo)&&!strcmp(demo.name,"Rune ")&&deliver(redo)&&!strcmp(demo.name,"Rune \xD0\x90");
+            if(ok)puts("UI demo: actual SDL Ctrl+Z/Ctrl+Shift+Z restored exact UTF-8 edits PASS");
         }
         else if(smoke&&frames==7){
             const auto *n=static_cast<const ComputedNode *>(ecs_get_const(demo.world,demo.radio_choices[1],demo.ids.computed));
@@ -719,6 +736,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "%s\n", error.message);
     ui_tree_destroy(tree);
     ecs_destroy(demo.world);
+    ui_text_history_destroy(demo.name_history);
     ui_destroy(ctx);
     ui_gl_destroy(&render);
     texture_destroy(&font_texture);

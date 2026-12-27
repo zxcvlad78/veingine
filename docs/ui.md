@@ -11,6 +11,38 @@ The UI module owns ECS UI and low-level drawing. Two independent CMake projects:
 - `layout.hpp`: nested horizontal/vertical layouts allocate remaining-space-clamped rectangles with caller spacing, custom placement also possible; scroll region owns no model/state (caller-owned offset and content height); first hovered region takes wheel input. Use scroll clip and local content rect for widgets, custom content. No hidden persistent scene/editor hierarchy.
 - `interaction.hpp`: stable unique nonzero `UiId` from caller (`ui_id` convenience hash seeded by a scope). `ui_control` exposes hovered/pressed/held/released/clicked; custom widgets combine this with draw functions and app state. First eligible overlapping control owns pointer input, held goes outside bounds until release; do not invoke multiple controls with same ID in a frame. `ui_text_selection` returns focused field's byte range (caller owns the clipboard adapter).
 - Clipboard editing is shared by immediate and retained fields. Supply an optional caller-owned `UiClipboard` on `UiInput` and one `UI_COPY`, `UI_CUT`, or `UI_PASTE` event (Ctrl/Cmd+C/X/V). No callback runs without an admitted focused text field and an explicit action. Copy/cut writes exactly the selected UTF-8 bytes; cut changes the buffer only after a successful write. Paste borrows disjoint bytes bounded by field capacity minus terminator, releases once after a successful read (including invalid/empty results), and uses the existing UTF-8/control filtering and whole-scalar insertion. Failed read/write, unavailable provider or empty input preserves the selection and text. A false or throwing read owns its own cleanup; release must be noexcept. Copy/cut of an empty selection and paste into a full unselected field do not access the provider. Multiple clipboard action bits are rejected. Clipboard events cannot also submit the text or insert unrelated raw input. `UiEditResult.clipboard` and `UiTreeRoute.clipboard` expose the outcome; ordinary text edits remain unchanged. The core has no SDL/OS dependency or clipboard state. The SDL example bridge owns the explicit on-demand allocation and release; no clipboard accesses from drawing, networking or scripts.
+- Optional text edit history: explicitly create `UiTextHistory` with a
+  maximum record count and byte budget; attach to the immediate
+  `ui_text_input[_update]` overload or borrow it from one retained
+  `TextField.history`. Destroy after its editor/field is gone, never copy or
+  share an object between live fields. One bounded allocation at create,
+  no allocation during input/undo/redo; records hold only removed/inserted
+  UTF-8 bytes and before/after edit geometry, not a second current text.
+  Oldest records are evicted in a circular byte/record arena; a real edit
+  too large to record still succeeds and clears both stacks (Budget).
+  New mutation discards redo; identical replacement, empty/failed edit
+  and copy do not. Undo restores the previous caret/selection and redo
+  the new one; cursors are revealed by the existing metric-aware scroll.
+  Multiple actual mutations in one input are separate records. The
+  caller must reset history before externally replacing/reusing the
+  mutable buffer. Pointer/capacity changes or a mismatched text
+  fingerprint also invalidate accidental stale history; exact changed
+  bytes and capacity are checked before replay. Fingerprints guard
+  accidental external edits, not cryptographic identity. No callback,
+  raw text insertion or submit is replayed; ambiguous undo/redo/clipboard
+  combinations are refused. UI history outcomes are in
+  `UiEditResult.history` and `UiTreeRoute.history`; `ui_text_history_stats`
+  reports undo/redo counts, delta bytes and explicitly reserved bytes.
+  Objects are owner-thread only, never persisted/network-serialized. Do
+  not attach history to sensitive/password fields; reset is logical,
+  not secure memory erasure. Existing callers without a history keep
+  their current storage and semantics, with no history allocation/hash.
+  Shared SDL adapter maps Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z and Ctrl/Cmd+Y to
+  one focused history action (no repeat/Alt); caller's allowed mask
+  governs availability. Actual demo and Veinbash console opt in; the
+  latter uses independent authored `console.edit_history={records,bytes}`
+  and clears the local edit history on submission, external completion
+  or command-history navigation, never dispatching a command on replay.
 - `widgets.hpp`: panel, label, release-to-activate button, checkbox, clamped drag slider, single-line UTF-8 text field: mouse caret/drag selection, left/right/home/end, shift, select-all, backspace/delete, overflow-safe insertion of complete UTF-8 scalars, enter/escape, horizontal caret scrolling, focus cleared on outside click/omitted widget. Input and editable storage explicitly owned by app. Supply `UI_WORD` with left/right/backspace/delete for token navigation/deletion (SDL adapter: Ctrl, including Ctrl+Shift to extend selection). Left skips preceding whitespace then the preceding token run; right consumes the current run then subsequent whitespace. Unicode White_Space separates tokens, ASCII letters/digits/underscore and other non-ASCII non-whitespace scalars are identifier runs, ASCII punctuation forms a separate run. Existing selection collapses on unshifted movement, and deletion removes an existing selection first. No language-sensitive word or extended grapheme segmentation. One shared SDL keyboard mapping for the UI examples/viewer and Veinbash menu, console and inventory quantity field preserves caller-specific action routing; repeat navigation/deletion is accepted, repeated Enter/Space activation or clipboard shortcuts are not. No SDL dependency in the core.
 - `font.hpp`: accepts caller-defined sorted immutable glyph metadata and texture; optional atlas builder uses FreeType from selected font path and sorted disjoint Unicode ranges, explicit dimensions/glyph budget/fallback. One byte of coverage per texel (mask8), sampled as white RGB + coverage alpha with reserved opaque texel (0,0). Upload via graphics TextureFormat::mask8; no redundant RGB storage, identical compositing. Set texture after upload and `white_texture` to same atlas, `white_uv` to `{.5f/width,.5f/height}` to merge solids and text. `ui_font_release_pixels` after upload retains glyph and pair metrics, `ui_font_destroy` releases remaining data. UTF-8 decoder rejects overlong/surrogate/invalid sequences; scalar navigation, not full grapheme segmentation. Current layout is simple left-to-right glyph advances with optional native horizontal kerning; no full shaping/bidi/IME preedit. Clients can supply their own glyph and pair metadata. Glyphs missing from configured ranges fall back explicitly. No runtime font rasterization per frame.
 

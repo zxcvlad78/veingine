@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include "text_history.hpp"
 #include <math.h>
 #include <string.h>
 namespace veingine::ui {
@@ -86,54 +87,66 @@ static size_t mouse_cursor(const UiFont &font, const char *buffer, size_t length
     }
     return length;
 }
-static bool erase_selection(UiTextEditState &state, char *buffer, size_t &length) {
-    size_t from = state.cursor < state.anchor ? state.cursor : state.anchor,
-           to = state.cursor > state.anchor ? state.cursor : state.anchor;
-    if (from == to)
-        return false;
-    memmove(buffer + from, buffer + to, length - to + 1);
-    length -= to - from;
-    state.cursor = state.anchor = from;
+static bool erase_selection(UiTextEditState &state,char *buffer,size_t cap,size_t &length,
+                            detail::HistoryBatch &batch,const UiTextEditState &before,UiHistoryResult &history_result) {
+    const size_t from=state.cursor<state.anchor?state.cursor:state.anchor,
+                 to=state.cursor>state.anchor?state.cursor:state.anchor;
+    if(from==to)return false;
+    const auto recorded=batch.history?detail::history_begin(batch,buffer,cap,length,from,to-from,0,before):UiHistoryResult::None;
+    memmove(buffer+from,buffer+to,length-to+1);
+    length-=to-from;state.cursor=state.anchor=from;
+    if(recorded==UiHistoryResult::Recorded)detail::history_end(batch,recorded,buffer,state);
+    if(recorded!=UiHistoryResult::None)history_result=recorded;
     return true;
 }
-bool insert_text(UiTextEditState &state,char *buffer,size_t cap,size_t &length,const char *text,size_t bytes) {
-    // A paste may contain many UTF-8 scalars. Count the accepted prefix
-    // first, then move the trailing text once instead of once per scalar.
-    const size_t selected = state.anchor > state.cursor ? state.anchor - state.cursor : state.cursor - state.anchor;
-    const size_t room = cap - 1 - (length - selected);
-    size_t accepted = 0, consumed = 0;
-    for (size_t i = 0; i < bytes;) {
-        const size_t start = i;
-        const uint32_t cp = ui_utf8_next(text, bytes, &i);
-        const size_t n = i - start;
-        if (insertable(cp, n)) {
-            if (n > room - accepted)
-                break;
-            accepted += n;
+bool insert_text(UiTextEditState &state,char *buffer,size_t cap,size_t &length,const char *text,size_t bytes,
+                 detail::HistoryBatch &batch,UiHistoryResult &history_result) {
+    // Count the accepted UTF-8 prefix, then move the trailing text once.
+    const size_t first=state.anchor<state.cursor?state.anchor:state.cursor;
+    const size_t last=state.anchor>state.cursor?state.anchor:state.cursor;
+    const size_t selected=last-first,room=cap-1-(length-selected);
+    size_t accepted=0,consumed=0;
+    for(size_t i=0;i<bytes;){
+        const size_t start=i;const uint32_t cp=ui_utf8_next(text,bytes,&i);
+        const size_t n=i-start;
+        if(insertable(cp,n)){
+            if(n>room-accepted)break;
+            accepted+=n;
         }
-        consumed = i;
+        consumed=i;
     }
-    if (accepted) {
-        erase_selection(state, buffer, length);
-        memmove(buffer + state.cursor + accepted, buffer + state.cursor, length - state.cursor + 1);
-        size_t written = 0;
-        for (size_t i = 0; i < consumed;) {
-            const size_t start = i;
-            const uint32_t cp = ui_utf8_next(text, consumed, &i);
-            const size_t n = i - start;
-            if (insertable(cp, n)) {
-                memcpy(buffer + state.cursor + written, text + start, n);
-                written += n;
+    if(!accepted)return false;
+    // A replacement with identical filtered bytes only changes selection
+    // geometry. Preserve redo and avoid a spurious text-history record.
+    bool identical=batch.history&&selected==accepted;
+    if(identical){
+        size_t matched=0;
+        for(size_t i=0;i<consumed;){
+            const size_t start=i;const uint32_t cp=ui_utf8_next(text,consumed,&i);
+            const size_t n=i-start;
+            if(insertable(cp,n)){
+                if(memcmp(buffer+first+matched,text+start,n)){identical=false;break;}
+                matched+=n;
             }
         }
-        state.cursor += accepted;
-        state.anchor = state.cursor;
-        length += accepted;
-        return true;
     }
-    return false;
+    const auto recorded=batch.history&&!identical?detail::history_begin(batch,buffer,cap,length,first,selected,accepted,state):UiHistoryResult::None;
+    memmove(buffer+first+accepted,buffer+last,length-last+1);
+    size_t written=0;
+    for(size_t i=0;i<consumed;){
+        const size_t start=i;const uint32_t cp=ui_utf8_next(text,consumed,&i);
+        const size_t n=i-start;
+        if(insertable(cp,n)){
+            memcpy(buffer+first+written,text+start,n);written+=n;
+        }
+    }
+    state.cursor=state.anchor=first+accepted;
+    length=length-selected+accepted;
+    if(recorded==UiHistoryResult::Recorded)detail::history_end(batch,recorded,buffer,state);
+    if(recorded!=UiHistoryResult::None)history_result=recorded;
+    return true;
 }
-UiClipboardResult clipboard_edit(UiTextEditState &state,char *buffer,size_t cap,size_t &length,const UiInput &in,bool &changed) {
+UiClipboardResult clipboard_edit(UiTextEditState &state,char *buffer,size_t cap,size_t &length,const UiInput &in,bool &changed,detail::HistoryBatch &batch,UiHistoryResult &history_result) {
     const uint32_t action=in.keys_pressed&(UI_COPY|UI_CUT|UI_PASTE);
     if(action!=UI_COPY&&action!=UI_CUT&&action!=UI_PASTE)return UiClipboardResult::Failed;
     const auto *clip=in.clipboard;
@@ -149,7 +162,7 @@ UiClipboardResult clipboard_edit(UiTextEditState &state,char *buffer,size_t cap,
         const auto src=reinterpret_cast<uintptr_t>(value.bytes),dst=reinterpret_cast<uintptr_t>(buffer);
         const bool overlaps=value.length&&(src>=dst?src-dst<cap:dst-src<value.length);
         const bool valid=value.length<=limit&&(!value.length||value.bytes)&&!overlaps;
-        if(valid&&value.length)changed=insert_text(state,buffer,cap,length,value.bytes,value.length);
+        if(valid&&value.length)changed=insert_text(state,buffer,cap,length,value.bytes,value.length,batch,history_result);
         clip->release(clip->user,value);
         return !valid?UiClipboardResult::Failed:changed?UiClipboardResult::Pasted:UiClipboardResult::Empty;
     }
@@ -160,7 +173,7 @@ UiClipboardResult clipboard_edit(UiTextEditState &state,char *buffer,size_t cap,
     try {
         if(!clip->write(clip->user,buffer+first,last-first))return UiClipboardResult::Failed;
     }catch(...){return UiClipboardResult::Failed;}
-    if(action==UI_CUT){changed=erase_selection(state,buffer,length);return UiClipboardResult::Cut;}
+    if(action==UI_CUT){const auto before=state;changed=erase_selection(state,buffer,cap,length,batch,before,history_result);return UiClipboardResult::Cut;}
     return UiClipboardResult::Copied;
 }
 float position(const UiFont &font,const char *buffer,size_t length,float scale){
@@ -185,7 +198,7 @@ bool detail::text_buffer_length(const char *buffer,size_t cap,size_t *length){
 }
 bool detail::text_edit(UiTextEditState &state,UiRect inner,const UiFont &font,float scale,float width,
                        char *buffer,size_t cap,const UiInput &in,bool focused,bool already_focused,bool pressed,bool dragging,
-                       size_t *out_length,UiEditResult *result){
+                       size_t *out_length,UiEditResult *result,UiTextHistory *history){
     if(!out_length||!result||!rect_valid(inner)||!font_metrics_valid(font)||!isfinite(scale)||scale<=0||
        !isfinite(width)||width<=0||(in.text_bytes&&!in.text)||!isfinite(in.mouse.x)||!isfinite(in.mouse.y))return false;
     *result={};size_t length=*out_length;
@@ -202,6 +215,20 @@ bool detail::text_edit(UiTextEditState &state,UiRect inner,const UiFont &font,fl
         state.cursor=boundary(buffer,length,state.cursor);state.anchor=boundary(buffer,length,state.anchor);
         if(!pressed&&dragging)
             state.cursor=mouse_cursor(font,buffer,length,float((double(in.mouse.x)-inner.x+state.scroll)/scale));
+        if(keys&(UI_UNDO|UI_REDO)){
+            // History commands cannot also edit raw text, touch clipboard,
+            // move the caret with another key, or submit the field.
+            const uint32_t action=keys&(UI_UNDO|UI_REDO);
+            if((action!=UI_UNDO&&action!=UI_REDO)||(keys&(UI_COPY|UI_CUT|UI_PASTE)))
+                result->history=UiHistoryResult::Invalid;
+            else{
+                result->history=detail::history_replay(history,buffer,cap,length,state,action==UI_REDO);
+                result->changed=result->history==UiHistoryResult::Undone||result->history==UiHistoryResult::Redone;
+            }
+            result->focused=true;
+            if(!reveal(state,inner,font,buffer,length,scale,width))return false;
+            *out_length=length;return true;
+        }
         if (keys & UI_SELECT_ALL) {
             state.anchor = 0;
             state.cursor = length;
@@ -221,25 +248,29 @@ bool detail::text_edit(UiTextEditState &state,UiRect inner,const UiFont &font,fl
             if (!(keys & UI_SHIFT))
                 state.anchor = state.cursor;
         }
+        detail::HistoryBatch batch{history};
         if(keys&(UI_COPY|UI_CUT|UI_PASTE)){
             // One explicit clipboard action. Never also submit a console or
             // insert another event's text in the same snapshot.
-            result->clipboard=clipboard_edit(state,buffer,cap,length,in,result->changed);
+            result->clipboard=clipboard_edit(state,buffer,cap,length,in,result->changed,batch,result->history);
             result->focused=true;
         }else{
             if (keys & UI_BACKSPACE) {
+                const auto before=state;
                 if (state.anchor == state.cursor)
                     state.anchor = word?previous_word(buffer,length,state.cursor):previous(buffer,state.cursor);
-                result->changed |= erase_selection(state, buffer, length);
+                result->changed |= erase_selection(state,buffer,cap,length,batch,before,result->history);
             }
             if (keys & UI_DELETE) {
+                const auto before=state;
                 if (state.anchor == state.cursor)
                     state.anchor = word?next_word(buffer,length,state.cursor):next(buffer,length,state.cursor);
-                result->changed |= erase_selection(state, buffer, length);
+                result->changed |= erase_selection(state,buffer,cap,length,batch,before,result->history);
             }
-            result->changed |= insert_text(state,buffer,cap,length,in.text,in.text_bytes);
+            result->changed |= insert_text(state,buffer,cap,length,in.text,in.text_bytes,batch,result->history);
             result->submitted=(keys&UI_ENTER)!=0;result->focused=true;
         }
+        if(batch.admitted)detail::history_finish(batch,buffer,length);
         if(!reveal(state,inner,font,buffer,length,scale,width))return false;
     }
     *out_length=length;return true;

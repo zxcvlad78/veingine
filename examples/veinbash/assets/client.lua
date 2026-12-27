@@ -4,8 +4,9 @@ client_config{
  scenario_title="Reach of the Fallen",
  -- Local-only developer console. No network or authoritative simulation callbacks.
  console={enabled=true,local_eval=true,input="`",title="Developer console",
-  hint="Tab: completion  |  Up/Down: history  |  Esc: close",prompt="> ",panel_alpha=0.98,
+  hint="Tab: complete | Up/Down: history | Ctrl+Z/Y: edit undo/redo | Esc: close",prompt="> ",panel_alpha=0.98,
   line_bytes=2048,history_entries=32,scrollback_rows=24,commands=64,fields=16,
+  edit_history={records=64,bytes=16384},
   lua_memory_kib=1024,lua_source_bytes=1024,lua_instructions=100000,lua_references=16,schema_source_bytes=16384,custom={
    {key="about",help="About Veinbash",source="console/about.lua"},
    {key="inspect",help="Format a typed local identity and label",source="console/inspect.lua",schema="console/inspect.txt"}},

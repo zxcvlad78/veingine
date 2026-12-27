@@ -76,7 +76,7 @@ bool append(UiContext *, const UiVertex *, uint32_t count, UiTexture);
 bool text_buffer_length(const char *,size_t,size_t *);
 bool text_edit(UiTextEditState &,UiRect,const UiFont &,float scale,float caret_width,
                char *,size_t,const UiInput &,bool focused,bool already_focused,bool pressed,bool dragging,
-               size_t *length,UiEditResult *);
+               size_t *length,UiEditResult *,UiTextHistory *history=nullptr);
 bool text_edit_draw(UiContext *,const UiTextEditState &,UiRect,const UiFont &,float scale,float caret_width,
                     const char *,size_t,bool focused,UiColor text,UiColor selection,UiColor caret);
 } // namespace detail
