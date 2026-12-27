@@ -373,9 +373,12 @@ bool flow_build(FlowField *field, const TerrainMap *map, uint32_t target, float 
     return true;
 }
 namespace {
+bool current_field(const FlowField *f,const TerrainMap *map){
+    return f&&map&&f->map_id&&f->map_id==map->identity&&f->revision==map->revision&&f->count==map->count;
+}
 FlowStatus source_status(const FlowField *field,const TerrainMap *map,uint32_t from){
     if(!field||!map||!field->map_id||from>=map->count)return FlowStatus::invalid;
-    if(field->map_id!=map->identity||field->revision!=map->revision||field->count!=map->count)return FlowStatus::stale;
+    if(!current_field(field,map))return FlowStatus::stale;
     if(field->distance[from]==infinity)return FlowStatus::unreachable;
     // The published field guarantees each finite distance has an assigned
     // cardinal parent or root. The actual absolute edge is decoded and
@@ -395,26 +398,80 @@ FlowStatus flow_next(const FlowField *field, const TerrainMap *map, uint32_t fro
     if(distance)*distance=field->distance[from];
     return status;
 }
+namespace {
+uint16_t reachable_cost(const FlowField &f,const TerrainMap &map,uint32_t cell){
+    return f.distance[cell]==infinity?0:detail::effective_cost(map,cell);
+}
+bool swept_bounds(const FlowField &f,const TerrainMap &map,uint32_t x,uint32_t z,
+                  double half_w,double half_d,double left,double bottom,double right,double top){
+    // On the exact binary grid, a reachable center already proved its
+    // complete dilation square clear, including the map boundary. Actual
+    // rounded endpoints and radius may differ from the nominal graph.
+    const uint32_t k=f.dilation;
+    if(k!=none&&k&&left<right&&bottom<top){
+        const double size=map.cell_size;
+        if(left>=double(x-k)*size-half_w&&right<=double(x+k+1)*size-half_w&&
+           bottom>=double(z-k)*size-half_d&&top<=double(z+k+1)*size-half_d)return true;
+    }
+    return map_bounds_clear(&map,left,bottom,right,top);
+}
+}
 bool flow_swept_cell_cost(const FlowField *f,const TerrainMap *map,uint32_t crossed,
                           double left,double bottom,double right,double top,uint16_t *cost){
-    if(!f||!map||!cost||!f->map_id||f->map_id!=map->identity||f->revision!=map->revision||
-       f->count!=map->count||crossed>=map->count||f->distance[crossed]==infinity)return false;
-    const auto weight=detail::effective_cost(*map,crossed);
-    if(!weight)return false;
-    // On the exact binary grid, a reachable center already proved its
-    // complete dilation square clear, including the map boundary. DDA
-    // portions are still tested using their actual rounded endpoints and
-    // actor radius, never the graph's (possibly different) nominal radius.
-    if(f->dilation!=none&&f->dilation&&left<right&&bottom<top){
-        const uint32_t x=crossed%map->columns,z=crossed/map->columns,k=f->dilation;
-        const double size=map->cell_size,half_w=double(map->columns)*size*.5,half_d=double(map->rows)*size*.5;
-        if(left>=double(x-k)*size-half_w&&right<=double(x+k+1)*size-half_w&&
-           bottom>=double(z-k)*size-half_d&&top<=double(z+k+1)*size-half_d){*cost=weight;return true;}
-    }
-    // Fractional geometry, a wider actor, or a DDA endpoint slightly
-    // outside the cell's certified square follow the same exact raster.
-    if(!map_bounds_clear(map,left,bottom,right,top))return false;
+    if(!cost||!current_field(f,map)||crossed>=map->count)return false;
+    const auto weight=reachable_cost(*f,*map,crossed);
+    if(!weight||!swept_bounds(*f,*map,crossed%map->columns,crossed/map->columns,
+        double(map->columns)*map->cell_size*.5,double(map->rows)*map->cell_size*.5,left,bottom,right,top))return false;
     *cost=weight;return true;
+}
+bool flow_line_cost(const FlowField *f,const TerrainMap *map,float radius,float ax,float az,float bx,float bz,double *out){
+    if(!out||!current_field(f,map)||!isfinite(radius)||radius<0)return false;
+    const double dx=double(bx)-ax,dz=double(bz)-az,cell=map->cell_size;
+    const double distance=sqrt(dx*dx+dz*dz)/cell;
+    if(!isfinite(distance))return false;
+    uint32_t first{},last{},parent{};
+    if(!map_world_to_cell(map,ax,az,&first)||!map_world_to_cell(map,bx,bz,&last))return false;
+    const auto a=flow_next(f,map,first,&parent),b=flow_next(f,map,last,&parent);
+    if((a!=FlowStatus::step&&a!=FlowStatus::reached)||(b!=FlowStatus::step&&b!=FlowStatus::reached))return false;
+    // Reuse the published, immutable field for the whole traversal. Each
+    // crossed cell still needs its exact reachability and swept footprint;
+    // the DDA already knows its integer coordinates and need not divide
+    // the absolute index or repeat map identity/revision checks per portion.
+    const uint32_t columns=map->columns,rows=map->rows;
+    const double half_w=double(columns)*cell*.5,half_d=double(rows)*cell*.5;
+    const double gx=double(ax)/cell+columns*.5,gz=double(az)/cell+rows*.5;
+    const double vx=dx/cell,vz=dz/cell;
+    const int64_t sx=vx>0?1:vx<0?-1:0,sz=vz>0?1:vz<0?-1:0;
+    int64_t x=first%columns,z=first/columns;
+    double tx=sx?(double(x+(sx>0))-gx)/vx:INFINITY;
+    double tz=sz?(double(z+(sz>0))-gz)/vz:INFINITY;
+    const double step_x=sx?fabs(1/vx):INFINITY,step_z=sz?fabs(1/vz):INFINITY;
+    double t=0,cost=0;float px=ax,pz=az;
+    const uint64_t limit=uint64_t(columns)+rows+1;
+    for(uint64_t i=0;i<limit;++i){
+        if(x<0||x>=columns||z<0||z>=rows)return false;
+        // Finite binary32 endpoints, positive finite cell size, and
+        // finite nonzero DDA divisors (or +infinity for a stationary axis)
+        // prove no NaN in these comparisons. Preserve the same split order.
+        const double crossing=tx<tz?tx:tz;
+        const double end=crossing>=1?1:crossing>t?crossing:t;
+        if(end>t||end==1){
+            const uint32_t cx=uint32_t(x),cz=uint32_t(z),crossed=cx+cz*columns;
+            const auto weight=reachable_cost(*f,*map,crossed);
+            if(!weight)return false;
+            const float qx=end==1?bx:float(double(ax)+dx*end),qz=end==1?bz:float(double(az)+dz*end);
+            if(!swept_bounds(*f,*map,cx,cz,half_w,half_d,
+                double(px<qx?px:qx)-radius,double(pz<qz?pz:qz)-radius,
+                double(px>qx?px:qx)+radius,double(pz>qz?pz:qz)+radius))return false;
+            cost+=(end-t)*distance*weight;
+            px=qx;pz=qz;t=end;
+        }
+        if(end==1){*out=cost;return true;}
+        const bool horizontal=tx<=tz,vertical=tz<=tx;
+        if(horizontal){x+=sx;tx+=step_x;}
+        if(vertical){z+=sz;tz+=step_z;}
+    }
+    return false;
 }
 namespace {
 bool subtree(const FlowField &f,uint32_t ancestor,uint32_t cell){
@@ -531,13 +588,12 @@ bool flow_path_cost(const FlowField *f,const TerrainMap *map,uint32_t from,uint3
     *cost=inbound+outbound;return true;
 }
 uint16_t flow_uniform_cost(const FlowField *f,const TerrainMap *map){
-    if(!f||!map||f->map_id!=map->identity||f->revision!=map->revision||f->count!=map->count)return 0;
+    if(!current_field(f,map))return 0;
     return f->uniform_cost;
 }
 namespace {
 bool uniform_rect(const FlowField *f,const TerrainMap *map,double left,double bottom,double right,double top,TerrainCellRect *rect){
-    return f&&map&&f->uniform_bounds_ready&&f->map_id==map->identity&&f->revision==map->revision&&
-        f->count==map->count&&
+    return current_field(f,map)&&f->uniform_bounds_ready&&
         detail::axis_cells(map->columns,map->cell_size,left,right,&rect->x0,&rect->x1)&&
         detail::axis_cells(map->rows,map->cell_size,bottom,top,&rect->z0,&rect->z1);
 }

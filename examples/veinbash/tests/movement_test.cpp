@@ -783,8 +783,100 @@ static void swept_graph_cost(){
     }
     puts("Weighted dilated swept graph cost matches original raster at boundaries, mixed radii, fractional grids and revisions PASS");
 }
+// Independent slow oracle: preserve DDA split and rounded binary32
+// endpoints, but validate every portion through the public map raster
+// and field edge query, never the optimized swept-dilation proof.
+static bool reference_line_cost(const v::TerrainMap *map,const v::FlowField *field,float radius,
+                                const sp::Point &from,const sp::Point &to,double *out){
+    const double dx=double(to.x)-from.x,dz=double(to.z)-from.z,cell=v::map_cell_size(map);
+    const double distance=sqrt(dx*dx+dz*dz)/cell;
+    if(!isfinite(distance))return false;
+    uint32_t first{},last{};
+    if(!v::map_world_to_cell(map,from.x,from.z,&first)||!v::map_world_to_cell(map,to.x,to.z,&last))return false;
+    auto in_graph=[&](uint32_t c){uint32_t next{};const auto state=v::flow_next(field,map,c,&next);
+        return state==v::FlowStatus::step||state==v::FlowStatus::reached;};
+    if(!in_graph(first)||!in_graph(last))return false;
+    const uint32_t columns=v::map_columns(map),rows=v::map_rows(map);
+    const double gx=double(from.x)/cell+columns*.5,gz=double(from.z)/cell+rows*.5;
+    const double vx=dx/cell,vz=dz/cell;
+    const int64_t sx=vx>0?1:vx<0?-1:0,sz=vz>0?1:vz<0?-1:0;
+    int64_t x=first%columns,z=first/columns;
+    double tx=sx?(double(x+(sx>0))-gx)/vx:INFINITY;
+    double tz=sz?(double(z+(sz>0))-gz)/vz:INFINITY;
+    const double step_x=sx?fabs(1/vx):INFINITY,step_z=sz?fabs(1/vz):INFINITY;
+    double t=0,cost=0;sp::Point previous=from;
+    const uint64_t limit=uint64_t(columns)+rows+1;
+    for(uint64_t i=0;i<limit;++i){
+        if(x<0||x>=columns||z<0||z>=rows)return false;
+        const double end=fmin(1.,fmax(t,fmin(tx,tz)));
+        if(end>t||end==1){
+            uint16_t weight{};
+            const uint32_t crossed=uint32_t(x)+uint32_t(z)*columns;
+            const sp::Point point=end==1?to:sp::Point{from.key,float(double(from.x)+dx*end),float(double(from.z)+dz*end)};
+            if(!in_graph(crossed)||!v::map_cell_cost(map,crossed,&weight)||!weight||
+               !v::map_bounds_clear(map,fmin(double(previous.x),point.x)-radius,fmin(double(previous.z),point.z)-radius,
+                                     fmax(double(previous.x),point.x)+radius,fmax(double(previous.z),point.z)+radius))return false;
+            cost+=(end-t)*distance*weight;
+            previous=point;t=end;
+        }
+        if(end==1){*out=cost;return true;}
+        const bool horizontal=tx<=tz,vertical=tz<=tx;
+        if(horizontal){x+=sx;tx+=step_x;}
+        if(vertical){z+=sz;tz+=step_z;}
+    }
+    return false;
+}
+static void weighted_segment_differential(){
+    constexpr uint32_t cols=37,rows=29,count=cols*rows,trials=4096;
+    const float sizes[]{.125f,.5f,1.f,1.2f,2.f};
+    const float radii[]{0,.25f,.5f,.55f,1.3f};
+    uint32_t seed=UINT32_C(0xa6c8d913),tested=0,passed=0;
+    auto next=[&](){seed^=seed<<13;seed^=seed>>17;seed^=seed<<5;return seed;};
+    for(float size:sizes){
+        uint16_t costs[count];for(uint32_t c=0;c<count;++c)costs[c]=uint16_t(1+(c%5));
+        const uint32_t goal=(rows/2)*cols+cols/2;
+        // A weighted lane and separated obstacles; largest graph radius
+        // still admits the center root. Some routes succeed, some fail.
+        for(uint32_t z=3;z<rows-3;z+=7)for(uint32_t x=3;x<cols-3;x+=9)
+            if(abs(int(x)-int(cols/2))>3||abs(int(z)-int(rows/2))>3)costs[z*cols+x]=0;
+        auto *map=v::map_create({cols,rows,size,costs},1<<20);auto *field=v::flow_create(count,1<<20);
+        auto *other=v::map_create({cols,rows,size,costs},1<<20);
+        check(map&&field&&other,"line differential terrain");
+        for(float graph_radius:radii){
+            check(v::flow_build(field,map,goal,graph_radius*size),"weighted segment shared field");
+            for(uint32_t i=0;i<trials;++i){
+                sp::Point a{0,0,0},b{1,0,0};
+                check(v::map_cell_center(map,next()%count,&a.x,&a.z)&&v::map_cell_center(map,next()%count,&b.x,&b.z),"random centers");
+                // Half-cell offsets include exact borders and excursions
+                // beyond the map; the four modes force horizontal, vertical,
+                // coincident and ordinary diagonal paths.
+                a.x+=float(int(next()%9)-4)*size*.125f;a.z+=float(int(next()%9)-4)*size*.125f;
+                b.x+=float(int(next()%9)-4)*size*.125f;b.z+=float(int(next()%9)-4)*size*.125f;
+                if(i%8==0)b.z=a.z;else if(i%8==1)b.x=a.x;else if(i%8==2){b.x=a.x;b.z=a.z;}
+                const float physical=radii[next()%5]*size;
+                double expected=-1,actual=-1;
+                const bool ref=reference_line_cost(map,field,physical,a,b,&expected);
+                const bool ok=v::flow_line_cost(field,map,physical,a.x,a.z,b.x,b.z,&actual);
+                check(ok==ref&&actual==expected,"exact weighted segment matches independent raster and cost");
+                ++tested;passed+=ok;
+            }
+        }
+        float x{},z{};check(v::map_cell_center(map,goal,&x,&z),"valid root");double sentinel=123;
+        check(!v::flow_line_cost(field,other,.1f,x,z,x,z,&sentinel)&&sentinel==123&&
+              !v::flow_line_cost(field,map,-1,x,z,x,z,&sentinel)&&sentinel==123&&
+              !v::flow_line_cost(field,map,NAN,x,z,x,z,&sentinel)&&sentinel==123&&
+              !v::flow_line_cost(field,map,.1f,NAN,z,x,z,&sentinel)&&sentinel==123&&
+              !v::flow_line_cost(field,map,.1f,x,z,x,z,nullptr),"invalid geometry and wrong map fail without writes");
+        check(v::map_set_cost(map,goal,99)&&!v::flow_line_cost(field,map,.1f,x,z,x,z,&sentinel)&&sentinel==123&&
+              v::flow_build(field,map,goal,.1f)&&v::flow_line_cost(field,map,.1f,x,z,x,z,&sentinel)&&sentinel==0,
+              "stale field fails and exact rebuild restores query");
+        v::flow_destroy(field);v::map_destroy(other);v::map_destroy(map);
+    }
+    check(passed>1000&&passed<tested,"exercise both traversable and blocked segments");
+    printf("Weighted segment differential: %u exact raster comparisons, %u successful\n",tested,passed);
+}
 int main(int argc,char **argv){
-    if(argc==1){swept_graph_cost();partial_uniform_los();partial_uniform_segment_los();shared_clearance_cache();exact_corridor(nextafterf(.5f,0),true);exact_corridor(.5f,true);exact_corridor(nextafterf(.5f,INFINITY),false);straight_targets();access_near_side();actual_body_scale();equal_cost_corner();logic();elevated();stationary_detour();retained_detour_repair();physical_detour_radius();blocked_player_click();formation_through_gap();return 0;}
+    if(argc==1){weighted_segment_differential();swept_graph_cost();partial_uniform_los();partial_uniform_segment_los();shared_clearance_cache();exact_corridor(nextafterf(.5f,0),true);exact_corridor(.5f,true);exact_corridor(nextafterf(.5f,INFINITY),false);straight_targets();access_near_side();actual_body_scale();equal_cost_corner();logic();elevated();stationary_detour();retained_detour_repair();physical_detour_radius();blocked_player_click();formation_through_gap();return 0;}
     check(argc==3 && (!strcmp(argv[1],"--scale")||!strcmp(argv[1],"--formation-scale")||!strcmp(argv[1],"--addressed-formation-scale")),"usage: movement_test [--scale|--formation-scale|--addressed-formation-scale count]");
     char *end{}; unsigned long n=strtoul(argv[2],&end,10); check(*argv[2]&&!*end&&n<=UINT32_MAX,"unit count");
     scale(uint32_t(n),strcmp(argv[1],"--scale")!=0,!strcmp(argv[1],"--addressed-formation-scale"));

@@ -711,3 +711,55 @@ visible mesh instances/25 draw calls; 121 starts min567.263ms cap60.
 Inspected actual1280×800 RGB frame, 93/1024000 differing pixels versus
 V228; no intentional art change. No owner GPU, native Windows/macOS or
 LSan claim.
+
+## V230 exact weighted segment integration
+
+The existing DDA splits every segment at actual crossed cell boundaries.
+The immutable field and map identity/revision are validated once per
+line, the already-known integer cell coordinates are passed into the
+shared swept-bounds proof, and unreachable cells reject before endpoint
+interpolation. Finite comparisons avoid repeated general-purpose min/max
+calls. The original rounded binary32 endpoints, actual physical radius,
+swept raster fallback, traversal/cost accumulation order, and weighted
+acceptance rule remain unchanged. No new per-cell data or allocation.
+Uniform direct movement still uses the established proof.
+
+The independent slow test uses public map raster/flow-edge queries rather
+than the optimized swept-dilation proof: 102,400 segments, 39,677 accepted,
+five cell sizes and mixed graph/physical radii, axis-aligned, diagonal,
+coincident, fractional/edge cases, stale field, wrong map and invalid
+arguments. Every accepted cost and rejected output matches exactly.
+
+Isolated real 1024² weighted flow, three alternating runs × five samples
+per variant, pinned one core. All per-query costs and decisions are hashed;
+field storage remains 17,825,888B. Dense100k long segments, 2,316 accepted:
+median286.318→143.411ms (range266.919–351.172→131.083–268.869), digest
+5e2ac2824517af03. Open weighted20k, all accepted:635.431→285.636ms
+(range593.574–825.141→241.026–374.681), digest833cb028d37035b2.
+
+Actual full 100k MatchRuntime same fixture as V228/V229 (not a production
+100k map, not graphics FPS). Seven strictly serial alternating pairs,
+medians in milliseconds:
+
+| Full tick | Simple 512² before → after | Weighted 1024² before → after |
+| --- | ---: | ---: |
+| Idle p50 | 3.992 → 4.082 | 5.031 → 4.686 |
+| Fog-stable p50 | 2.408 → 2.413 | 3.033 → 3.041 |
+| First active | 89.650 → 67.759 | 281.472 → 143.398 |
+| Active p50 | 34.160 → 34.920 | 53.082 → 54.615 |
+| Active p95 | 48.564 → 51.976 | 146.294 → 130.382 |
+| Group issue | 139.338 → 122.175 | 180.029 → 184.853 |
+
+All fog and movement hashes, resource conservation, target health81, moved
+counts and tracked memory match. First active and dense p95 reductions are
+real measured results, not stable20Hz. Dense p50/group issue and simple
+p50/p95 regressions retained in the report. Earlier seven pairs (before
+consolidating repeated field-current predicate, exact hashes) dense first
+274.500→160.375ms and p95 142.790→149.993ms; host variance is substantial.
+Standalone CPU Werror54/54 (7.40s); targeted ASan/UBSan5/5 (5.30s).
+Both actual 100k modes under ASan/UBSan preserve hashes/stock/health/moved
+counts. Leak checking disabled on Cloud. Actual SDL/Mesa GL2/2 (2.32s),
+196 packed assets verified, actual game9 timber/27.70s, 9 events/99 particles,
+756 visible meshes/25 draw calls, 121 starts min583.674ms cap60.
+Inspected1280×800 RGB frame93/1024000 differing pixels versus V229. No
+intentional art change, owner GPU/build, LSan, Windows/macOS or FPS claim.

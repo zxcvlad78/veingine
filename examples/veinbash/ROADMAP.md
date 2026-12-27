@@ -16,8 +16,10 @@ Veingine ([план движка](../../ROADMAP.md)); игра остаётся 
   Stable 20Hz dense and full production content still open; profile
   weighted routes and logistics spikes next. V229 reduces isolated
   weighted field build from 54.4 to 47.2ms warm, group issue 218→190ms
-  in 100k fixture; full dense p95/first not improved. Weighted LOS and
-  collision tail latency remain open.
+  in 100k fixture; full dense p95/first not improved. V230 exact
+  weighted LOS query ~2× faster; dense first active tick281→143ms,
+  p95 146→130ms, p50 53→55ms. Collision tail latency and stable
+  full 20Hz dense remain open.
 - [ ] Data-driven расы (люди и нечеловеческие существа), навыки/магия,
   командиры, мораль, фракции, множество типов урона/сопротивлений; никаких
   специальных ActorDef/BuildingDef или hardcoded категорий.

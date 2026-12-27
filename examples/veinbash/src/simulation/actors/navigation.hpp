@@ -26,6 +26,12 @@ FlowStatus flow_next(const FlowField *, const TerrainMap *, uint32_t from, uint3
 // the entire bounds fit; all other cases use the map's exact footprint raster.
 bool flow_swept_cell_cost(const FlowField *,const TerrainMap *,uint32_t crossed,
                           double left,double bottom,double right,double top,uint16_t *cost);
+// Exact weighted segment integration over the immutable current field.
+// Split at cell edges, validate every crossed swept footprint at the actual
+// radius; leave output untouched on invalid/stale/blocked segments.
+// As with other flow queries, the caller keeps the map and field immutable
+// until the entire query returns.
+bool flow_line_cost(const FlowField *,const TerrainMap *,float radius,float ax,float az,float bx,float bz,double *cost);
 // Build subtree intervals over the existing shortest-path parent tree. Reuses
 // the finished field's heap/position scratch, no per-slot map or allocation.
 // A field rebuild invalidates this index; prepare again for formation orders.

@@ -112,6 +112,7 @@ namespace detail {
 // necessary, giving the large empty-map/100k formation a constant-time LOS.
 bool terrain_line_cost(const TerrainMap *map,const FlowField *field,float radius,const spatial::Point &from,
                        const spatial::Point &to,uint16_t uniform,double *out){
+    if(!uniform)return flow_line_cost(field,map,radius,from.x,from.z,to.x,to.z,out);
     const double dx=double(to.x)-from.x,dz=double(to.z)-from.z,cell=map_cell_size(map);
     const double distance=length(dx,dz)/cell;
     if(!isfinite(distance))return false;
@@ -120,42 +121,11 @@ bool terrain_line_cost(const TerrainMap *map,const FlowField *field,float radius
     auto in_graph=[&](uint32_t c){uint32_t next{};const auto state=flow_next(field,map,c,&next);
         return state==FlowStatus::step||state==FlowStatus::reached;};
     if(!in_graph(first)||!in_graph(last))return false;
-    if(uniform){
-        // Both actual swept bounds and the shared graph's rectangular centre
-        // domain are convex on a fully uniform unobstructed map.
-        if(!terrain_sweep(map,radius,from,from)||!terrain_sweep(map,radius,to,to))return false;
-        *out=distance*uniform;return true;
-    }
-    const uint32_t columns=map_columns(map),rows=map_rows(map);
-    const double gx=double(from.x)/cell+columns*.5,gz=double(from.z)/cell+rows*.5;
-    const double vx=dx/cell,vz=dz/cell;
-    const int64_t sx=vx>0?1:vx<0?-1:0,sz=vz>0?1:vz<0?-1:0;
-    int64_t x=first%columns,z=first/columns;
-    double tx=sx?(double(x+(sx>0))-gx)/vx:INFINITY;
-    double tz=sz?(double(z+(sz>0))-gz)/vz:INFINITY;
-    const double step_x=sx?fabs(1/vx):INFINITY,step_z=sz?fabs(1/vz):INFINITY;
-    double t=0,cost=0;spatial::Point previous=from;
-    const uint64_t limit=uint64_t(columns)+rows+1;
-    for(uint64_t i=0;i<limit;++i){
-        if(x<0||x>=columns||z<0||z>=rows)return false;
-        const double end=fmin(1.,fmax(t,fmin(tx,tz)));
-        if(end>t||end==1){
-            uint16_t weight{};
-            const uint32_t crossed=uint32_t(x)+uint32_t(z)*columns;
-            // Physical radius may differ within a cached graph or a mixed-size
-            // formation. Enter only cells reachable in that actual shared graph.
-            const spatial::Point point=end==1?to:spatial::Point{from.key,float(double(from.x)+dx*end),float(double(from.z)+dz*end)};
-            if(!flow_swept_cell_cost(field,map,crossed,fmin(double(previous.x),point.x)-radius,fmin(double(previous.z),point.z)-radius,
-                                     fmax(double(previous.x),point.x)+radius,fmax(double(previous.z),point.z)+radius,&weight))return false;
-            cost+=(end-t)*distance*weight;
-            previous=point;t=end;
-        }
-        if(end==1){*out=cost;return true;}
-        const bool horizontal=tx<=tz,vertical=tz<=tx;
-        if(horizontal){x+=sx;tx+=step_x;}
-        if(vertical){z+=sz;tz+=step_z;}
-    }
-    return false;
+    // Both actual swept bounds and the shared graph's rectangular centre
+    // domain are convex on a fully uniform unobstructed map. Partial
+    // uniform shortcuts pass an independently proven clear segment.
+    if(!terrain_sweep(map,radius,from,from)||!terrain_sweep(map,radius,to,to))return false;
+    *out=distance*uniform;return true;
 }
 // Two perpendicular approaches can be mutually blocked before either reaches
 } // namespace detail

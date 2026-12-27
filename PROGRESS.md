@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V229 — weighted flow construction (27.12.2026). Ранее записанные
+Текущий проверенный срез: V230 — exact weighted segment queries (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -29,6 +29,38 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V230: exact weighted segment queries
+
+- Exact DDA belongs to navigation (`flow_line_cost`), shared with the
+  existing swept-cell predicate. Validate the immutable field/map once;
+  use already-known integer cell coordinates instead of repeated division,
+  reject unreachable cells before endpoint math, compare finite DDA split
+  values directly. Actual rounded binary32 endpoints, actual body radius,
+  swept raster fallback, split/cost accumulation order unchanged. Uniform
+  movement shortcut unchanged. No per-cell allocations or new bytes.
+- 102,400 independent public-raster differential segments across 5 cell
+  sizes (including fractional), mixed graph/physical radii, random offsets,
+  corner/axis/point/boundary cases; 39,677 successful. Exact cost/boolean
+  and failure output, stale/wrong map and invalid radius/output verified.
+- Real 1024² weighted field, 15 samples per variant on a pinned core:
+  dense100k segments (2,316 successful) median286.318→143.411ms;
+  open weighted20k (all successful)635.431→285.636ms. All bitwise
+  cost/state hashes and memory17,825,888B/field identical.
+- Seven strictly serial alternating pairs per actual 100k MatchRuntime
+  fixture: dense first active median281.472→143.398ms, p95
+  146.294→130.382ms, p50 53.082→54.615ms. Simple first89.650→67.759ms,
+  p50/p95 34.160/48.564→34.920/51.976ms. All actual fog/movement/stock,
+  target HP and moved counts unchanged. Some latency regressions remain;
+  no stable 20Hz dense or production 100k game claim.
+- Standalone Werror54/54 (7.40s). Targeted ASan/UBSan5/5 (5.30s).
+  Both actual 100k modes under ASan/UBSan preserve exact hashes/stock/
+  movement/HP; leak checking disabled on Cloud. Actual SDL/Mesa GL2/2
+  (2.32s), verified196 assets, packed game9 timber/27.70s, 9 events/99
+  particles, 756 visible25 draw calls, 121 starts min583.674ms cap60,
+  inspected1280×800 frame93/1024000 differing RGB versus V229.
+  No intentional art changes, no owner build/GPU/binary.
+  [Validation](docs/validation.md#v230-exact-weighted-segment-integration).
 
 ### 27 декабря — V229: weighted route construction
 
