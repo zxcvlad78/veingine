@@ -97,8 +97,8 @@ bool fixture_path(char *out,size_t cap,const char *root,const char *name){
 }
 bool wait_operation(App &app,ecs::EcsEntity button,PackageAction action,a::AssetStatus expected){
     if(!view_layout(app.view,viewport(app))||!click(app,button))return false;
-    for(unsigned i=0;i<5000&&app.package_job.active;++i){if(!draw(app))return false;SDL_Delay(1);}
-    if(app.package_job.active||!draw(app))return false;
+    for(unsigned i=0;i<5000&&package_job_active(app.package_job);++i){if(!draw(app))return false;SDL_Delay(1);}
+    if(package_job_active(app.package_job)||!draw(app))return false;
     const auto &p=app.view.packages;
     printf("Viewer package action %s: %u / %d\n",package_action_name(action),unsigned(p.last_result.status),p.last_result.detail);
     return p.last_action==action&&p.last_result.status==expected;
@@ -130,8 +130,8 @@ bool wheel_while_pressed(App &app,ecs::EcsEntity row){
     return examples::ui_event(app.input,event,&input)==examples::UiEventKind::input&&dispatch(app,input)&&draw(app);
 }
 bool picker_wait(App &app){
-    for(unsigned i=0;i<5000&&app.view.picker.scan.active;++i){if(!draw(app))return false;SDL_Delay(1);}
-    return !app.view.picker.scan.active&&draw(app);
+    for(unsigned i=0;i<5000&&path_picker::scan_active(app.view.picker.scan);++i){if(!draw(app))return false;SDL_Delay(1);}
+    return !path_picker::scan_active(app.view.picker.scan)&&draw(app);
 }
 bool picker_choose_file(App &app,const char *name){
     auto &p=app.view.picker;

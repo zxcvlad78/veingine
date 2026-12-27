@@ -4,7 +4,9 @@
 SDL or the job scheduler. It owns native thread creation, identity, join,
 exclusive non-recursive mutexes and condition variables. Jobs and AssetServer
 use it while retaining their own queues, dispatch and publication policies.
-Other pthread consumers
+PathPicker and Viewer use the same checked native Thread ownership and
+release/acquire completion word; ordinary startup errors return, consuming
+join errors stop before freeing worker-visible storage. Other consumers
 are migrated separately; this is not a full Windows engine port.
 
 ## Ownership

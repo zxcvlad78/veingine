@@ -1,4 +1,5 @@
 #include "directory.hpp"
+#include "veingine/threading/sync.hpp"
 #include "veingine/ui/font.hpp"
 #include <dirent.h>
 #include <errno.h>
@@ -36,9 +37,9 @@ void *scan_worker(void *opaque){
     auto &s=*static_cast<DirectoryScan *>(opaque);
     open_how how{O_RDONLY|O_DIRECTORY|O_CLOEXEC,0,RESOLVE_NO_SYMLINKS|RESOLVE_NO_MAGICLINKS};
     long fd;do{fd=syscall(SYS_openat2,AT_FDCWD,s.path,&how,sizeof(how));}while(fd<0&&errno==EINTR);
-    if(fd<0){s.error=errno;__atomic_store_n(&s.done,true,__ATOMIC_RELEASE);return nullptr;}
+    if(fd<0){s.error=errno;threading::atomic_store_release(s.done,1);return nullptr;}
     DIR *dir=fdopendir(int(fd));
-    if(!dir){s.error=errno;close(int(fd));__atomic_store_n(&s.done,true,__ATOMIC_RELEASE);return nullptr;}
+    if(!dir){s.error=errno;close(int(fd));threading::atomic_store_release(s.done,1);return nullptr;}
     auto &l=s.result;uint32_t capacity=0,visited=0;
     if(!normalize(s.path,l.path))s.error=ENAMETOOLONG;
     while(!s.error){
@@ -62,7 +63,7 @@ void *scan_worker(void *opaque){
     closedir(dir);
     if(s.error)listing_destroy(l);
     else if(l.count>1)qsort(l.entries,l.count,sizeof(Entry),entry_compare);
-    __atomic_store_n(&s.done,true,__ATOMIC_RELEASE);return nullptr;
+    threading::atomic_store_release(s.done,1);return nullptr;
 }
 }
 bool name_valid(const char *name){
@@ -92,20 +93,18 @@ bool parent_path(const char *path,char out[path_capacity]){
     memcpy(out,path,end);out[end]=0;return true;
 }
 int scan_start(DirectoryScan &s,const char *path,uint32_t limit){
-    if(s.active)return EBUSY;
+    if(scan_active(s))return EBUSY;
     if(!limit||limit>SIZE_MAX/sizeof(Entry)||!absolute_path(path,s.path))return EINVAL;
-    s.limit=limit;s.error=0;listing_destroy(s.result);__atomic_store_n(&s.done,false,__ATOMIC_RELAXED);
-    const int result=pthread_create(&s.thread,nullptr,scan_worker,&s);
-    if(!result)s.active=true;
-    return result;
+    s.limit=limit;s.error=0;listing_destroy(s.result);s.done=0;
+    return threading::thread_start(&s.thread,scan_worker,&s);
 }
 bool scan_poll(DirectoryScan &s,Listing *out,int *error){
-    if(!s.active||!out||!error||!__atomic_load_n(&s.done,__ATOMIC_ACQUIRE))return false;
-    pthread_join(s.thread,nullptr);s.active=false;*error=s.error;
+    if(!scan_active(s)||!out||!error||!threading::atomic_load_acquire(s.done))return false;
+    threading::require_sync(threading::thread_join(&s.thread),"path picker");*error=s.error;
     if(!*error){listing_destroy(*out);*out=s.result;s.result={};}
     return true;
 }
-void scan_destroy(DirectoryScan &s){if(s.active)pthread_join(s.thread,nullptr);listing_destroy(s.result);s={};}
+void scan_destroy(DirectoryScan &s){if(scan_active(s))threading::require_sync(threading::thread_join(&s.thread),"path picker");listing_destroy(s.result);s={};}
 void listing_destroy(Listing &l){free(l.entries);l={};}
 const Entry *listing_find(const Listing &l,const char *name){if(!name)return nullptr;for(uint32_t i=0;i<l.count;++i)if(!strcmp(l.entries[i].name,name))return l.entries+i;return nullptr;}
 }

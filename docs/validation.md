@@ -1459,3 +1459,34 @@ timber/27.7s,9 events/99 particles,756/25 draws,121 starts min563.081ms
 cap60, normal exit, inspected1280×800 frame2/1024000 RGB pixels differing
 versus V241.
 No owner build, GPU, binary, push or LSan claim.
+
+
+## V243 — PathPicker and Viewer native worker ownership
+
+Both tools use shared native Thread and AtomicWord32 release/acquire
+publication. Thread.active is the sole handle state, with explicit
+owner-only queries. Ordinary creation failure returns an error and
+retains no worker; consuming join is checked before moving results,
+freeing listing storage or clearing a borrowed pack pointer. An impossible
+native join failure diagnoses and stops before continuing; it is not an
+ordinary recoverable error. File confinement/symlink policy and pack
+validation unchanged. The tools still have Linux-specific filesystem
+operations; no Windows/macOS runtime claim.
+
+Actual native Werror tests2/2 (.02s), ASan/UBSan2/2 (.04s), TSan2/2 (.05s).
+Linux test-only linker-wrap injects pthread_create EAGAIN and retries;
+three child join failures (directory destroy, directory poll, viewer pack
+job join) terminate SIGABRT before result release. Tests also cover duplicate
+start, explicit join, outstanding scan destruction and real pack/verify/
+unpack exact bytes. Independent standalone path picker1/1 (.01s).
+Root warning/procedural/module/dependency checks4/4 (4.10s).
+
+Actual SDL/Mesa Viewer tool suite11/11 (12.93s), including directory picker,
+package actions, real recording waveform, virtual list, skinned preview,
+OBJ conversion and atlas. Inspected actual1120×700 picker and package
+operation screenshots. Linux x64 layout: DirectoryScan8232→8240,
+PackageJob12368→12376 bytes (+8B per persistent worker, no per-entry
+growth). No performance speedup claimed. No production engine/game code
+changed by this tool-only slice; targeted tests instead of rerunning
+unrelated full simulation benchmarks. No owner build, GPU, binary,
+push, Windows/macOS execution, or LSan claim.

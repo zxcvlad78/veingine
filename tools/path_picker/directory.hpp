@@ -1,5 +1,6 @@
 #pragma once
-#include <pthread.h>
+#include "veingine/threading/thread.hpp"
+#include "veingine/threading/atomic.hpp"
 #include <stdint.h>
 #include <stddef.h>
 namespace veingine::tools::path_picker {
@@ -10,10 +11,10 @@ struct Listing {char path[path_capacity]{};Entry *entries{};uint32_t count{};boo
 struct DirectoryScan {
     char path[path_capacity]{};
     uint32_t limit{};
-    pthread_t thread{};
+    threading::Thread thread{};
     Listing result{};
     int error{};
-    bool active{},done{};
+    threading::AtomicWord32 done{};
 };
 // Converts a relative path against cwd; never resolves symlinks.
 bool absolute_path(const char *,char out[path_capacity]);
@@ -21,12 +22,16 @@ bool absolute_path(const char *,char out[path_capacity]);
 bool name_valid(const char *);
 bool join_path(const char *directory,const char *name,char out[path_capacity]);
 bool parent_path(const char *absolute,char out[path_capacity]);
-// Worker only opens the explicitly supplied directory using NO_SYMLINKS and
+// Owner alone starts, polls and destroys a scan. Keep it at a stable address
+// until a successful join. Worker only opens the explicitly supplied directory using NO_SYMLINKS and
 // reads a bounded snapshot of its direct children, never recursing.
 int scan_start(DirectoryScan &,const char *path,uint32_t max_entries);
+// Owner-only handle state; worker completion does not relinquish ownership.
+inline bool scan_active(const DirectoryScan &s){return s.thread.active;}
 // Nonblocking. Success transfers listing ownership, failure leaves *out intact.
 bool scan_poll(DirectoryScan &,Listing *out,int *error);
-void scan_destroy(DirectoryScan &); // join outstanding scan, discard pending result
+// Consuming join is checked before discarding the pending result.
+void scan_destroy(DirectoryScan &);
 void listing_destroy(Listing &);
 const Entry *listing_find(const Listing &,const char *name);
 }

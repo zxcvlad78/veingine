@@ -65,6 +65,12 @@ threading test cross-build verified. No TLS protocol or authorization
 change, no full Windows socket/TLS/runtime claim. Native workflow requires
 nonzero tests; verify runners and results against the actual pushed SHA.
 
+V243 eliminates direct native thread/atomics from PathPicker and Viewer
+package jobs, with checked consuming join and one handle-state truth.
+Actual tool tests, join/start fault controls, TSan and SDL/Mesa Viewer
+suite pass. Directory traversal and filesystem operations still require
+their own native port; no Windows/macOS tool runtime claim.
+
 ## Ordered changes
 
 1. **Clock (`modules/loop`)**: existing `loop_monotonic_now` and `loop_sleep_until` API, `src/clock_posix.cpp`, `CMakeLists.txt`, `include/veingine/loop/clock.hpp`, `tests/loop_test.cpp`. Keep integer nanoseconds, overflow checking, elapsed deadlines and no cumulative drift. Windows QPC and waitable timer/recheck; test conversion arithmetic on Linux, and actual deadline/interrupt behavior on respective platforms. Preserve native POSIX absolute clock_nanosleep and relative fallback used by macOS, with tests. No SDL dependency on the dedicated server.

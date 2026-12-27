@@ -184,6 +184,10 @@
   primitives, actual concurrent TLS owners and independent Fog oracle,
   TSan, Linux SDK and MinGW PE checks. Native socket/filesystem port and
   remaining tool/managed atomics remain.
+- [x] PathPicker and Viewer worker ownership uses shared native threading
+  and publication, checked consuming join, actual tool fault controls,
+  TSan, and software SDL/OpenGL Viewer round-trip/preview tests. Native
+  filesystem portability remains separate.
 - [ ] Versioned public release docs, dependency graph/header checks, CI,
   Windows/macOS actual build/runtime,
   fuzzing, TSan/LSan where supported and reproducible performance checks.

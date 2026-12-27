@@ -63,7 +63,7 @@ void package_dispatch(App &app){
     auto &panel=app.view.packages;
     if(panel.request==PackageAction::none)return;
     const auto request=package_panel_take(panel);
-    if(app.package_job.active)return;
+    if(package_job_active(app.package_job))return;
     if(request.action==PackageAction::open){package_panel_result(panel,request.action,open_mount(app,request.path));return;}
     const auto result=package_job_start(app.package_job,request,app.mount?app.mount->browser.pack:nullptr);
     if(result.status==a::ASSET_OK)package_panel_busy(panel,request.action);
@@ -101,7 +101,7 @@ bool interactive(App &app){
         while(SDL_PollEvent(&event)){
             u::UiInput in{};const auto kind=examples::ui_event(app.input,event,&in);
             if(kind==examples::UiEventKind::close){
-                if(app.package_job.active){close_requested=true;}
+                if(package_job_active(app.package_job)){close_requested=true;}
                 else running=false;
                 break;
             }
@@ -112,7 +112,7 @@ bool interactive(App &app){
             }
         }
         package_poll(app);
-        if(close_requested&&!app.package_job.active)running=false;
+        if(close_requested&&!package_job_active(app.package_job))running=false;
         if(!running)break;
         if(!ready){SDL_Delay(20);continue;}
         if(pending_cancel){if(!dispatch(app,examples::ui_cancel(app.input)))return false;pending_cancel=false;}

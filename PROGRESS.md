@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V242 — shared Fog publication and TLS references (27.12.2026). Ранее записанные
+Текущий проверенный срез: V243 — PathPicker and Viewer native worker ownership (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -29,6 +29,27 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V243: PathPicker and Viewer native worker ownership
+
+- Both tool workers now use the shared native Thread and AtomicWord32
+  completion publication. No separate active flag: the owned handle is
+  the source of truth; private owner queries are explicit. Native joins
+  are checked before moving results, freeing listing storage or dropping
+  a borrowed package. Ordinary thread-start failure still returns error;
+  impossible consuming join failure diagnoses and fails-stop.
+- Actual directory and package-worker tests2/2 (.02s): failed start retry,
+  duplicate start, outstanding scan destroy, real pack/verify/unpack and
+  exact payload; three injected native join failures terminate before
+  continuing. No filesystem confinement/policy change; tool filesystem
+  operations remain Linux-specific. ASan/UBSan2/2 (.04s), TSan2/2 (.05s),
+  standalone path picker1/1 (.01s), architecture checks4/4 (4.10s).
+- Actual SDL/Mesa Viewer tool suite11/11 (12.93s), package picker and
+  round-trip operations, waveform, virtual list, skinned preview, OBJ
+  conversion and atlas; inspected actual1120×700 picker/package screenshots.
+  DirectoryScan8232→8240B, PackageJob12368→12376B (+8B per worker, no
+  per-entry cost). No production game/engine code changed in this slice.
+  No owner build/GPU/push/binaries.
 
 ### 27 декабря — V242: shared Fog publication and TLS references
 

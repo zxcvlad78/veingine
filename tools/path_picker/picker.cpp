@@ -21,7 +21,7 @@ bool set_directory(Picker &p,const char *dir){snprintf(p.directory_text,sizeof(p
 bool begin_scan(Picker &p,const char *path){
     p.selected=UINT32_MAX;p.dirty=true;p.keyboard_selection=false;
     if(!virtual_dataset(p.surface,p.list,0))return false;
-    if(p.scan.active){if(strnlen(path,sizeof(p.pending_directory))==sizeof(p.pending_directory)){message(p,"Path too long.");return true;}
+    if(scan_active(p.scan)){if(strnlen(path,sizeof(p.pending_directory))==sizeof(p.pending_directory)){message(p,"Path too long.");return true;}
         snprintf(p.pending_directory,sizeof(p.pending_directory),"%s",path);p.queued=true;p.discard_scan=true;message(p,"Waiting for prior scan…");return true;}
     const int err=scan_start(p.scan,path,p.limit);
     if(err){error_message(p,err);return true;}
@@ -49,12 +49,12 @@ bool bind_rows(Picker &p){
     return true;
 }
 bool close(Picker &p){
-    if(p.scan.active)p.discard_scan=true;
+    if(scan_active(p.scan))p.discard_scan=true;
     p.queued=false;p.active=false;p.target={};p.focus_list=false;p.keyboard_selection=false;
     return ui_tree_popup_close(p.surface.tree,p.body)==TREE_OK;
 }
 bool choose_path(Picker &p){
-    if(p.scan.active||p.queued){message(p,"Wait for directory scan.");return true;}
+    if(scan_active(p.scan)||p.queued){message(p,"Wait for directory scan.");return true;}
     if(!p.listing.path[0]){message(p,"Open an actual directory first.");return true;}
     char chosen[path_capacity];
     if(p.mode==Mode::existing_directory){
@@ -75,7 +75,7 @@ bool choose_path(Picker &p){
     return close(p);
 }
 bool activate_row(Picker &p){
-    if(p.scan.active||p.queued||p.selected>=p.listing.count)return true;
+    if(scan_active(p.scan)||p.queued||p.selected>=p.listing.count)return true;
     const auto &e=p.listing.entries[p.selected];
     if(e.kind==EntryKind::directory){char dir[path_capacity];if(!join_path(p.listing.path,e.name,dir)){message(p,"Path too long.");return true;}
         return set_directory(p,dir)&&begin_scan(p,dir);}
@@ -84,7 +84,7 @@ bool activate_row(Picker &p){
     return set_name(p,e.name)&&choose_path(p);
 }
 bool select_row(Picker &p,uint32_t index){
-    if(index>=p.listing.count||p.scan.active||p.queued)return true;
+    if(index>=p.listing.count||scan_active(p.scan)||p.queued)return true;
     p.selected=index;p.dirty=true;
     const auto &e=p.listing.entries[index];
     if(e.kind==EntryKind::file&&(p.mode==Mode::existing_file||p.mode==Mode::file_path)){if(!set_name(p,e.name))return false;}
@@ -160,7 +160,7 @@ bool picker_layout(Picker &p){
 }
 bool picker_input(Picker &p,const ui::UiInput &in,const ui::UiTreeRoute &route){
     if(!p.active)return true;
-    if(route.closed_popup==p.body){p.active=false;p.target={};p.keyboard_selection=false;p.queued=false;p.discard_scan=p.scan.active;p.focus_list=false;return true;}
+    if(route.closed_popup==p.body){p.active=false;p.target={};p.keyboard_selection=false;p.queued=false;p.discard_scan=scan_active(p.scan);p.focus_list=false;return true;}
     auto &s=p.surface;
     const bool navigation=(in.keys_pressed&(UI_UP|UI_DOWN|UI_HOME|UI_END))!=0;
     if(route.layout_required){if(navigation)p.keyboard_selection=true;return true;}
@@ -173,7 +173,7 @@ bool picker_input(Picker &p,const ui::UiInput &in,const ui::UiTreeRoute &route){
         return set_directory(p,up)&&begin_scan(p,up);
     }
     if(clicked(s,p.choose)||(p.mode!=Mode::existing_directory&&name->submitted))return choose_path(p);
-    if(p.scan.active||p.queued)return true;
+    if(scan_active(p.scan)||p.queued)return true;
     if(navigation&&route.focused.generation){
         if(const auto *b=virtual_binding(s,p.list,route.focused);b&&!select_row(p,b->item))return false;
     }

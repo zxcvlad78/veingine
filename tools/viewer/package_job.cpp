@@ -1,4 +1,5 @@
 #include "package_job.hpp"
+#include "veingine/threading/sync.hpp"
 #include "operations.hpp"
 #include "conversion.hpp"
 #include <errno.h>
@@ -18,7 +19,7 @@ void *run_job(void *opaque){
             j.request.root,j.request.path,{j.limits.max_file_bytes,128u*1024u*1024u,j.limits.max_file_bytes,package_path_capacity});break;
     default:j.result={ASSET_INVALID,0};break;
     }
-    __atomic_store_n(&j.done,true,__ATOMIC_RELEASE);return nullptr;
+    threading::atomic_store_release(j.done,1);return nullptr;
 }
 bool path_ok(const char *p){const size_t n=strnlen(p,package_path_capacity);return n&&n<package_path_capacity;}
 }
@@ -28,7 +29,7 @@ assets::PackLimits package_limits(){
 }
 assets::AssetError package_job_start(PackageJob &j,const PackageRequest &req,const assets::AssetPack *pack){
     using namespace assets;
-    if(j.active)return {ASSET_BUSY,0};
+    if(package_job_active(j))return {ASSET_BUSY,0};
     bool valid=false;
     switch(req.action){
     case PackageAction::pack:valid=path_ok(req.root)&&path_ok(req.manifest)&&path_ok(req.path);break;
@@ -39,17 +40,17 @@ assets::AssetError package_job_start(PackageJob &j,const PackageRequest &req,con
     }
     if(!valid)return {ASSET_INVALID,0};
     j.request=req;j.pack=pack;j.limits=package_limits();j.result={};
-    __atomic_store_n(&j.done,false,__ATOMIC_RELAXED);
-    const int error=pthread_create(&j.thread,nullptr,run_job,&j);
+    j.done=0;
+    const int error=threading::thread_start(&j.thread,run_job,&j);
     if(error){j.pack=nullptr;return {ASSET_IO,error};}
-    j.active=true;return {ASSET_OK,0};
+    return {ASSET_OK,0};
 }
 void package_job_join(PackageJob &j){
-    if(!j.active)return;
-    pthread_join(j.thread,nullptr);j.active=false;j.pack=nullptr;
+    if(!package_job_active(j))return;
+    threading::require_sync(threading::thread_join(&j.thread),"viewer package job");j.pack=nullptr;
 }
 bool package_job_poll(PackageJob &j,assets::AssetError *result){
-    if(!j.active||!result||!__atomic_load_n(&j.done,__ATOMIC_ACQUIRE))return false;
+    if(!package_job_active(j)||!result||!threading::atomic_load_acquire(j.done))return false;
     package_job_join(j);*result=j.result;return true;
 }
 const char *package_action_name(PackageAction a){
