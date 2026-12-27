@@ -497,16 +497,7 @@ AssetStatus asset_retain(AssetServer *s, AssetHandle h) {
     ++s->slots[h.slot].references;
     return ASSET_OK;
 }
-static AssetStatus release_reference(AssetServer *s, AssetHandle h, const AssetTypeId *expected) {
-    if (!s)
-        return ASSET_INVALID;
-    if (!detail::owner(s))
-        return ASSET_BUSY;
-    if (!lookup(s, h))
-        return ASSET_STALE;
-    auto &slot = s->slots[h.slot];
-    if (expected && (expected->owner != s->owner || expected->index != slot.type))
-        return ASSET_INVALID;
+static AssetStatus release_live_reference(AssetServer *s,AssetHandle h,Slot &slot) {
     if (slot.references == slot.pins)
         return ASSET_INVALID;
     if (!--slot.references) {
@@ -521,11 +512,34 @@ static AssetStatus release_reference(AssetServer *s, AssetHandle h, const AssetT
     }
     return ASSET_OK;
 }
+static AssetStatus release_reference(AssetServer *s, AssetHandle h, const AssetTypeId *expected) {
+    if (!s)
+        return ASSET_INVALID;
+    if (!detail::owner(s))
+        return ASSET_BUSY;
+    if (!lookup(s, h))
+        return ASSET_STALE;
+    auto &slot = s->slots[h.slot];
+    if (expected && (expected->owner != s->owner || expected->index != slot.type))
+        return ASSET_INVALID;
+    return release_live_reference(s,h,slot);
+}
 AssetStatus asset_release(AssetServer *s, AssetHandle h) {
     return release_reference(s,h,nullptr);
 }
 AssetStatus asset_release_typed(AssetServer *s, AssetHandle h, AssetTypeId expected) {
     return release_reference(s,h,&expected);
+}
+static AssetStatus pin_live(Slot &slot) {
+    if (slot.work!=none)
+        return ASSET_BUSY;
+    if (slot.state!=ASSET_READY || !slot.value)
+        return ASSET_INVALID;
+    if (slot.references==UINT32_MAX)
+        return ASSET_LIMIT;
+    ++slot.references;
+    ++slot.pins;
+    return ASSET_OK;
 }
 AssetStatus asset_pin_ready(AssetServer *s, AssetHandle h, AssetTypeId expected,const void **out) {
     if (!s || !out)
@@ -537,29 +551,71 @@ AssetStatus asset_pin_ready(AssetServer *s, AssetHandle h, AssetTypeId expected,
     auto &slot=s->slots[h.slot];
     if (expected.owner!=s->owner || expected.index!=slot.type)
         return ASSET_INVALID;
-    if (slot.work!=none)
-        return ASSET_BUSY;
-    if (slot.state!=ASSET_READY || !slot.value)
-        return ASSET_INVALID;
-    if (slot.references==UINT32_MAX)
-        return ASSET_LIMIT;
-    ++slot.references;
-    ++slot.pins;
-    *out=slot.value;
-    return ASSET_OK;
+    const auto status=pin_live(slot);
+    if(status==ASSET_OK)*out=slot.value;
+    return status;
 }
-AssetStatus asset_unpin(AssetServer *s,AssetHandle h) {
-    if (!s)
-        return ASSET_INVALID;
-    if (!detail::owner(s))
-        return ASSET_BUSY;
+static AssetStatus unpin_one(AssetServer *s,AssetHandle h) {
     if (!lookup(s,h))
         return ASSET_STALE;
     auto &slot=s->slots[h.slot];
     if (!slot.pins)
         return ASSET_INVALID;
     --slot.pins;
-    return asset_release(s,h);
+    return release_live_reference(s,h,slot);
+}
+AssetStatus asset_unpin(AssetServer *s,AssetHandle h) {
+    if (!s)
+        return ASSET_INVALID;
+    if (!detail::owner(s))
+        return ASSET_BUSY;
+    return unpin_one(s,h);
+}
+AssetStatus asset_pin_ready_many(AssetServer *s,const AssetHandle *handles,uint32_t count,
+                                 const void *tag,AssetPinned *out) {
+    if(!s)return ASSET_INVALID;
+    if(!detail::owner(s))return ASSET_BUSY;
+    if(!count)return ASSET_OK;
+    if(!handles||!tag||!out||size_t(count)>SIZE_MAX/sizeof(*handles)||
+       size_t(count)>SIZE_MAX/sizeof(*out))return ASSET_INVALID;
+    const uintptr_t input=reinterpret_cast<uintptr_t>(handles),output=reinterpret_cast<uintptr_t>(out);
+    const size_t input_bytes=size_t(count)*sizeof(*handles),output_bytes=size_t(count)*sizeof(*out);
+    if(input_bytes>UINTPTR_MAX-input||output_bytes>UINTPTR_MAX-output||
+       (input<output+output_bytes&&output<input+input_bytes))return ASSET_INVALID;
+    // Owner-local tentative counters, never publish results until every pin
+    // succeeds. Each acquired slot already had a reference, so rollback
+    // cannot retire a slot, run callbacks or change a payload revision.
+    uint32_t i=0;
+    for(;i<count;++i){
+        const auto h=handles[i];
+        AssetStatus status=ASSET_STALE;
+        if(lookup(s,h)){
+            auto &slot=s->slots[h.slot];
+            status=s->types[slot.type-1].type_tag==tag?pin_live(slot):ASSET_INVALID;
+        }
+        if(status!=ASSET_OK){
+            while(i){
+                auto &slot=s->slots[handles[--i].slot];
+                --slot.references;
+                --slot.pins;
+            }
+            return status;
+        }
+    }
+    for(i=0;i<count;++i)out[i]={handles[i],s->slots[handles[i].slot].value};
+    return ASSET_OK;
+}
+AssetStatus asset_unpin_many(AssetServer *s,const AssetPinned *pins,uint32_t count) {
+    if(!s)return ASSET_INVALID;
+    if(!detail::owner(s))return ASSET_BUSY;
+    if((count&&!pins)||size_t(count)>SIZE_MAX/sizeof(*pins)||
+       size_t(count)*sizeof(*pins)>UINTPTR_MAX-reinterpret_cast<uintptr_t>(pins))return ASSET_INVALID;
+    AssetStatus result=ASSET_OK;
+    while(count){
+        const auto status=unpin_one(s,pins[--count].handle);
+        if(result==ASSET_OK&&status!=ASSET_OK)result=status;
+    }
+    return result;
 }
 AssetStatus asset_reload(AssetServer *s, AssetHandle h) { return reload(s, h, false, nullptr, 0); }
 AssetStatus asset_reload_memory(AssetServer *s, AssetHandle h, const void *bytes, size_t size) {

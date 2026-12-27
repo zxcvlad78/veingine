@@ -62,6 +62,24 @@ registered with its own decode/finalize/destroy functions.
   last use. Access no raw payload pointer across asset_pump/release/reload;
   resolve at point of use. An absent/loading/stale handle is not a fabricated
   fallback: render counts unavailable, audio waits/rejects, script skips.
+- Immutable dependency leases: `asset_pin_ready` validates the exact dynamic
+  type; `asset_pin_ready_many` accepts a disjoint caller-owned handle array,
+  one common native type tag and caller-owned `AssetPinned` result rows
+  (24 bytes on 64-bit). Compatible registered loaders can share the tag.
+  Each occurrence owns one pin, including duplicates. Acquisition is atomic:
+  pending/reloading, failed, stale, wrong-tag or reference-limit entries
+  roll back tentative counters, leave the result array unchanged, and do
+  not invoke any destructor or change revision. No allocation, no extra
+  per-slot metadata, and only one owner admission per group. The payload
+  and nested storage remain immutable until the matching unpin, even
+  across unrelated publications. Ordinary release cannot consume a pin.
+  Use exact typed single pinning after context checks for backend-specific
+  payloads. `asset_unpin_many` releases in reverse acquisition order and
+  consumes all valid pins, returning the first error; BUSY from a foreign
+  or reentrant caller leaves the group intact. Do not retry an admitted
+  group after an error. Caller arrays must remain live throughout both
+  calls, and all consumers must be destroyed before releasing leases.
+  Explicit groups are not an automatic dependency graph/hot-reload policy.
 - Last release retires ready work immediately or cancels pending publication.
   Queued work can be skipped; a deduplicated request can revive a still-live
   pending key (new generation, original copied input). The released handle

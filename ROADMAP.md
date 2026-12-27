@@ -197,6 +197,10 @@
 - [x] AssetServer/vngpck: compact validated mounted TOC key storage, retain
   native metadata once; actual 20k fixture removes 480,000 bytes with exact
   payloads/lookups, unchanged wire format and real packed runtime.
+- [x] AssetServer: explicit atomic native-tag dependency lease groups,
+  exact duplicate/reference rollback, owner/callback admission, reverse
+  teardown; SchemaBundle uses shared kernel with unchanged row footprint.
+  Actual 10k/100k resident resources measured.
 - [ ] AssetServer: custom types/leases, безопасная загрузка и единая
   schema/codec, async/hot reload diagnostics, зависимые asset references,
   portable mounts, packaged mod pipeline and version compatibility.

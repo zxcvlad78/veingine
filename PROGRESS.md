@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V272 — visible 3D particle submission (28.12.2026). Ранее записанные
+Текущий проверенный срез: V273 — atomic AssetServer dependency leases (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -31,6 +31,52 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 28 декабря — V273: атомарные группы native-tag asset leases
+
+- Проблема: SchemaBundle повторял для каждого файла asset_info, проверку
+  type_tag и owner-only pin, вручную сохранял/откатывал те же дескрипторы.
+  Новый явный `asset_pin_ready_many` принимает массив borrowed handles,
+  общий native tag и caller-owned `AssetPinned` rows, без аллокаций.
+  Compatible loader types с одним tag допустимы; context-bound ресурсы
+  по-прежнему используют точный type/context. Каждое вхождение (включая
+  дубликаты) владеет отдельным pin. Одна owner admission; tentative
+  reference/pin counters откатываются без callback, retirement и revision
+  changes; результат публикуется только после успеха всей группы.
+  No changes to Slot, AssetHandle, wire/pack format.
+- `asset_unpin_many` в обратном порядке потребляет все валидные pins,
+  возвращает first error; BUSY foreign/reentrant не потребляет ничего.
+  Caller-owned arrays обязаны пережить весь вызов. Shared single/batch
+  pin_live и release_live_reference, один путь final release. SchemaBundle
+  использует общий код, original 24 B/row on 64-bit unchanged;
+  metadata still freed on admitted teardown, even if a pin is stale.
+  Не автоматический dependency graph или sandbox native loaders.
+- Native actual 10k/100k distinct asynchronously decoded resident
+  resources, 6 paired samples per path, same build, exact payload digest,
+  verified every ref count, same payload bytes, all reclaimed after final
+  release (AssetStats, not process-wide leak proof). Baseline prior
+  consumer-style info/tag/single-pin loop vs batch, median:
+  10k pin 0.1815→0.036ms, unpin 0.059→0.019ms;
+  100k pin 1.951→0.4795ms, unpin 0.7625→0.2655ms.
+  100k result rows 2,400,000B on both paths; resident payload 4,988,890B
+  unchanged and 0 after final release. No additional persistent per-slot
+  index, no claim of game FPS or general load-time improvement.
+- Contracts: pending/failed/stale/foreign/type mismatch, duplicate counter
+  limit and rollback, unchanged output/alias rejection, compatible
+  registered types, exact retained value across unrelated pump, pin-only
+  ref, best-effort stale-middle teardown, owner/finalizer refusal.
+  Schema bundle native tests (including graph/registry/defaults/requirements
+  and foreign/reentrant rollback) passed unchanged.
+- Complete clean root Werror Release 1131 build steps, selected CPU
+  257/257 (58.24s), additional asset/package/dedicated CPU 7/7 (9.42s),
+  actual cloud SDL/Mesa GL 11/11 (149.08s) + real custom-schema/mod menu,
+  native ECS save/load and loopback schema-match/refusal, Ashbound author
+  mod, packed runtime and console rejection 4/4 (110.52s). SDK inner12/12.
+  Standalone AssetServer 16/16, focused ASan/UBSan assets16/16 and schema3/3
+  (leak detector disabled; no leak-free claim). Selected suite, not all
+  395 configured tests. Owner GPU/binaries, Windows/macOS/WAN untested.
+- Next: profile audio control/callback full-capacity voice scans and
+  preserve exact slot/accumulation order; continue remaining core roadmap.
 
 ### 28 декабря — V272: opt-in 3D particle visible compaction
 

@@ -64,6 +64,22 @@ AssetStatus asset_release_typed(AssetServer *, AssetHandle, AssetTypeId expected
 // release all pins before destroying the server. Ordinary release cannot consume a pin.
 AssetStatus asset_pin_ready(AssetServer *,AssetHandle,AssetTypeId expected,const void **out);
 AssetStatus asset_unpin(AssetServer *,AssetHandle);
+// A group of immutable dependency leases sharing a declared native tag.
+// No allocation, no partial acquisition, and results untouched on failure.
+// Every occurrence (including duplicate handles) owns a separate pin.
+// Input and output arrays must be caller-owned, disjoint, and live throughout
+// the call; count zero is an owner-only no-op.
+// For context-bound payloads use exact typed pinning after checking context.
+struct AssetPinned { AssetHandle handle; const void *value; };
+AssetStatus asset_pin_ready_many(AssetServer *,const AssetHandle *,uint32_t count,
+                                 const void *type_tag,AssetPinned *out);
+// Caller-owned rows must remain live throughout this call, even if a final
+// release retires every payload. Reverse acquisition order; consumes every
+// valid pin and returns the first
+// error. Foreign/reentrant callers consume none. Do not retry an admitted
+// group after an error: its valid references have already been released.
+AssetStatus asset_unpin_many(AssetServer *,const AssetPinned *,uint32_t count);
+
 // Same handle; old ready resource remains accessible until successful pump.
 // Failed decode/finalize preserves old revision. If destroying the old value
 // throws after a successful reload, the new value is published and AssetInfo

@@ -38,7 +38,8 @@ value validation.
 ### Asset-backed custom ECS components
 A ready schema asset can be pinned with `asset_pin_ready` (an additional
 reference which blocks reload until `asset_unpin`). `schema_bundle_pin`
-pins the selected typed SchemaFile assets on the AssetServer owner thread,
+uses the shared atomic `asset_pin_ready_many` lease API for the selected
+SchemaFile tag on the AssetServer owner thread,
 checks the shared canonical registry and exposes their existing immutable
 descriptor graph. It retains each exact pin and the corresponding immutable
 SchemaFile pointer. Registration reads the pinned files directly instead
@@ -52,7 +53,8 @@ Destroy all consumers, registries and worlds before releasing the bundle.
 A foreign-thread or reentrant `schema_bundle_pin` / `schema_bundle_destroy`
 returns ASSET_BUSY before acquiring or losing any pin. In particular, BUSY
 on destroy leaves the bundle valid for retry on the owner. An admitted
-owner destroy attempts every exact pin and consumes the bundle, reporting
+owner destroy delegates to `asset_unpin_many` (reverse order), attempts
+every exact pin and consumes the bundle, reporting
 the first unpin failure (unexpected under the ownership contract); do not
 retry the consumed bundle. A null bundle is a successful no-op. Exceptional
 `schema_bundle_discard_after_server_destroy` is only for the already
