@@ -130,6 +130,11 @@
 - [x] ECS: exact bounded per-cursor mixed sparse table predicate cache,
   reuse idle counters without added bytes; actual 100k interleaved archetypes
   16.8× at 32 terms, fallback and full main/optional regression.
+- [x] ECS: exact retained dependency admission for exchange/remove-many/
+  reserve-exchange traverses actual archetype and active sparse pools,
+  shared generation-qualified sparse lookup. Actual 100k native handles
+  with 4096 registered types, 200k exchanges per sample: 56.08× p50,
+  256 additional active foreign pools: 3.93×, unchanged ECS bytes.
 - [ ] ECS: уменьшение cache miss/памяти, профилирование реальных запросов,
   безопасные structural phases, typed system access, scheduler/jobs и
   нагрузочные тесты без fake work.

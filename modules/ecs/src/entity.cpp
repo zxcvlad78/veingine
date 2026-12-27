@@ -59,8 +59,7 @@ bool ecs_has(const EcsWorld *w, EcsEntity e, EcsComponent component) {
     if (c.desc.storage == ECS_SPARSE) {
         // Membership owns a live generational handle in the dense pool.
         // Do not fetch the separate location array on a sparse-only check.
-        const uint32_t index = sparse_index(c.sparse, e.index);
-        return index && c.sparse.dense.entities[index - 1].generation == e.generation;
+        return sparse_entry(c.sparse,e)!=0;
     }
     const auto &l = w->locations[e.index];
     return l.generation == e.generation && l.table != none &&
@@ -280,21 +279,31 @@ static EcsStatus exchange_components(EcsWorld *w,EcsEntity e,EcsTypes removed,Ec
         while(lo<hi){const uint32_t mid=lo+(hi-lo)/2;if(removed.ids[mid]<id)lo=mid+1;else hi=mid;}
         return lo<removed.count&&removed.ids[lo]==id;
     };
-    // Existing insertion-time relations are not cascaded. Reject if a
-    // retained component explicitly depends on one of the removed IDs.
-    for(uint32_t id=0;removed.count&&id<w->component_count;++id){
-        const auto &c=w->components[id];
-        if(!c.requirement_count||requested(id)||!ecs_has(w,e,id))continue;
-        for(uint32_t j=0;j<c.requirement_count;++j)
-            if(requested(c.requirements[j].type))return ECS_INVALID;
+    const auto source_index=w->locations[e.index].table;
+    const auto &source=w->tables[source_index];
+    // Existing insertion-time relations are not cascaded. Only components
+    // actually retained by the entity can forbid removal. Use its exact
+    // archetype signature and the existing active sparse-pool index rather
+    // than walking every registered (possibly unused mod) component type.
+    if(removed.count){
+        auto conflict=[&](EcsComponent id,bool sparse){
+            const auto &c=w->components[id];
+            if(!c.requirement_count)return false;
+            if((sparse&&!sparse_entry(c.sparse,e))||requested(id))return false;
+            for(uint32_t j=0;j<c.requirement_count;++j)
+                if(requested(c.requirements[j].type))return true;
+            return false;
+        };
+        for(uint32_t i=0;i<source.count;++i)
+            if(conflict(source.ids[i],false))return ECS_INVALID;
+        for(uint32_t i=0;i<w->active_count;++i)
+            if(conflict(w->active_sparse[i],true))return ECS_INVALID;
     }
     uint32_t closure=0;
     if(added!=none){
         if(!collect_requirements(w,{&added,1},initial,&closure))return ECS_MEMORY;
         for(uint32_t i=0;i<closure;++i)if(requested(w->require_queue[i].type))return ECS_INVALID;
     }
-    const auto source_index=w->locations[e.index].table;
-    const auto &source=w->tables[source_index];
     const EcsTypes combined=closure?required_table(w,&source):EcsTypes{source.ids,source.count};
     uint32_t n=0;
     for(uint32_t i=0;i<combined.count;++i)if(!requested(combined.ids[i]))w->scratch[n++]=combined.ids[i];

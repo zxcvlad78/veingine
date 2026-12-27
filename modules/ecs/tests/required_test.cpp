@@ -405,6 +405,51 @@ static void atomic_exchange(){
           "archetype capacity refusal preserves old membership");
     ecs_destroy(w);
 }
+static void retained_dependency_membership(){
+    constexpr uint32_t types=1024;
+    auto *w=ecs_create({8,types,16});check(w,"wide retained dependency world");
+    const auto value=reg(w,ECS_ARCHETYPE),old=reg(w,ECS_SPARSE),next=reg(w,ECS_ARCHETYPE);
+    const auto dense_root=reg(w,ECS_ARCHETYPE,true),sparse_root=reg(w,ECS_SPARSE,true),foreign_root=reg(w,ECS_SPARSE,true);
+    const int initial=23,replacement=57,payload=89;
+    const EcsComponent roots[]{dense_root,sparse_root,foreign_root};
+    for(auto root:roots)
+        check(ecs_require(w,root,old,&initial)==ECS_OK,"guard requires old");
+    for(uint32_t i=6;i<types;++i){
+        const auto unused=reg(w,i%2?ECS_ARCHETYPE:ECS_SPARSE,true);
+        check(ecs_require(w,unused,old,&initial)==ECS_OK,"unused authored guard");
+    }
+    EcsEntity plain{},dense{},sparse{},both{},foreign{};
+    const EcsComponent plain_types[]{value,old},dense_types[]{value,dense_root},sparse_types[]{value,sparse_root};
+    const EcsComponent both_types[]{value,dense_root,sparse_root},foreign_types[]{value,foreign_root};
+    check(ecs_spawn(w,{plain_types,2},&plain)==ECS_OK&&ecs_set(w,plain,value,&payload)==ECS_OK&&ecs_set(w,plain,old,&initial)==ECS_OK&&
+          ecs_spawn(w,{dense_types,2},&dense)==ECS_OK&&ecs_spawn(w,{sparse_types,2},&sparse)==ECS_OK&&
+          ecs_spawn(w,{both_types,3},&both)==ECS_OK&&ecs_spawn(w,{foreign_types,2},&foreign)==ECS_OK,"exact active guards");
+    const EcsEntity guarded[]{dense,sparse,both,foreign};
+    for(auto e:guarded){
+        check(ecs_exchange(w,e,{&old,1},next,&replacement)==ECS_INVALID&&
+              ecs_reserve_exchange(w,e,{&old,1},next)==ECS_INVALID&&
+              ecs_remove_many(w,e,{&old,1})==ECS_INVALID&&read(w,e,old)==initial&&!ecs_has(w,e,next),
+              "retained dense or sparse guard rejects without publication");
+    }
+    // A sparse pool is active on another entity sharing the same archetype,
+    // but that membership and unused schemas must not block a plain row.
+    check(ecs_reserve_exchange(w,plain,{&old,1},next)==ECS_OK&&
+          read(w,plain,old)==initial&&!ecs_has(w,plain,next)&&
+          ecs_exchange(w,plain,{&old,1},next,&replacement)==ECS_OK&&
+          !ecs_has(w,plain,old)&&read(w,plain,next)==replacement&&read(w,plain,value)==payload,
+          "absent guards do not constrain actual entity");
+    const EcsComponent remove_both[]{old,dense_root,sparse_root};
+    check(ecs_exchange(w,both,{remove_both,3},next,&replacement)==ECS_OK&&
+          !ecs_has(w,both,old)&&!ecs_has(w,both,dense_root)&&!ecs_has(w,both,sparse_root)&&
+          read(w,both,next)==replacement,"remove all retained guards in one transaction");
+    const EcsComponent remove_sparse[]{old,sparse_root};
+    check(ecs_remove_many(w,sparse,{remove_sparse,2})==ECS_OK&&!ecs_has(w,sparse,old)&&!ecs_has(w,sparse,sparse_root)&&
+          ecs_has(w,sparse,value)&&ecs_has(w,foreign,foreign_root)&&read(w,foreign,old)==initial&&
+          ecs_has(w,dense,dense_root)&&read(w,dense,old)==initial,"sparse activation removal and unrelated membership");
+    check(ecs_exchange(w,plain,{&next,1},old,&initial)==ECS_OK&&read(w,plain,old)==initial&&
+          !ecs_has(w,plain,next)&&read(w,plain,value)==payload&&ecs_entity_count(w)==5,"reverse preserves handle and payload");
+    ecs_destroy(w);
+}
 #if defined(VEINGINE_TEST_WRAP_ECS_ALLOC)
 static void injected_remove_many(){
     bool success=false;unsigned failures=0;
@@ -448,7 +493,7 @@ static void injected_exchange(){
 int main() {
     graph();
     atomic_remove_many();
-    atomic_exchange();
+    atomic_exchange();retained_dependency_membership();
     registration_bundle();reserve_exchange_contract();
     aligned_requirement_defaults();
     initial_callback_failures();

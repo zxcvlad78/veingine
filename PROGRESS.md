@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V260 — silent spatial voice mixing (27.12.2026). Ранее записанные
+Текущий проверенный срез: V261 — ECS retained dependency validation (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -31,6 +31,69 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V261: ECS — точная проверка зависимостей обмена
+
+- Проблема в `exchange_components`: `ecs_exchange`,
+  `ecs_remove_many` и `ecs_reserve_exchange` при удалении делали
+  полный обход всех зарегистрированных компонентных типов, даже если
+  они не принадлежат сущности (например, большой каталог модов).
+  Проверка retained direct requirements переходит на настоящее
+  sorted archetype signature и уже существующий список active sparse
+  pools. Один внутренний `sparse_entry` подтверждает generation
+  принадлежности и применяется также в `ecs_has`/`ecs_get`;
+  не создаём дополнительный sparse reverse index, копию schema,
+  аллокацию, per-entity память или изменение public ABI. Промежуточный
+  вариант с повторным public ecs_has дал 314.274 ms на 256 active
+  foreign pools; общий внутренний lookup в трёх парных runs — 130.755 ms.
+  Final отдельное сравнение с исходной версией ниже. Проверки
+  транзакции до reserve/commit, порядок приоритетов required values,
+  atomic failure/retained membership и structural lock сохранены.
+- `retained_dependency_membership`: 1024 зарегистрированных types
+  (включая inactive guards), actual dense/sparse guards, foreign
+  active pool в той же архитектуре, reserve и отказ удаления
+  retained dependency, удаление root+dependency вместе, обратный
+  exchange, сохранность exact handles/payload/foreign rows.
+  Existing required tests включают OOM injection, runtime alignment,
+  capacity failure, stale version и read/access guards. Standalone
+  Release ECS 2/2 (0.18s); Debug Werror ASan/UBSan 2/2 (3.79s),
+  LSan disabled; standalone example 4/4 (0.07s).
+- Новый `examples/ecs/exchange_demo.cpp`: 100000 действительных
+  ECS handles, 200000 native exchanges в каждой измеряемой паре
+  (sparse old → dense next → sparse old), actual payloads,
+  retained dense/sparse roots; 2 warmup и 5 timed cycles.
+  Вне timing каждый row проверяется на точное значение,
+  membership и checksum; foreign pool и world allocations
+  проверяются после каждого цикла. Без дополнительных per-row bytes,
+  прыжков через проверки и имитации работы. Четыре AB/BA process
+  pairs на Cloud CPU1, GCC14 Release, median per-run p50/p95:
+  - 6 types 26.658→25.735 /31.639→32.294 ms (почти паритет);
+  - 64 types 46.562→25.624 /53.922→31.335 ms;
+  - 1024 types 350.877→24.372 /414.495→27.556 ms;
+  - 4096 types 1317.494→23.491 /1421.592→27.343 ms (56.08× p50);
+  - 1024 types +256 extra active foreign pools 542.964→138.194
+    /598.514→168.003 ms (3.93× p50).
+  Все actual payload/guard/foreign checks, checksum 5000050000
+  и requested bytes совпали; 4096-type scenario 7325332 B.
+  Active sparse scan остаётся зависимым от active count, p95
+  малого registry немного выше; не выдаём benchmark за FPS,
+  whole-game 100k или прямой замер hardware cache misses.
+- Cloud GCC14 Werror Release: полный root build 1075 jobs,
+  render/audio/TLS/examples/client ON, реальные Bullet/Jolt5.7.0/
+  Box2D3.1.1 ON (legacy Box2D2.4 и .NET в этом срезе отдельно не
+  повторяли), editor OFF. 237/237 exact named tests (70.96s),
+  включая 97 native physics tests/demos/bridge, ECSDB, jobs/schedule,
+  Veinbash inventory/match, procedural_style, module_boundaries и
+  relocated SDK 12/12 inner actual runtimes (три physics adapters,
+  software GL и dummy SDL audio). Actual SDL/Mesa integration 5/5
+  (161.93s): ECS render, UI demo, inventory popup/drag, Scarred Roads
+  actual combat loss/replacement with exact save/restore, полная
+  client interaction. 1280×800 inventory и restored prosthesis
+  frames визуально проверены. Измерение Cloud software renderer,
+  не производительность GPU владельца и не художественная приёмка.
+- Без изменений игрового баланса/содержимого, no owner build/GPU,
+  cap60 и стабильные бинарники сохранены. Повторный полный проектный
+  аудит остаётся открытым после завершения дорожной карты.
 
 ### 27 декабря — V260: исключение лишней работы тихих голосов
 

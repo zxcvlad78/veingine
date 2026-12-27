@@ -185,6 +185,12 @@ inline size_t page_count(const EcsWorld *w) { return (size_t(w->config.max_entit
 inline uint32_t sparse_index(const Pool &p, uint32_t id) {
     return detail::sparse_index_at(p.pages,id,page_shift,page_rows-1);
 }
+// Pool ownership is generation-qualified even when caller already knows
+// the component storage kind. Zero remains the missing-row sentinel.
+inline uint32_t sparse_entry(const Pool &p,EcsEntity e){
+    const uint32_t index=sparse_index(p,e.index);
+    return index&&p.dense.entities[index-1].generation==e.generation?index:0;
+}
 inline uint32_t &index_ref(Pool &p, uint32_t id) { return p.pages[id / page_rows][id % page_rows]; }
 inline bool mutable_world(const EcsWorld *w) { return allowed_world(w)&&!w->structure_locked&&w->version!=UINT64_MAX; }
 inline const void *get_data(const EcsWorld *w, EcsEntity e, EcsComponent component) {
@@ -194,8 +200,8 @@ inline const void *get_data(const EcsWorld *w, EcsEntity e, EcsComponent compone
     if (!c.stride)
         return nullptr;
     if (c.desc.storage == ECS_SPARSE) {
-        uint32_t index = sparse_index(c.sparse, e.index);
-        if (!index || c.sparse.dense.entities[index - 1].generation != e.generation)
+        const uint32_t index=sparse_entry(c.sparse,e);
+        if (!index)
             return nullptr;
         return at_const(c.sparse.values, c.stride, index - 1);
     }

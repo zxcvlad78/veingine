@@ -274,3 +274,55 @@ No query allocation in any configuration, sizeof(EcsQuery) 72 in both
 builds. Interleaved workloads improve substantially, with a small measured
 single-table regression (p50 +2.6%, p95 +7.3%). These are specific native
 query workloads, not a game-frame or 100k fully simulated units claim.
+
+## Structural exchange dependency validation (V261)
+
+`ecs_exchange`, `ecs_reserve_exchange` and `ecs_remove_many` reject a
+removal if a retained component directly requires one of the removed IDs.
+The earlier check traversed the entire registered component catalog, even
+for a small entity composition and hundreds of unused mod schemas.
+It now walks the entity's actual archetype signature and the existing
+active sparse-pool index. A sparse candidate must own the exact generation
+of the current entity. The shared internal lookup implements the same
+generation-qualified row admission used by `ecs_has` and `ecs_get`.
+Inactive pools, unrelated entities, and components themselves being
+removed cannot constrain the proposed transaction. Required insertion
+semantics, complete preflight, failure/rollback, structural lock and
+borrow invalidation are unchanged. No new registry, per-entity bytes,
+allocation, public type or ABI.
+
+Actual structural workload:
+`examples/ecs/exchange_demo.cpp` uses 100,000 native ECS handles,
+real sparse-to-archetype and reverse exchanges, retained dense/sparse guards,
+an unrelated entity with an active guard, and optional additional active
+foreign pools. Every sample performs 200,000 exchanges, checks every
+entity's payload/state/guard after each wave, verifies exact foreign
+membership, count, checksum and reserved world bytes. The registered
+catalog includes unused authored requirements. Capacity is pre-reserved;
+setup and verification are outside the timed interval. Reproduce:
+
+```sh
+cmake -S examples/ecs -B out/ecs-example -DCMAKE_BUILD_TYPE=Release -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+cmake --build out/ecs-example --parallel 2
+out/ecs-example/veingine_ecs_exchange_demo --entities 100000 --types 4096 --rounds 5
+out/ecs-example/veingine_ecs_exchange_demo --entities 100000 --types 1024 --active-sparse 256 --rounds 5
+```
+
+Four alternating AB/BA process pairs, pinned Cloud CPU1, GCC14 Release,
+five measured and two warmup cycles per case; medians of per-run p50/p95:
+
+| Registered types / additional active foreign pools | Before p50 / p95 (ms) | After p50 / p95 (ms) | Requested world bytes |
+|---|---:|---:|---:|
+| 6 / 0 | 26.658 / 31.639 | 25.735 / 32.294 | 6,807,952 |
+| 64 / 0 | 46.562 / 53.922 | 25.624 / 31.335 | 6,815,284 |
+| 1024 / 0 | 350.877 / 414.495 | 24.372 / 27.556 | 6,936,724 |
+| 4096 / 0 | 1317.494 / 1421.592 | 23.491 / 27.343 | 7,325,332 |
+| 1024 / 256 | 542.964 / 598.514 | 138.194 / 168.003 | 8,192,532 |
+
+All exact checks pass, unchanged allocated world bytes, checksum
+5,000,050,000 in each run. The 4096-type inactive-catalog workload has
+56.08× lower median time, while the 256 extra active pools case is 3.93×.
+The small registry is near parity (p95 slightly higher); the remaining
+active-pool scan still scales with active sparse-component count. This
+is a structural API benchmark, **not** 100,000 fully simulated game units,
+frame rate or a direct hardware cache-miss measurement.
