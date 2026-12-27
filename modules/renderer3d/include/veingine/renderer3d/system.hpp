@@ -32,8 +32,9 @@ bool render_light_resolve(const ecs::EcsWorld *,const RenderComponents &,ecs::Ec
 // Opaque/cutout batching groups identical draw keys; equivalent instances
 // have no promised order. Shared PBR alpha_blend items follow in descending
 // camera depth of the transformed local bounds center (origin if no bounds),
-// ties in extraction order. One draw per item; intersection/triangle sorting
-// is not supported. The pass reuses its existing bounded staging allocation.
+// ties in extraction order. Only adjacent equivalent keys share an ordered
+// instanced draw; intersection/triangle sorting is not supported. The pass
+// reuses its existing bounded staging allocation.
 bool render_draw(RenderScratch *, ecs::EcsWorld *, const RenderComponents &, ecs::EcsEntity camera,
                  ecs::EcsEntity light, const LitProgram &, const DirectionalShadow *,
                  graphics::RenderError *, double visual_seconds = 0,const PbrWind *wind=nullptr);

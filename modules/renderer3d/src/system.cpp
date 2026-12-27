@@ -378,13 +378,15 @@ bool draw_collected(RenderScratch *r,uint32_t opaque_count,uint32_t transparent_
     const auto draw=[&](){
         for (uint32_t i = 0; i < opaque_count+transparent_count;) {
             const bool blended=i>=opaque_count;
-            // Transparent tail stays in the already allocated key buffer and is
-            // visited once, one draw per item. Opaque keys retain legacy batching.
+            // Keep the depth-sorted transparent sequence intact. OpenGL instanced
+            // draws submit each instance in index order; only adjacent equivalent
+            // keys can coalesce. Never reorder by material to enlarge a batch.
             const uint32_t start=blended?transparent_begin+i-opaque_count:i;
             const auto &m = r->meshes[start];
             uint32_t end = start + 1;
             bool varying=false;
-            while (!blended && end < opaque_count && !compare(m, r->meshes[end])){
+            const uint32_t limit=blended?r->max:opaque_count;
+            while (end < limit && !compare(m, r->meshes[end])){
                 varying=varying||appearance_differs(m,r->meshes[end]);
                 ++end;
             }
@@ -407,7 +409,7 @@ bool draw_collected(RenderScratch *r,uint32_t opaque_count,uint32_t transparent_
                     return false;
             } else if (instanced) {
                 const Instance3D *instances = r->mesh_instances + start;
-                if (sorted) {
+                if (sorted||blended) {
                     auto *batch = static_cast<Instance3D *>(r->batch);
                     for (uint32_t j = start; j < end; ++j)
                         batch[j - start] = r->mesh_instances[r->meshes[j].index];

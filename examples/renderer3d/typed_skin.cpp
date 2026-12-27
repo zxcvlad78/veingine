@@ -239,6 +239,24 @@ void verify_glass_skin(Consumer &disk,g::RenderTarget &target,r::LitProgram &lit
     check(e::ecs_set(disk.world,other,disk.render.scene.local,&second_transform)==e::ECS_OK&&
           s::hierarchy_update(disk.hierarchy,disk.world,disk.render.scene)==s::HIERARCHY_OK,"second glass in front");
     read_two(64,128);
+    // Same shared material and palette, distinct animated pose and opacity;
+    // compare one sorted instanced draw against the exact singleton sequence.
+    second_mesh.material=glass;second_mesh.tint[3]=.25f;
+    auto alternate_pose=second_pose;alternate_pose.frame_a=alternate_pose.frame_b=0;alternate_pose.mix=0;
+    check(e::ecs_set(disk.world,other,disk.render.mesh,&second_mesh)==e::ECS_OK&&
+          e::ecs_set(disk.world,other,disk.render.skin,&alternate_pose)==e::ECS_OK,"same-material independent pose");
+    const r::View3D view{{0,0,3},{0,0,0},{0,1,0},1,1,.1f,20};
+    const r::DirectionalLightParams dark_light{{0,0,1},{0,0,0},{0,0,0}};
+    const r::RenderItem ordered[]{{disk.actor,{}},{other,{}}},reversed[]{{other,{}},{disk.actor,{}}};
+    uint8_t separate[pixel_bytes]{};
+    glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    for(const auto &item:ordered)check(r::render_draw_entities(glass_scratch,disk.world,disk.render,&item,1,view,dark_light,lit,&error),"single pose blend reference");
+    check(g::read_rgba({0,0,side,side},separate,sizeof(separate),&error),"skin reference pixels");
+    glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    check(r::render_draw_entities(glass_scratch,disk.world,disk.render,reversed,2,view,dark_light,lit,&error)&&
+          r::render_stats(glass_scratch).submitted==2&&r::render_stats(glass_scratch).draw_calls==1&&
+          r::render_stats(glass_scratch).appearance_instances==2&&g::read_rgba({0,0,side,side},pixels,sizeof(pixels),&error)&&
+          !memcmp(separate,pixels,sizeof(separate)),"same material/palette preserves actual independent pose and alpha order");
     check(e::ecs_despawn(disk.world,other)==e::ECS_OK&&
           e::ecs_set(disk.world,disk.actor,disk.render.mesh,&original_mesh)==e::ECS_OK&&
           e::ecs_set(disk.world,disk.light,disk.render.light,&original_light)==e::ECS_OK&&

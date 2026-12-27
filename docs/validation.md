@@ -48,20 +48,20 @@ System libraries are not necessarily instrumented.
 - Dedicated headless local transport or transport-disabled tests do not
   establish public WAN availability, authentication or attack resistance.
 
-## Latest measured engine snapshot (V209, 27 December 2026)
+## Latest measured engine snapshot (V210, 27 December 2026)
 
 | Check | Result |
 |---|---|
-| CPU aggregate, warnings as errors, Bullet + Box2D + Jolt + real .NET | 97/97 (18.59 s) |
-| Same selection ASan/UBSan | 97/97 (25.68 s); Jolt SDK instrumented, CoreCLR not instrumented; LSan not verified |
+| CPU aggregate, warnings as errors, Bullet + Box2D + Jolt + real .NET | 97/97 (18.32 s) |
+| Same selection ASan/UBSan | 97/97 (26.07 s); Jolt SDK instrumented, CoreCLR not instrumented; LSan not verified |
 | Previous standalone Jolt-only physics / comparison demo (V195) | 9/9 and 29/29 |
 | Standalone RPC (V200) | 2/2 TLS-enabled, 1/1 TLS-disabled |
 | Previous standalone ECSDB (V199) | 8/8 without .NET, 9/9 with .NET; actual scoped Lua ScriptSystem and C# V1/V2/V3 |
 | Actual native/managed demos (V198) | 2/2; 1,000,000 managed ticks = 1,000,000 ECS counter |
 | Previous standalone LuaJIT module (V185) | 3/3 |
-| Actual SDL/Mesa 2D/3D raster (V209) | 34/34 (6.18 s); eight exact baseline color/depth comparisons, transparency and Lua authoring |
-| Actual SDL/Mesa ASan/UBSan (V209) | 4/4 (2.05 s), LSan disabled; system driver not instrumented |
-| Actual SDL/Mesa GL (V209) | 3/3 (0.27 s); 11 skin RGBA images identical to V208 |
+| Actual SDL/Mesa 2D/3D raster (V210) | 36/36 (5.41 s); eight ordinary and six alpha exact baseline frames |
+| Actual SDL/Mesa ASan/UBSan (V210) | 6/6 (2.78 s), LSan disabled; system driver not instrumented |
+| Actual SDL/Mesa GL (V210) | 3/3 (0.25 s); 11 skin RGBA images identical to V209 |
 | UI clipboard/runtime (V206) | 7/7 Release Werror, actual isolated SDL clipboard fixture and 12/12 SDL/Mesa UI regressions (26.34 s) |
 | UI standalone/runtime (V205) | 7/7 Release Werror; actual SDL/Mesa UI 12/12 (25.91 s); dark/light demo screenshots identical to V204 |
 | Standalone Jobs/Schedule (V204) | 1/1 each Release Werror, 20 repeats each Debug/Release, targeted TSan both exit0 |
@@ -70,11 +70,22 @@ System libraries are not necessarily instrumented.
 | Previous standalone AssetServer (V202) | 12/12 Release Werror, callback failure lifecycle |
 | Actual Veinbash smoke | 9 timber / 27.70 simulated seconds; harvest, cargo, skin, fog, audio timing; cap60 retained |
 | Dedicated server | 60 ticks, 2,405 entities, zero dropped time; transport disabled |
-| Actual Veinbash transport regressions (V209) | 16/16 (46.28 s), local TCP/TLS and 8/16/32 authenticated principals |
+| Actual Veinbash transport regressions (V210) | 16/16 (46.15 s), local TCP/TLS and 8/16/32 authenticated principals |
 
 V197 restored the official SHA-512 verified .NET SDK 10.0.405 / CoreCLR
 10.0.16 and reran real managed tests on the unchanged V196 code. Windows/macOS
 and owner-GPU performance are not validated; no owner binary replaced.
+
+V210 coalesces only adjacent equivalent draw keys in the sorted transparent
+range, without changing its depth or extraction order. Rigid transforms,
+instance appearance and skin poses reuse existing staging in exact order.
+Actual overlap matches the independent singleton draw sequence, including
+camera reversal, ties and separated A/B/A material keys. Six real alpha
+frames compare byte-for-byte to V209. Matched 10k homogeneous scene draws
+10000→1 with submit p50 34.705→9.178ms; runs of 16 material keys 10000→625,
+37.207→14.150ms. Fully interleaved materials remain 10000 draws. Scratch
+unchanged. Actual 100k homogeneous transparent objects one draw still
+p50 90.662ms on software GL, not real-game 60FPS. See [PROGRESS.md](../PROGRESS.md).
 
 V209 adds explicit shared PBR transparent mode, separate from cutout and
 legacy opaque materials. The existing draw scratch is partitioned; clip W

@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V209 — transparent shared 3D materials (27.12.2026). Ранее записанные
+Текущий проверенный срез: V210 — order-preserving transparent instancing (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -26,6 +26,58 @@
 - Последний verified build: 97/97 CPU, 97/97 ASan/UBSan с actual .NET;
   16/16 Veinbash transport tests (TCP/TLS, 8/16/32 seats),
   3/3 реальный SDL/Mesa GL. Видеокарта владельца и текущий бинарник не затронуты.
+
+### 27 декабря — V210: adjacent transparent instancing without reordering
+
+- V209 correct transparency submitted one draw per object even for identical
+  geometry/material. V210 batches only adjacent equivalent existing MeshKeys
+  within the already depth-sorted tail; no second sort or crossing an A/B/A
+  material gap. Preserve opaque order/grouping unchanged. Always gather
+  transparent transforms in sorted key order (tail slots reversed even if
+  opaque sort says unchanged), use existing appearance and native skin pose
+  streams. Single rigid draw remains direct. No new runtime fields, allocation
+  or duplicated rendering code. GL ordered instancing semantics documented in
+  [scene](docs/scene.md#3d-transparent-shared-materials).
+- Actual overlapping same-material meshes with independent RGB/alpha compared
+  byte-for-byte to individual ordered GL draws: front/rear view, reversed input,
+  equal-depth ties, exact mixed opaque+transparent scratch capacity with
+  occlusion; separated A/B/A retains three draws/pixels. Two skinned entities
+  same material and palette, independent pose/opacity, exact singleton
+  reference with one draw and appearance stream. Mesa 4.5 / forced 3.3 ARB /
+  forced 3.3 shared all pass; old cutout, shadows and failure restoration retained.
+- Five matched counterbalanced pinned two-core software GL processes per
+  mode, 5 warmup/15 measured frames, real visible transparent ECS meshes.
+  Median submit p50/p95 then complete p50/p95 milliseconds, V209→V210:
+  * 1024 homogeneous: 3.318/4.026→.736/.938; 4.710/5.765→2.003/2.408.
+  * 10000 homogeneous: 34.705/44.257→9.178/9.815;
+    38.516/49.795→13.051/15.988. 10000 draws→1, submit p50 -73.6%.
+  * 1024 eight interleaved: 7.472/8.998→7.491/9.054;
+    8.640/9.934→8.217/9.419. No grouping opportunity, count unchanged.
+  * 10000 eight interleaved: 76.388/109.450→71.940/88.901;
+    77.317/110.084→72.669/89.561. Variable tails; no count reduction.
+  * 1024 runs16 of eight materials: 3.985/7.368→1.669/2.525;
+    5.928/9.056→3.487/4.204. Draws1024→64.
+  * 10000 runs16: 37.207/50.507→14.150/19.542;
+    39.139/51.138→16.688/20.359. Draws10000→625, submit p50 -62.0%.
+  Six whole frames exact RGBA. Same scratch (10000 homogeneous2080200B,
+  eight materials2083784B); varying appearance uploads are needed only for
+  contiguous compatible runs, using existing bounded GPU/CPU staging.
+  Actual 100000 homogeneous transparent objects, one draw, 2800000B appearance,
+  scratch20800200B and 19404 covered pixels: submit p50/p95 90.662/112.078ms,
+  complete92.026/114.308ms. Not 60Hz, not 100k full game nor hardware FPS.
+  Five paired 100k ordinary opaque (same scene/5 warmup/15 frames): plain
+  submit p50/p95 66.202/83.287→64.714/92.173ms, complete67.230/84.507→
+  65.815/93.368. PBR8 submit75.024/134.729→73.653/82.443, complete
+  81.024/136.948→79.874/91.156. Same draws/scratch, medians comparable,
+  variable tails (plain p95 worsened); no universal opaque speedup claim.
+- Debug Werror97/97 (18.32s), ASan/UBSan97/97 (26.07s); actual SDL/Mesa
+  raster36/36 (5.41s), eight exact ordinary color/depth captures, six alpha
+  captures, GPU ASan/UBSan6/6 (2.78s; LSan disabled). Actual local TCP/TLS
+  16/16 (46.15s), GL3/3 (.25s), 11 skin RGBA images exact. Actual menu42/614400
+  and game24/1024000 differing RGB pixels versus V209. Harvest9 timber/27.70s,
+  cargo/skinning/fog/particles/audio timing pass, 121 starts min447.811ms
+  software GL, cap60 retained. Dedicated60 ticks2405 dropped0.
+  No owner GPU/WAN/global performance claim; stable binaries unchanged.
 
 ### 27 декабря — V209: explicit transparent 3D materials
 

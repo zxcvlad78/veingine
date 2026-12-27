@@ -442,6 +442,65 @@ int main(int argc,char **argv) {
           renderer3d::render_stats(render3).draw_calls==3,"full ECS draw sorts glass against opaque");
     pixel(32,31,128,128,0);
     check(ecs_set(world,sun,ids3.light,&light)==ECS_OK,"restore scene light");
+    // Same material, distinct per-instance RGB/alpha. Compare the ordered
+    // instanced draw to one independent actual GL draw per object.
+    assets::AssetHandle shared_glass{};blend_bytes=static_cast<uint8_t *>(malloc(material_size));
+    renderer3d::PbrMaterialAsset colored_blend{};colored_blend.alpha_blend=true;colored_blend.double_sided=true;
+    check(blend_bytes&&renderer3d::pbr_material_asset_encode(blend_bytes,material_size,colored_blend)&&
+          assets::asset_request_memory(server,material_type,"test/shared-colored-glass",0,blend_bytes,material_size,&shared_glass)==assets::ASSET_OK,"shared colored glass");
+    free(blend_bytes);ready(server,shared_glass);
+    left_material->material=right_material->material=shared_glass;
+    const float left_tint[]{1,0,0,.7f},right_tint[]{0,0,1,.3f};
+    memcpy(left_material->tint,left_tint,sizeof(left_tint));memcpy(right_material->tint,right_tint,sizeof(right_tint));
+    renderer3d::DirectionalLightParams ambient_glass{{0,0,1},{0,0,0},{1,1,1}};
+    uint8_t expected_glass[64*64*4]{},batched_glass[sizeof(expected_glass)]{};
+    const auto compare_order=[&](const renderer3d::RenderItem *ordered,const renderer3d::RenderItem *unsorted,const char *label){
+        glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+        for(unsigned j=0;j<2;++j)check(renderer3d::render_draw_entities(render3,world,ids3,ordered+j,1,glass_view,ambient_glass,lit,&error),"independent ordered draw");
+        check(read_rgba({0,0,64,64},expected_glass,sizeof(expected_glass),&error),"ordered reference pixels");
+        glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+        check(renderer3d::render_draw_entities(render3,world,ids3,unsorted,2,glass_view,ambient_glass,lit,&error)&&
+              renderer3d::render_stats(render3).draw_calls==1&&renderer3d::render_stats(render3).appearance_instances==2&&
+              read_rgba({0,0,64,64},batched_glass,sizeof(batched_glass),&error)&&
+              !memcmp(expected_glass,batched_glass,sizeof(expected_glass)),label);
+    };
+    const renderer3d::RenderItem near_first[]{{left,{}},{right,{}}},far_first[]{{right,{}},{left,{}}};
+    compare_order(far_first,near_first,"same material: front camera sorted exact one draw");
+    // Mixed front/tail ranges meeting exactly at the scratch limit still
+    // gather the sorted transparent transform and appearance streams.
+    auto *tight_batch=renderer3d::render_create(3,server,mesh_type,texture_type,material_type);
+    check(tight_batch,"exact shared blend capacity");
+    const renderer3d::RenderItem mixed_sequence[]{{distant,{}},{right,{}},{left,{}}};
+    glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    for(const auto &item:mixed_sequence)check(renderer3d::render_draw_entities(tight_batch,world,ids3,&item,1,glass_view,ambient_glass,lit,&error),"mixed reference singleton");
+    check(read_rgba({0,0,64,64},expected_glass,sizeof(expected_glass),&error),"mixed full capacity reference");
+    glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    check(renderer3d::render_draw_entities(tight_batch,world,ids3,glass_items,3,glass_view,ambient_glass,lit,&error)&&
+          renderer3d::render_stats(tight_batch).draw_calls==2&&renderer3d::render_stats(tight_batch).appearance_instances==2&&
+          read_rgba({0,0,64,64},batched_glass,sizeof(batched_glass),&error)&&!memcmp(expected_glass,batched_glass,sizeof(expected_glass)),"exact mixed capacity preserves depth and color");
+    renderer3d::render_destroy(tight_batch);
+    // Reproduce the two-glass image before comparing the opposite view.
+    compare_order(far_first,near_first,"restore front transparent image");
+    uint8_t front_color[4]{};memcpy(front_color,batched_glass+(31*64+32)*4,4);
+    glass_view.eye.z=-3;compare_order(near_first,far_first,"same material: rear camera sorted exact one draw");
+    check(memcmp(front_color,batched_glass+(31*64+32)*4,4)!=0,"overlapping alpha result depends on order");
+    glass_view.eye.z=3;
+    set_position(left,{0,0,0});set_position(right,{0,0,0});check(hierarchy_update(hierarchy,world,scene)==HIERARCHY_OK,"same-key equal depths");
+    compare_order(near_first,near_first,"equal depth preserves first extraction ordering");
+    compare_order(far_first,far_first,"equal depth preserves reversed extraction ordering");
+    set_position(left,{0,0,.25f});set_position(right,{0,0,-.25f});
+    distant_mesh->material=blue_glass;distant_mesh->tint[3]=.5f;
+    check(hierarchy_update(hierarchy,world,scene)==HIERARCHY_OK,"material gap between same keys");
+    const renderer3d::RenderItem separated_order[]{{right,{}},{distant,{}},{left,{}}};
+    glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    for(const auto &item:separated_order)check(renderer3d::render_draw_entities(render3,world,ids3,&item,1,glass_view,ambient_glass,lit,&error),"separated reference draw");
+    check(read_rgba({0,0,64,64},expected_glass,sizeof(expected_glass),&error),"separated reference capture");
+    glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    check(renderer3d::render_draw_entities(render3,world,ids3,glass_items,3,glass_view,ambient_glass,lit,&error)&&
+          renderer3d::render_stats(render3).draw_calls==3&&read_rgba({0,0,64,64},batched_glass,sizeof(batched_glass),&error)&&
+          !memcmp(expected_glass,batched_glass,sizeof(expected_glass)),"A/B/A material gap cannot be regrouped");
+    check(assets::asset_release(server,shared_glass)==assets::ASSET_OK,"release common glass");
+    for(unsigned j=0;j<4;++j)left_material->tint[j]=right_material->tint[j]=distant_mesh->tint[j]=1;
     // Restore pre-fixture draw data and caller defaults used by other tests.
     glBlendEquationSeparate(GL_FUNC_ADD,GL_FUNC_ADD);glBlendFuncSeparate(GL_ONE,GL_ZERO,GL_ONE,GL_ZERO);
     set_position(left,{-.7f,0,0});set_position(right,{.7f,0,0});set_position(distant,{100,0,0});

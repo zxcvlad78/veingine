@@ -732,8 +732,11 @@ array and blended keys at its tail. It first sorts opaque batch keys exactly
 as before, then orders the tail back-to-front using camera clip W at each
 transformed mesh bounds center (origin if unbounded). Equal depths follow
 extraction order. Both ranges sort before reusing upload staging, so transparent
-sort depths need no extra allocation. Transparent objects draw individually;
-rigid and skeletal animation are supported. Transparent objects can receive
+sort depths need no extra allocation. Adjacent equivalent draw keys only may
+share an instanced draw: transforms, per-instance tint/team and skin pose are
+uploaded in the already sorted order. No regrouping across an intervening
+material. OpenGL instancing is semantically ordered ([OpenGL 3.3 core spec](https://registry.khronos.org/OpenGL/specs/gl/glspec33.core.pdf));
+singleton rigid draws remain direct. Rigid and skeletal animation are supported. Transparent objects can receive
 opaque shadows, but do not cast an opaque depth silhouette in any cascade.
 This is object sorting, not an order-independent or per-triangle compositor;
 intersecting or self-overlapping transparent geometry can still have artifacts.
