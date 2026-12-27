@@ -228,6 +228,9 @@
   upload, 56B GPU instance stride, exact alpha frames and 100k CPU comparison.
 - [x] 3D: shared scoped alpha state for mesh and particle draws, actual indexed
   core/ARB/shared state restoration, destination alpha and real error path.
+- [x] 3D particles: opt-in lateral clip/zero-alpha compaction before shared
+  indirect stable sorting and upload; no new per-row allocation, conservative
+  bounds and native depth clamp, actual 100k mixed/all-hidden and exact RGBA.
 - [ ] 3D: further LOD/particles and advanced material/lighting features.
 - [ ] 2D/3D: advance batching, materials, lighting/shadows, culling, animated
   assets, transparent rendering, particles, LOD/streaming, profiling actual

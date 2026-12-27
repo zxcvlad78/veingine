@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V271 — native UI font kerning (28.12.2026). Ранее записанные
+Текущий проверенный срез: V272 — visible 3D particle submission (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -31,6 +31,50 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 28 декабря — V272: opt-in 3D particle visible compaction
+
+- Добавлен `particle_pass_draw_visible`, существующий draw сохраняет exact
+  прежнюю семантику. Проверяем весь вход, включая невидимые данные, затем
+  исключаем alpha == 0 и заведомо полностью за lateral clip plane. Реальные
+  camera right/up и VP те же, что в vertex shader. Консервативный
+  rotation-independent support, double и binary32 cancellation margin;
+  extreme/uncertain rows остаются. Z-only cull специально не выполняется
+  из-за caller depth clamp/clip-depth convention. Renderer не владеет
+  симуляцией, atlas и sprites принадлежат вызывающему.
+- Shared indirect radix/comparison sort теперь принимает уже заполненные
+  original row IDs (mesh tail/legacy wrapper сохраняют исходную политику).
+  Keys индексируются original row, compacted index list занимает
+  существующие 2×count arrays; stable ties по исходному порядку, no new
+  per-row memory (72B CPU scratch, 56B GPU stride). Ровно одна gather
+  при необходимости; полностью retained ordered input uploads original,
+  0 retained не вызывает GL и не меняет caller state. Submitted — actual
+  retained count, исходный draw API не изменён.
+- Native CPU differential 100,003 rows × perspective/orthographic/identity, 271,961 verified lateral rejects (plus legacy 1,222,032 exact full ordered sprites):
+  независимый four-corner observer проверяет every lateral rejection,
+  sparse exact order with native/portable sort, guards, original immutability,
+  invalid invisible rejected, ordered/all-culled paths. Actual GL exact
+  RGBA legacy vs visible identity, perspective, orthographic, depth clamp;
+  invalid invisible rejected and no GL submission on incomplete target
+  when zero rows retained. Release focused 3/3, ASan/UBSan 11/11
+  (12.29s, leak detector disabled) including native SDL/Mesa GL.
+- 100k actual particles, 3 interleaved CPU runs (11 samples each):
+  final legacy→visible median p50/p95, ms: all visible 6.069/8.280→
+  8.674/15.586; 80% offscreen 7.371/11.859→2.299/3.726; all offscreen
+  6.941/12.595→1.491/1.853; 80% alpha0 6.104/9.709→2.158/2.514.
+  Original V271 vs final legacy all-visible 6.150→6.069ms, noisy variation
+  across workloads, no generalized speedup claim. All-visible classification
+  costs more, deliberately explicit opt-in rather than globally enabled.
+- Actual same-process 100k SDL/Mesa GL draw+glFinish p50/p95:
+  all visible 64.152/101.544→61.730/72.343ms (driver variance);
+  80% offscreen 35.102/43.922→13.074/17.311ms, 100000→20000 instances
+  (5.6→1.12MB payload); all offscreen 27.091/29.430→1.430/2.230ms,
+  zero draw/upload; 80% alpha0 60.753/65.717→15.554/20.201ms.
+  Exact all 4 RGBA digests. Native software GL, not owner-GPU or game FPS.
+- Root Werror incremental 46 steps; CPU 256/256 (57.80s), installed SDK inner12/12, actual SDL/Mesa GL 11/11 (159.56s), additional particle fixture GL4.5 core, GL3.3 ARB and GL3.3 shared-factor all exact RGBA. Source-only update, owner binary/push unchanged;
+  existing Veinbash caller stays opt-out. Next: broader core roadmap,
+  alternate physical backend capability, asset leases or 2D/3D features
+  according to real measurements and confirmed issues.
 
 ### 28 декабря — V271: нативный горизонтальный кернинг UI
 

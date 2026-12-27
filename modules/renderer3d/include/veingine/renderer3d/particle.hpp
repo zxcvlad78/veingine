@@ -23,6 +23,12 @@ void particle_pass_destroy(ParticlePass *);
 // No CPU physics or gameplay state is owned by renderer.
 bool particle_pass_draw(ParticlePass *, const graphics::Texture &, const View3D &, const Matrix4 &vp,
                         const ParticleSprite *, uint32_t count, graphics::RenderError *);
+// Opt-in: reject exact zero-alpha and conservatively outside lateral clip
+// planes before sorting/upload. All source rows are still validated.
+// Retains uncertain and Z-only rejected sprites; depth clipping is native GL.
+// Submitted reports the retained count; no GL submission when it is zero.
+bool particle_pass_draw_visible(ParticlePass *, const graphics::Texture &, const View3D &, const Matrix4 &vp,
+                                const ParticleSprite *, uint32_t count, graphics::RenderError *);
 uint32_t particle_pass_submitted(const ParticlePass *);
 bool particle_sprite_valid(const ParticleSprite &);
 } // namespace veingine::renderer3d

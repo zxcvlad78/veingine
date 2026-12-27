@@ -875,3 +875,36 @@ independent indexed enables. PBR composites alpha; particles leave the
 destination alpha unchanged, including a nonopaque .25 target. Particle
 program, VAO, array buffer, texture units, depth function and culling remain
 scoped locally. No new per-particle allocation, public ABI or draw policy.
+
+### Optional visible particle submission
+
+`particle_pass_draw_visible` is an explicit opt-in sibling of the existing
+`particle_pass_draw`. All authored sprite fields and total input capacity
+are still checked. Exact zero-alpha rows and rectangles provably outside a
+common lateral clip plane are omitted before depth-key generation, sorting,
+gather and upload. Bounding uses the same camera right/up basis and
+world-to-clip matrix as the vertex shader: a deliberately oversized
+rotation-independent rectangle, double-precision plane support and a
+conservative binary32 arithmetic margin. Extreme/uncertain coordinates
+are retained. Near/far Z-only rejection is left to GL, so caller depth
+clamp and clip-depth conventions remain valid.
+
+The existing two index scratch arrays store original surviving row IDs;
+their exact caller order supplies stable ties to the same indirect
+radix/comparison sort as ordinary submission. No new per-particle allocation,
+no source mutation, one gather if needed, direct immutable upload for a
+fully retained already ordered input. `particle_pass_submitted` is actual
+retained GPU instance count for this call, zero if no rows survive. No GL
+submission or state mutation in that case. Existing draw calls remain
+unchanged and applications choose the option according to actual visibility
+density; the extra CPU classification is not free for fully visible batches.
+
+Actual 100,000-particle Mesa software-GL tests used the same viewport, atlas,
+geometry, depth, and stable blend order. With 80% lateral offscreen rows,
+submission fell 100,000 to 20,000 (5.6 MB to 1.12 MB actual payload) and
+median measured complete draw + finish 35.10 to 13.07 ms. All lateral
+offscreen 27.09 to 1.43 ms with zero draw; 80% zero alpha 60.75 to
+15.55 ms. Full visible p50 64.15 vs 61.73 ms varies with driver workload;
+CPU classification alone costs more. All four final readback digests
+are identical to ordinary draw. These are isolated software-GL tests,
+not owner hardware FPS or the 100k RTS simulation target.

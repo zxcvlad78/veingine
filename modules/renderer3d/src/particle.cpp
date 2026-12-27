@@ -118,7 +118,8 @@ void particle_pass_destroy(ParticlePass *p){
     graphics::shader_destroy(&p->program);free(p->indices);free(p->keys);free(p->sprites);free(p);
 }
 uint32_t particle_pass_submitted(const ParticlePass *p){return p?p->submitted:0;}
-bool particle_pass_draw(ParticlePass *p,const graphics::Texture &atlas,const View3D &view,const Matrix4 &vp,
+template<bool Cull>
+static bool particle_draw(ParticlePass *p,const graphics::Texture &atlas,const View3D &view,const Matrix4 &vp,
                         const ParticleSprite *sprites,uint32_t count,graphics::RenderError *error){
     if(!p)return render_fail(error,"invalid particle pass");
     p->submitted=0;
@@ -130,7 +131,16 @@ bool particle_pass_draw(ParticlePass *p,const graphics::Texture &atlas,const Vie
     Matrix4 orientation{};
     if(!view_look_at(&orientation,view.eye,view.target,view.up))return render_fail(error,"invalid particle camera");
     const ParticleSprite *upload{};
-    if(!detail::particle_order(sprites,count,view.eye,orientation,p->binary64,p->keys,p->indices,p->sprites,&upload))
+    if constexpr(Cull){
+        detail::ParticleVisibility visibility{};
+        if(!detail::particle_visibility_create(&visibility,vp,orientation))return render_fail(error,"invalid particle visibility");
+        uint32_t retained{};
+        if(!detail::particle_prepare<true>(sprites,count,view.eye,orientation,&visibility,p->binary64,p->keys,
+                                           p->indices,p->sprites,&upload,&retained))
+            return render_fail(error,"invalid particle sprite or depth");
+        count=retained;
+        if(!count)return true;
+    }else if(!detail::particle_order(sprites,count,view.eye,orientation,p->binary64,p->keys,p->indices,p->sprites,&upload))
         return render_fail(error,"invalid particle sprite or depth");
     if(!gl_begin(error))return false;
     State old{};capture(old);
@@ -147,5 +157,13 @@ bool particle_pass_draw(ParticlePass *p,const graphics::Texture &atlas,const Vie
     const bool restored=detail::alpha_blend_end(alpha,ok?error:nullptr);
     if(ok&&restored)p->submitted=count;
     return ok&&restored;
+}
+bool particle_pass_draw(ParticlePass *p,const graphics::Texture &atlas,const View3D &view,const Matrix4 &vp,
+                        const ParticleSprite *sprites,uint32_t count,graphics::RenderError *error){
+    return particle_draw<false>(p,atlas,view,vp,sprites,count,error);
+}
+bool particle_pass_draw_visible(ParticlePass *p,const graphics::Texture &atlas,const View3D &view,const Matrix4 &vp,
+                                const ParticleSprite *sprites,uint32_t count,graphics::RenderError *error){
+    return particle_draw<true>(p,atlas,view,vp,sprites,count,error);
 }
 } // namespace veingine::renderer3d

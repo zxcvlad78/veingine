@@ -88,6 +88,44 @@ static void test_indexed_blend(r::ParticlePass *pass,const g::Texture &atlas,con
     glBlendFuncSeparate(GL_ONE,GL_ZERO,GL_ONE,GL_ZERO);glClearColor(0,0,0,1);
     puts("Particle indexed blend, nonopaque destination alpha and actual draw failure PASS");
 }
+static void cull_pixels(r::ParticlePass *pass,const g::Texture &atlas,const r::View3D &view,const r::Matrix4 &vp){
+    r::ParticleSprite rows[]{
+        {{0,0,0},1,1,.4f,{0,0,1,1},{1,0,0,.7f}},
+        {{100,0,0},.1f,.1f,0,{0,0,1,1},{1,1,0,1}},
+        {{.2f,0,0},1,1,.4f,{0,0,1,1},{0,1,0,0}},
+        {{0,0,0},1,1,.4f,{0,0,1,1},{0,0,1,.7f}},
+        {{-100,0,0},.1f,.1f,0,{0,0,1,1},{1,0,1,1}},
+        {{1.1f,0,0},1,1,.7f,{0,0,1,1},{1,1,1,.7f}},
+        {{0,-100,0},.1f,.1f,0,{0,0,1,1},{1,1,0,1}},
+        {{0,0,100},.1f,.1f,0,{0,0,1,1},{1,1,0,1}},
+        {{0,0,-100},.4f,.4f,0,{0,0,1,1},{0,1,0,.7f}},
+        {{0,0,-.2f},1,1,.1f,{0,0,1,1},{1,1,0,.3f}}
+    };
+    constexpr uint32_t count=sizeof(rows)/sizeof(rows[0]);
+    uint8_t expected[64*64*4]{},actual[64*64*4]{};
+    glClearDepth(1);glClearColor(.1f,.2f,.3f,.4f);
+    glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    check(r::particle_pass_draw(pass,atlas,view,vp,rows,count,&error)&&
+          g::read_rgba({0,0,64,64},expected,sizeof(expected),&error),"legacy visibility reference");
+    glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    check(r::particle_pass_draw_visible(pass,atlas,view,vp,rows,count,&error)&&
+          r::particle_pass_submitted(pass)>0&&r::particle_pass_submitted(pass)<=count-4&&
+          g::read_rgba({0,0,64,64},actual,sizeof(actual),&error),"actual compact visible draw");
+    check(!memcmp(expected,actual,sizeof(actual)),"culled pixels exactly match legacy draw");
+    rows[1].rotation=NAN;
+    check(!r::particle_pass_draw_visible(pass,atlas,view,vp,rows,count,&error)&&
+          !r::particle_pass_submitted(pass),"invalid offscreen sprite rejected");
+    rows[1].rotation=0;
+    for(auto &row:rows)row.color[3]=0;
+    GLint framebuffer{};glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&framebuffer);
+    GLuint incomplete{};glGenFramebuffers(1,&incomplete);glBindFramebuffer(GL_DRAW_FRAMEBUFFER,incomplete);
+    check(glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE,"incomplete target fixture");
+    check(r::particle_pass_draw_visible(pass,atlas,view,vp,rows,count,&error)&&
+          !r::particle_pass_submitted(pass)&&glGetError()==GL_NO_ERROR,"no GL submission for zero retained sprites");
+    GLint current{};glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&current);
+    check(current==GLint(incomplete),"no framebuffer state mutation");
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER,GLuint(framebuffer));glDeleteFramebuffers(1,&incomplete);
+}
 int main(){
     p::Window window{};p::WindowError we{};
     check(p::window_open(&window,{"Particle regression",64,64,3,3,0,true,false},&we),we.message);
@@ -160,6 +198,17 @@ int main(){
         auto *file=fopen(capture,"wb");check(file&&fwrite(actual,1,sizeof(actual),file)==sizeof(actual)&&fclose(file)==0,"write actual frame");
     }
     printf("Particle actual repeated-depth fixture: %u sprites, %u changed pixels, exact RGBA and immutable input PASS\n",count,changed);
+    cull_pixels(pass,atlas,view,vp);
+    glEnable(GL_DEPTH_CLAMP);
+    cull_pixels(pass,atlas,view,vp);
+    check(glIsEnabled(GL_DEPTH_CLAMP),"caller depth clamp state preserved");
+    glDisable(GL_DEPTH_CLAMP);
+    r::Matrix4 native_vp{};check(r::camera3d_matrix(&native_vp,view),"perspective VP");
+    cull_pixels(pass,atlas,view,native_vp);
+    auto ortho=view;ortho.orthographic_height=2;
+    check(r::camera3d_matrix(&native_vp,ortho),"orthographic VP");
+    cull_pixels(pass,atlas,ortho,native_vp);
+    puts("Particle visible compaction: exact RGBA identity/perspective/orthographic PASS");
     r::particle_pass_destroy(pass);g::texture_destroy(&atlas);g::target_destroy(&target);
     p::window_close(&window);
     puts("Bounded particle batch, sorted alpha, scene-depth occlusion, zero submission and GL restoration passed.");
