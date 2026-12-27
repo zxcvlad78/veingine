@@ -48,7 +48,7 @@ bool status(View &v){
     case PREVIEW_EMPTY:snprintf(v.status_text,sizeof(v.status_text),"Browse the package to inspect an entry.");break;
     case PREVIEW_METADATA:snprintf(v.status_text,sizeof(v.status_text),"Metadata only · no registered preview");break;
     case PREVIEW_LOADING:snprintf(v.status_text,sizeof(v.status_text),"Loading %s…",p.type->label);break;
-    case PREVIEW_FAILED:snprintf(v.status_text,sizeof(v.status_text),"Preview unavailable · status %u, detail %d",unsigned(p.error.status),p.error.detail);break;
+    case PREVIEW_FAILED:snprintf(v.status_text,sizeof(v.status_text),"Preview unavailable · status %u, detail %d %.64s",unsigned(p.error.status),p.error.detail,p.image.detail);break;
     case PREVIEW_READY:snprintf(v.status_text,sizeof(v.status_text),"%s   |   %s",p.type->label,p.image.detail);break;
     }
     return set_text(v,v.status,v.status_text);

@@ -246,7 +246,10 @@
   canonical kind/path/variant references, shared runtime factor codec,
   bounded owner-thread typed binding/release and real disk/VNGPCK PBR
   differential; no GPU objects in definition loader. Native material
-  preview/import and automatic dependency graph remain separate.
+  import and automatic dependency graph remain separate.
+- [x] Viewer: asynchronous typed VMAT PBR/terrain inspection through shared
+  ECS MeshRenderer and native material binding; explicit configurable kind
+  mappings, actual SDL input/orbit, cancel/failure/recovery and remount.
 - [ ] 3D: further LOD/particles and advanced material/lighting features.
 - [ ] 2D/3D: advance batching, materials, lighting/shadows, culling, animated
   assets, transparent rendering, particles, LOD/streaming, profiling actual

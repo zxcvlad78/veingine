@@ -5,10 +5,10 @@
 
 namespace veingine::tools::viewer {
 namespace {
-bool texture_image(void *,assets::AssetHandle,const void *payload,PreviewImage *result){
+PreviewResult texture_image(void *,assets::AssetHandle,const void *payload,PreviewImage *result,assets::AssetError *){
     const auto *image=static_cast<const graphics::Texture *>(payload);
-    if(!image||!image->id||image->width<=0||image->height<=0)return false;
-    *result={image->id,image->width,image->height};snprintf(result->detail,sizeof(result->detail),"%d × %d",image->width,image->height);return true;
+    if(!image||!image->id||image->width<=0||image->height<=0)return PreviewResult::failed;
+    *result={image->id,image->width,image->height};snprintf(result->detail,sizeof(result->detail),"%d × %d",image->width,image->height);return PreviewResult::ready;
 }
 }
 bool preview_register_texture(assets::AssetServer *server,graphics::TextureAssetSettings *settings,PreviewType *out){
@@ -40,10 +40,16 @@ bool preview_poll(Preview &p){
     // current image valid if a dependent lease changes during that reload.
     if(info.pending&&info.state!=assets::ASSET_READY)return false;
     if(info.state!=assets::ASSET_READY){p.state=PREVIEW_FAILED;p.error=info.error;return true;}
-    if(!p.type->image(p.type->context,p.handle,assets::asset_get(p.server,p.handle,p.type->asset_type),&p.image)){
-        p.state=PREVIEW_FAILED;p.error={assets::ASSET_FINALIZE,0};return true;
+    assets::AssetError error{assets::ASSET_FINALIZE,0};PreviewImage candidate{};
+    const auto result=p.type->image(p.type->context,p.handle,assets::asset_get(p.server,p.handle,p.type->asset_type),&candidate,&error);
+    if(result==PreviewResult::waiting){
+        const bool changed=p.state!=PREVIEW_LOADING;p.state=PREVIEW_LOADING;return changed;
     }
-    p.state=PREVIEW_READY;return true;
+    if(result==PreviewResult::failed){
+        if(p.type->reset)p.type->reset(p.type->context);
+        p.image={};memcpy(p.image.detail,candidate.detail,sizeof(p.image.detail));p.state=PREVIEW_FAILED;p.error=error;return true;
+    }
+    p.image=candidate;p.state=PREVIEW_READY;p.error={assets::ASSET_OK,0};return true;
 }
 bool preview_orbit(Preview &p,float dx,float dy,float wheel){
     if(p.state!=PREVIEW_READY||!p.type->orbit||!p.type->orbit(p.type->context,dx,dy,wheel))return false;

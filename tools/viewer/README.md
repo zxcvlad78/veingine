@@ -108,3 +108,38 @@ Run `ctest --test-dir build -R '^veingine_viewer_atlas_gl_smoke$' --output-on-fa
 with GPU tests enabled. The fixture is diagnostic data only (not Veinbash
 graphics); unattended runs use Mesa software GL and must not be interpreted
 as owner-GPU performance.
+
+## Authored PBR material inspector (VMAT)
+
+Select a packaged `.vmat` definition in Browse. The Viewer uses the core
+[VMAT typed loader and binding](../../docs/assets.md#portable-authored-pbr-materials-vmat),
+not an independent decoder, file-name guesser, or fake material. It waits for
+the declared texture/array references to be ready and displays a diagnostic
+UV sphere (ordinary material) or horizontal terrain patch (layered PBR)
+through the same ECS MeshRenderer, PBR shaders, existing orbit camera and
+HDR/post target used by geometry inspection. The tool geometry and lighting
+are diagnostic, not game art. Drag/wheel orbit and zoom; roughness/metallic
+are from the authored scalar values.
+
+The mount's explicit native kind catalog maps `srgb`, `linear`,
+`array_srgb`, `array_linear` to the corresponding color-space/texture
+loaders. A project may choose different names for these four known native
+formats. Supply the actual authored names when opening the Viewer, e.g.:
+
+```sh
+veingine_viewer --pack assets.vngpck --font-key DejaVuSans.ttf \
+    --material-kind-srgb project_color --material-kind-linear project_data \
+    --material-kind-array-srgb terrain_color --material-kind-array-linear terrain_data
+```
+
+These are explicit one-name-per-format mappings, not arbitrary mod-loader
+plugins or aliases inferred from extensions. The catalog is reused for
+subsequent package mounts. Unknown kinds, missing/invalid textures, or
+incompatible payloads show typed diagnostics; there is no dummy texture
+fallback. Asynchronous selection retains only the selected definition's
+leases, one generated sample mesh and one native runtime material. Cancel
+or change selection/remount clears the ECS subject and releases runtime
+assets before releasing the binding. No extra renderer or framebuffer is
+created, and idle frames do not rebuild material resources. Bounded mount
+capacity allows the cancelled dependency batch to drain concurrently with
+a new one. The Viewer does not edit VMAT or import external MTL files yet.

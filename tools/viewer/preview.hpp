@@ -6,7 +6,8 @@
 namespace veingine::tools::viewer {
 enum PreviewState { PREVIEW_EMPTY, PREVIEW_METADATA, PREVIEW_LOADING, PREVIEW_READY, PREVIEW_FAILED };
 struct PreviewImage {uint32_t texture;int width,height;bool flip_y{};char detail[96]{};float uv[4]{0,0,1,1};};
-using PreviewView=bool (*)(void *,assets::AssetHandle,const void *,PreviewImage *);
+enum class PreviewResult : uint8_t { ready,waiting,failed };
+using PreviewView=PreviewResult (*)(void *,assets::AssetHandle,const void *,PreviewImage *,assets::AssetError *);
 struct PreviewType {
     const char *suffix;
     const char *label;

@@ -41,13 +41,13 @@ AssetError finalize(const void *payload,AssetArena *arena,void *,void **out){
     image->meta=staging.meta;return {ASSET_OK,0};
 }
 void destroy(void *payload,void *){graphics::texture_destroy(&static_cast<WaveformTexture *>(payload)->texture);}
-bool show(void *,AssetHandle,const void *payload,PreviewImage *result){
+PreviewResult show(void *,AssetHandle,const void *payload,PreviewImage *result,assets::AssetError *){
     const auto *image=static_cast<const WaveformTexture *>(payload);
-    if(!image||!image->texture.id||!image->meta.rate)return false;
+    if(!image||!image->texture.id||!image->meta.rate)return PreviewResult::failed;
     const auto &m=image->meta;
     *result={image->texture.id,image->texture.width,image->texture.height};
     snprintf(result->detail,sizeof(result->detail),"%.3f s · %u Hz · %u ch · peak %.4f",double(m.frames)/m.rate,m.rate,m.channels,double(m.peak));
-    return true;
+    return PreviewResult::ready;
 }
 }
 bool waveform_reduce(const assets::PcmData &pcm,WaveformEnvelope *out){

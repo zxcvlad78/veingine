@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V277 — portable authored PBR material VMAT (28.12.2026). Ранее записанные
+Текущий проверенный срез: V278 — Veingine Viewer portable PBR inspection (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -31,6 +31,52 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 28 декабря — V278: Veingine Viewer — просмотр реальных VMAT
+
+- UI PreviewType теперь возвращает единый ready/waiting/failed с typed
+  AssetError; output image публикуется только после ready. Ошибка
+  освобождает candidate preview, не показывает устаревшие пиксели.
+  Existing texture/PCM/waveform/atlas/rigid/skinned callbacks migrated;
+  не добавлена отдельная VMAT ветка в generic preview_poll.
+- VMAT loader, native factors и typed binding целиком из V277.
+  Explicit mount catalog для sRGB/linear 2D и array; четыре реальные
+  CLI mappings (--material-kind-*) можно переопределять, no extension
+  inference for dependency type, shared settings by colour space.
+  One name per supported native format, not arbitrary plugin loaders.
+  Source/texture leases, one native diagnostic sample and runtime asset.
+  Bounded max_pending=2*(map_count+3), allowing old cancelled requests
+  to drain; bounded asset/type budgets account for actual registrations.
+- Existing one ECS MeshRenderer inspection subject, shared orbit/camera,
+  PBR HDR+post framebuffers. Native UV sphere and horizontal terrain
+  patch generated just for diagnostic inspection, not game graphics.
+  Runtime material created through AssetServer on selection only, not
+  per frame. Actual authored roughness/metallic and readable typed
+  errors by role. Reset clears ECS subject, releases runtime/sample,
+  then definition/dependency binding. No extra GL target, duplicate
+  codec/renderer, game-content edits or placeholder texture.
+- Actual VNGPCK fixture with custom declared kind project_color, nonzero
+  64-bit variant, native regular and layered PBR textures. Real SDL UI
+  select, unknown kind/missing dependency, cancel before runtime ready,
+  select ordinary texture (entries exactly 1 after pending drain),
+  recovery and real package remount repeat identical pixel signature
+  04b254c78db9b675. Drag/wheel different framebuffer digests; native
+  terrain 4ba2a0483b73973e, independent sphere. Final screenshot
+  1120×700 inspected and RGB byte-identical to earlier run for both
+  diagnostic previews; zero row rebinds in idle 3 frames. No claim
+  about game-art quality or owner GPU.
+- Root Werror build + selected full CPU261/261 (45.62s); targeted
+  SDK/architecture/Viewer17/17 (23.66s); final updated actual
+  SDL/Mesa Viewer7/7 (11.41s), including new remount test;
+  standalone Werror ASan/UBSan 125 build steps and material two-case
+  actual GL smoke1/1 (1.63s), identical viewport digests, leak detector
+  disabled. SDK inner12/12. Stable owner binaries untouched.
+- [Viewer usage](tools/viewer/README.md#authored-pbr-material-inspector-vmat).
+  Material editing/import/automatic dependency graphs, native
+  Windows/macOS/WAN and game graphics remain separate. Next:
+  inspect AssetServer dependencies/reload ownership and choose a
+  representative core optimization based on measurements, then broader
+  roadmap and full honest review. Editor remains deferred.
 
 ### 28 декабря — V277: переносимые PBR-материалы VMAT
 

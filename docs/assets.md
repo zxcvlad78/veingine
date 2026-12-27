@@ -635,8 +635,9 @@ Authoring and native lifecycle:
    leaves ownership intact.
 
 This is a portable typed material capability, not a general recursive asset
-dependency graph, automatic source hot-reload, material importer, or Viewer
-material preview. Veinbash's existing Lua material authoring still uses the
+dependency graph, automatic source hot-reload, or material importer.
+The [Viewer VMAT inspector](../tools/viewer/README.md#authored-pbr-material-inspector-vmat)
+uses this same native binding for packaged resources. Veinbash's existing Lua material authoring still uses the
 same runtime path; no game content was converted. The native regression uses
 actual textured PBR and layered terrain draws from disk and VNGPCK, compared
 byte-for-byte against independently acquired native texture handles.

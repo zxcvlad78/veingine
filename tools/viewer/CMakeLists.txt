@@ -21,7 +21,7 @@ target_compile_features(veingine_viewer_model PUBLIC cxx_std_20)
 set_target_properties(veingine_viewer_model PROPERTIES CXX_EXTENSIONS OFF)
 veingine_enable_warnings(veingine_viewer_model)
 target_link_libraries(veingine_viewer_model PUBLIC veingine::assets)
-add_executable(veingine_viewer main.cpp app.cpp smoke.cpp view.cpp preview.cpp mesh_preview.cpp package_panel.cpp package_job.cpp mount.cpp waveform.cpp skinned_panel.cpp atlas_preview.cpp atlas_panel.cpp atlas_smoke.cpp)
+add_executable(veingine_viewer main.cpp app.cpp smoke.cpp view.cpp preview.cpp mesh_preview.cpp material_preview.cpp material_smoke.cpp package_panel.cpp package_job.cpp mount.cpp waveform.cpp skinned_panel.cpp atlas_preview.cpp atlas_panel.cpp atlas_smoke.cpp)
 target_compile_features(veingine_viewer PRIVATE cxx_std_20)
 set_target_properties(veingine_viewer PROPERTIES CXX_EXTENSIONS OFF)
 veingine_enable_warnings(veingine_viewer)
@@ -107,4 +107,15 @@ if(VEINGINE_TESTS AND VEINGINE_GPU_TESTS AND TARGET vngpck AND EXISTS "${fixture
         "-DATLAS_FIXTURE=$<TARGET_FILE:veingine_viewer_atlas_fixture>" "-DFONT=${fixture}/DejaVuSans.ttf"
         "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}" -P "${CMAKE_CURRENT_SOURCE_DIR}/atlas_smoke.cmake")
     set_tests_properties(veingine_viewer_atlas_gl_smoke PROPERTIES TIMEOUT 60)
+endif()
+
+if(VEINGINE_TESTS AND VEINGINE_GPU_TESTS AND TARGET vngpck AND EXISTS "${fixture}/DejaVuSans.ttf")
+    add_executable(veingine_viewer_material_fixture material_fixture.cpp)
+    target_link_libraries(veingine_viewer_material_fixture PRIVATE veingine::renderer3d)
+    veingine_enable_warnings(veingine_viewer_material_fixture)
+    add_test(NAME veingine_viewer_material_gl_smoke COMMAND "${CMAKE_COMMAND}"
+        "-DPACK_TOOL=$<TARGET_FILE:vngpck>" "-DVIEWER=$<TARGET_FILE:veingine_viewer>"
+        "-DMATERIAL_FIXTURE=$<TARGET_FILE:veingine_viewer_material_fixture>" "-DFONT=${fixture}/DejaVuSans.ttf"
+        "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}" -P "${CMAKE_CURRENT_SOURCE_DIR}/material_smoke.cmake")
+    set_tests_properties(veingine_viewer_material_gl_smoke PROPERTIES TIMEOUT 60)
 endif()

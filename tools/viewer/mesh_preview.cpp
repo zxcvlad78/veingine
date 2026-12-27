@@ -33,40 +33,39 @@ bool orbit(void *context,float dx,float dy,float wheel){
     m.zoom=fmaxf(.6f,fminf(4.f,m.zoom*expf(fmaxf(-10.f,fminf(10.f,-wheel))*.12f)));
     return true;
 }
-bool render(void *context,assets::AssetHandle handle,const void *payload,PreviewImage *result){
-    auto &m=*static_cast<MeshPreview *>(context);
-    const auto *mesh=static_cast<const r::Mesh3D *>(payload);
-    if(!mesh||mesh->vertex_count<=0||(!mesh->joint_count&&!mesh->has_bounds)||(mesh->joint_count&&!mesh->has_bind_bounds))return false;
+PreviewResult draw_mesh(MeshPreview &m,assets::AssetHandle handle,const r::Mesh3D *mesh,
+                        assets::AssetHandle material,PreviewImage *result){
+    if(!mesh||mesh->vertex_count<=0||(!mesh->joint_count&&!mesh->has_bounds)||(mesh->joint_count&&!mesh->has_bind_bounds))return PreviewResult::failed;
     m.current_mesh=handle;
     const auto *palette=mesh_preview_palette(m);
     if(mesh->joint_count&&!palette){
         *result={};snprintf(result->detail,sizeof(result->detail),"%d vertices / %d triangles · %u joints",mesh->vertex_count,
             (mesh->index_count?mesh->index_count:mesh->vertex_count)/3,mesh->joint_count);
-        return true; // actual typed geometry metadata; no fabricated bind-pose preview
+        return PreviewResult::ready; // actual typed geometry metadata; no fabricated bind-pose preview
     }
     const auto &b=mesh->bounds;
     double center[3]{},span[3]{};
-    for(int i=0;i<3;++i){center[i]=(double(b.min[i])+b.max[i])*.5;span[i]=double(b.max[i])-b.min[i];if(!isfinite(center[i])||!isfinite(span[i])||span[i]<0)return false;}
+    for(int i=0;i<3;++i){center[i]=(double(b.min[i])+b.max[i])*.5;span[i]=double(b.max[i])-b.min[i];if(!isfinite(center[i])||!isfinite(span[i])||span[i]<0)return PreviewResult::failed;}
     const double radius=.5*hypot(hypot(span[0],span[1]),span[2]);
-    if(!isfinite(radius)||radius<=0)return false;
+    if(!isfinite(radius)||radius<=0)return PreviewResult::failed;
     const float fov=pi*.25f;
     // Normalize around native bounds instead of moving a camera into huge coordinates.
     const float scale=float(1/radius);
     const scene::Transform local{{float(-center[0]/radius),float(-center[1]/radius),float(-center[2]/radius)}, {0,0,0,1}, {scale,scale,scale}};
     scene::Matrix4 checked{};
     if(!scene::transform_matrix(local,&checked)||!scene::matrix_invertible(checked)||
-       e::ecs_set(m.world,m.subject,m.ids.scene.local,&local)!=e::ECS_OK)return false;
-    r::MeshRenderer draw{};draw.mesh=handle;
+       e::ecs_set(m.world,m.subject,m.ids.scene.local,&local)!=e::ECS_OK)return PreviewResult::failed;
+    r::MeshRenderer draw{};draw.mesh=handle;draw.material=material;
     // Neutral geometry inspection, not a reconstruction of the absent authored material.
-    draw.tint[0]=.52f;draw.tint[1]=.55f;draw.tint[2]=.60f;
+    if(!material.generation){draw.tint[0]=.52f;draw.tint[1]=.55f;draw.tint[2]=.60f;}
     if(mesh->joint_count){
         r::SkinRenderer skin{};skin.palette=m.palette;skin.mix=m.sample.fraction;
         if(!assets::skeleton_layout_matches(mesh->skeleton,palette->skeleton)||
-           !r::skin_palette_frame(*palette,m.clip,m.sample.frame0,&skin.frame_a)||!r::skin_palette_frame(*palette,m.clip,m.sample.frame1,&skin.frame_b))return false;
+           !r::skin_palette_frame(*palette,m.clip,m.sample.frame0,&skin.frame_a)||!r::skin_palette_frame(*palette,m.clip,m.sample.frame1,&skin.frame_b))return PreviewResult::failed;
         const auto status=e::ecs_has(m.world,m.subject,m.ids.skin)?e::ecs_set(m.world,m.subject,m.ids.skin,&skin):e::ecs_add(m.world,m.subject,m.ids.skin,&skin);
-        if(status!=e::ECS_OK)return false;
-    }else if(e::ecs_has(m.world,m.subject,m.ids.skin)&&e::ecs_remove(m.world,m.subject,m.ids.skin)!=e::ECS_OK)return false;
-    if(e::ecs_set(m.world,m.subject,m.ids.mesh,&draw)!=e::ECS_OK||scene::hierarchy_update(m.hierarchy,m.world,m.ids.scene)!=scene::HIERARCHY_OK)return false;
+        if(status!=e::ECS_OK)return PreviewResult::failed;
+    }else if(e::ecs_has(m.world,m.subject,m.ids.skin)&&e::ecs_remove(m.world,m.subject,m.ids.skin)!=e::ECS_OK)return PreviewResult::failed;
+    if(e::ecs_set(m.world,m.subject,m.ids.mesh,&draw)!=e::ECS_OK||scene::hierarchy_update(m.hierarchy,m.world,m.ids.scene)!=scene::HIERARCHY_OK)return PreviewResult::failed;
     const float distance=m.zoom*1.12f/sinf(fov*.5f);
     const r::View3D view{{distance*sinf(m.yaw)*cosf(m.pitch),distance*sinf(m.pitch),distance*cosf(m.yaw)*cosf(m.pitch)},
         {0,0,0},{0,1,0},fov,1,fmaxf(.01f,distance-1.1f),distance+1.1f};
@@ -76,7 +75,7 @@ bool render(void *context,assets::AssetHandle handle,const void *payload,Preview
     g::RenderError error{};
     if(!m.hdr.framebuffer&&(!g::target_create(&m.hdr,target_extent,target_extent,g::TargetColorFormat::rgba16f,true,g::TextureFilter::linear,&error)||
        !g::target_create(&m.display,target_extent,target_extent,g::TargetColorFormat::rgba8,false,g::TextureFilter::linear,&error))){
-        g::target_destroy(&m.display);g::target_destroy(&m.hdr);return false;
+        g::target_destroy(&m.display);g::target_destroy(&m.hdr);return PreviewResult::failed;
     }
     // This tool is the outer GL pass owner. The next pass explicitly binds the default framebuffer.
     g::target_bind(&m.hdr);glViewport(0,0,target_extent,target_extent);glEnable(GL_DEPTH_TEST);
@@ -89,23 +88,31 @@ bool render(void *context,assets::AssetHandle handle,const void *payload,Preview
         r::render_stats(m.scratch).submitted==1&&r::projection_perspective(&projection,fov,1,view.near_plane,view.far_plane)&&
         r::post_draw(m.post,m.hdr,&m.display,target_extent,target_extent,projection,tone,&error);
     g::target_bind(nullptr);
-    if(!ok){fprintf(stderr,"Mesh preview: %s\n",error.message);return false;}
+    if(!ok){fprintf(stderr,"Mesh preview: %s\n",error.message);return PreviewResult::failed;}
     *result={m.display.color,target_extent,target_extent,true};
     if(mesh->has_bind_bounds)snprintf(result->detail,sizeof(result->detail),"%d vertices / %d triangles · %u joints · drag / wheel",mesh->vertex_count,(mesh->index_count?mesh->index_count:mesh->vertex_count)/3,mesh->joint_count);
     else snprintf(result->detail,sizeof(result->detail),"%d vertices / %d triangles · drag / wheel",mesh->vertex_count,(mesh->index_count?mesh->index_count:mesh->vertex_count)/3);
-    return true;
+    return PreviewResult::ready;
+}
+PreviewResult render(void *context,assets::AssetHandle handle,const void *payload,PreviewImage *result,assets::AssetError *){
+    return draw_mesh(*static_cast<MeshPreview *>(context),handle,static_cast<const r::Mesh3D *>(payload),{},result);
 }
 }
+void mesh_preview_reset(MeshPreview &m){reset(&m);}
+bool mesh_preview_orbit(MeshPreview &m,float dx,float dy,float wheel){return orbit(&m,dx,dy,wheel);}
+PreviewResult mesh_preview_draw(MeshPreview &m,assets::AssetHandle mesh,const r::Mesh3D *payload,
+                                assets::AssetHandle material,PreviewImage *out){return draw_mesh(m,mesh,payload,material,out);}
 bool mesh_preview_create(MeshPreview *m,assets::AssetServer *server,assets::AssetTypeId texture_type,PreviewType *rigid,PreviewType *skinned,g::RenderError *error){
     if(!m||!server||!rigid||!skinned)return false;
     m->server=server;
     if(assets::asset_register(server,r::mesh_file_asset_loader(&m->settings),&m->mesh_type)!=assets::ASSET_OK||
-       assets::asset_register(server,r::skin_palette_asset_loader(),&m->palette_type)!=assets::ASSET_OK)return false;
+       assets::asset_register(server,r::skin_palette_asset_loader(),&m->palette_type)!=assets::ASSET_OK||
+       assets::asset_register(server,r::pbr_material_asset_loader(),&m->material_type)!=assets::ASSET_OK)return false;
     m->world=e::ecs_create({1,8,8});m->hierarchy=scene::hierarchy_create(1);
     scene::SceneComponents scene_ids{};
     if(!m->world||!m->hierarchy||scene::scene_register(m->world,&scene_ids)!=e::ECS_OK||r::render_register(m->world,scene_ids,&m->ids)!=e::ECS_OK||
        e::ecs_spawn(m->world,{&m->ids.mesh,1},&m->subject)!=e::ECS_OK)return false;
-    m->scratch=r::render_create(1,server,m->mesh_type,texture_type,{},1);m->post=r::post_create(error);
+    m->scratch=r::render_create(1,server,m->mesh_type,texture_type,m->material_type,1);m->post=r::post_create(error);
     if(!m->scratch||!m->post||!r::lit_program_create(&m->program,error))return false;
     *rigid={".mesh","Geometry only",m->mesh_type,render,m,reset,orbit};
     *skinned={".skmesh","Skinned geometry only",m->mesh_type,render,m,reset,orbit,true};reset(m);return true;

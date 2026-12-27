@@ -20,10 +20,10 @@ const g::Texture *texture(const AtlasPreview &m){
     const auto *t=static_cast<const g::Texture *>(a::asset_get(m.server,m.texture,m.texture_type));
     return t&&t->id&&t->width>0&&t->height>0?t:nullptr;
 }
-bool image(void *context,a::AssetHandle handle,const void *payload,PreviewImage *result){
+PreviewResult image(void *context,a::AssetHandle handle,const void *payload,PreviewImage *result,assets::AssetError *){
     auto &m=*static_cast<AtlasPreview *>(context);
     const auto *data=static_cast<const an::AtlasData *>(payload);
-    if(!data||!data->clip_count||!result)return false;
+    if(!data||!data->clip_count||!result)return PreviewResult::failed;
     if(m.player.atlas.owner!=handle.owner||m.player.atlas.slot!=handle.slot||m.player.atlas.generation!=handle.generation){
         m.player={};m.player.atlas=handle;m.player.playing=false;
     }
@@ -36,7 +36,7 @@ bool image(void *context,a::AssetHandle handle,const void *payload,PreviewImage 
     }
     snprintf(result->detail,sizeof(result->detail),"%u clips%s",data->clip_count,
              !ready?" · select valid clip":!t?" · attach atlas texture":"");
-    return true;
+    return PreviewResult::ready;
 }
 bool active(const AtlasPreview &m,const Preview &p){
     return p.state==PREVIEW_READY&&p.type&&p.type->atlas_controls&&p.type->context==&m;

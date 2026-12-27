@@ -6,8 +6,9 @@
 #include "veingine/ui_gl/renderer.hpp"
 #include "veingine/graphics/texture.hpp"
 namespace veingine::tools::viewer {
-struct Options {const char *pack{},*font{},*font_file{},*smoke{},*capture{},*switch_key{},*ops_root{},*ops_capture{},*picker_capture{},*list_capture{},*rig_key{},*wrong_rig_key{},*convert_root{},*convert_capture{},*atlas_key{},*wrong_atlas_key{},*bad_clip_key{};};
+struct Options {MaterialPreviewKinds material_kinds{};const char *pack{},*font{},*font_file{},*smoke{},*capture{},*switch_key{},*ops_root{},*ops_capture{},*picker_capture{},*list_capture{},*rig_key{},*wrong_rig_key{},*convert_root{},*convert_capture{},*atlas_key{},*wrong_atlas_key{},*bad_clip_key{},*material_invalid_key{},*material_missing_key{};};
 struct App {
+    MaterialPreviewKinds material_kinds{};
     platform::Window window{};platform::WindowError window_error{};graphics::RenderError error{};
     Mount *mount{};ui::UiFontAtlas font{};graphics::Texture font_texture{};ui_gl::UiGlRenderer renderer{};
     ui::UiContext *ctx{};Browser empty_browser{};Preview empty_preview{};View view{};PackageJob package_job{};
@@ -23,4 +24,5 @@ bool dispatch(App &,const ui::UiInput &);
 bool draw(App &);
 bool interactive(App &);
 bool smoke(App &,const Options &);
+bool material_smoke(App &,const Options &);
 }

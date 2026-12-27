@@ -312,6 +312,7 @@ bool smoke(App &app,const Options &opt){
            app.view.atlas.shown||app.mount->atlas.texture.generation)return false;
         printf("Atlas preview: malformed clip rejected before showing controls; recovery follows.\n");
     }
+    if(opt.material_invalid_key&&!material_smoke(app,opt))return false;
     if(!select_ready(app,opt.smoke))return false;
     if(app.mount->preview.type->rig_controls&&!skin_smoke(app,opt,true))return false;
     if(app.mount->preview.type->atlas_controls&&(!opt.switch_key||!atlas_smoke(app,opt,true)))return false;

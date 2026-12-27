@@ -7,6 +7,7 @@
 namespace veingine::tools::viewer {
 namespace a=assets;namespace g=graphics;namespace pl=platform;namespace u=ui;namespace gl=ui_gl;
 bool init(App &app,const Options &opt){
+    app.material_kinds=opt.material_kinds;
     if(!pl::window_open(&app.window,{"Veingine Viewer",1120,700,3,3,0,opt.smoke!=nullptr,true},&app.window_error))return false;
     SDL_SetWindowMinimumSize(app.window.handle,820,610);
     if(opt.pack){a::AssetError open_error{};app.mount=mount_create(opt.pack,&open_error);
@@ -33,7 +34,7 @@ bool init(App &app,const Options &opt){
     if(!g::texture_create(&app.font_texture,int(app.font.width),int(app.font.height),g::TextureFormat::mask8,
         g::TextureFilter::linear,app.font.pixels,&app.error)||!gl::ui_gl_create(&app.renderer,&app.error))return false;
     app.font.font.texture=app.font_texture.id;u::ui_font_release_pixels(&app.font);
-    if(app.mount&&!mount_enable_preview(app.mount,&app.error))return false;
+    if(app.mount&&!mount_enable_preview(app.mount,app.material_kinds,&app.error))return false;
     app.ctx=u::ui_create({100000,2048,16,app.font_texture.id,u::UiStyle{}, {.5f/app.font.width,.5f/app.font.height}});
     if(!app.ctx||!view_create(&app.view,&app.font.font,app.mount?&app.mount->browser:&app.empty_browser,app.mount?&app.mount->preview:&app.empty_preview))return false;
     app.view.packages.mounted_path=app.mount?app.mount->path:nullptr;return true;
@@ -49,7 +50,7 @@ u::UiRect viewport(const App &a){return {0,0,float(a.w),float(a.h)};}
 a::AssetError open_mount(App &app,const char *path){
     a::AssetError result{};Mount *next=mount_create(path,&result);
     if(!next)return result;
-    if(!mount_enable_preview(next,&app.error)){mount_destroy(next);return {a::ASSET_FINALIZE,0};}
+    if(!mount_enable_preview(next,app.material_kinds,&app.error)){mount_destroy(next);return {a::ASSET_FINALIZE,0};}
     // Publish only after all candidate state is usable; existing mount survives any failure.
     browser_filter(next->browser,app.view.query);
     Mount *old=app.mount;
