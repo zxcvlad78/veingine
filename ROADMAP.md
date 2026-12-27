@@ -191,8 +191,13 @@
 - [x] Managed host cold-runtime ownership uses shared native static mutex;
   actual .NET SDK/CLR concurrent sessions, recoverable lock error and
   fail-stop unlock control, Linux ASan/UBSan, real C# example and MinGW
-  compile-only. Native Windows/macOS managed runtime and Jolt process
-  lock remain separate.
+  compile-only. Native Windows/macOS managed runtime remains separate.
+- [x] Jolt process runtime uses shared native static mutex; recoverable
+  initial acquisition and checked admitted teardown, eight actual native
+  worlds across four concurrent process-lifetime cycles. Physics demo
+  component capacity derives from actual module registration counts;
+  standalone and full optional Linux regression, 58 native demos and
+  21 sanitized Box2D demos pass. Native OS linkage/runtime remains.
 - [ ] Versioned public release docs, dependency graph/header checks, CI,
   Windows/macOS actual build/runtime,
   fuzzing, TSan/LSan where supported and reproducible performance checks.

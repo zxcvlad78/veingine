@@ -3,6 +3,21 @@ namespace p=veingine::physics;
 namespace e=veingine::ecs;
 namespace s=veingine::scene;
 using namespace veingine::physics::test;
+static void registration_capacity(){
+    constexpr uint32_t required=s::scene_component_count+p::physics_component_count;
+    auto *exact=e::ecs_create({2,required,4});s::SceneComponents scene{};p::PhysicsComponents ids{};
+    check(exact&&s::scene_register(exact,&scene)==e::ECS_OK&&p::physics_register(exact,scene,&ids)==e::ECS_OK&&
+          e::ecs_stats(exact).components==required&&p::physics_components_valid(exact,scene,ids),
+          "exact scene and physics registration capacity");
+    e::ecs_destroy(exact);
+    auto *short_world=e::ecs_create({2,required-1,4});scene={};
+    check(short_world&&s::scene_register(short_world,&scene)==e::ECS_OK,"one-short scene registration");
+    p::PhysicsComponents rejected;memset(&rejected,0xA5,sizeof(rejected));const auto before=rejected;
+    check(p::physics_register(short_world,scene,&rejected)==e::ECS_LIMIT&&
+          !memcmp(&rejected,&before,sizeof(rejected))&&e::ecs_stats(short_world).components==s::scene_component_count,
+          "one-short physics registration refuses atomically without output change");
+    e::ecs_destroy(short_world);
+}
 struct Touch {e::EcsEntity floor,ball;p::PhysicsWorld *world;uint32_t count{};float impulse{};bool reentry_checked{};};
 static bool contact(void *opaque,const p::PhysicsContact3D &c){
     auto &t=*static_cast<Touch *>(opaque);
@@ -383,4 +398,4 @@ static void sleeping_support_edits(){
     check(velocity(f,distant).linear.y<-.1f,"later independent support removal wakes its own body");
     p::physics_destroy(w);e::ecs_destroy(f.ecs);
 }
-int main(){sleeping_support_edits();collision();capacity();malformed_binding();hash_and_capabilities();shapes_damping_and_filters();atomic_outputs();backend_failure();loads();load_failure();puts("Physics real Bullet backend PASS");}
+int main(){registration_capacity();sleeping_support_edits();collision();capacity();malformed_binding();hash_and_capabilities();shapes_damping_and_filters();atomic_outputs();backend_failure();loads();load_failure();puts("Physics real Bullet backend PASS");}

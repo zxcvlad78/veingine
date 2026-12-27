@@ -13,6 +13,7 @@ ecs::EcsStatus scene_register(ecs::EcsWorld *w,SceneComponents *out){
         {sizeof(Parent),alignof(Parent),ecs::ECS_ARCHETYPE},
         {sizeof(Visibility),alignof(Visibility),ecs::ECS_SPARSE}
     };
+    static_assert(sizeof(descs)/sizeof(*descs)==scene_component_count);
     const ecs::EcsBundleRequirement requirements[]{{0,1,true,nullptr},{0,2,true,nullptr}};
     ecs::EcsComponent ids[sizeof(descs)/sizeof(*descs)]{};
     const auto status=ecs::ecs_register_bundle(w,descs,sizeof(descs)/sizeof(*descs),requirements,

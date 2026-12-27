@@ -23,7 +23,8 @@ are migrated separately; this is not a full Windows engine port.
   meant for live threads, not persistent identity after a thread exits.
 - See [`sync.hpp`](../modules/threading/include/veingine/threading/sync.hpp)
   for Mutex and Condition. VEINGINE_THREADING_MUTEX_INITIALIZER declares
-  a constinit process-lifetime mutex directly using its native initializer;
+  a constinit process-lifetime mutex directly using its native initializer
+  for managed hostfxr and Jolt global runtime ownership;
   never copy or reinitialize it. Initialize dynamic objects before use, acquire/release from the
   owning thread, hold the associated non-recursive mutex during a wait,
   and always recheck the caller-owned predicate after a wake. Destroy only

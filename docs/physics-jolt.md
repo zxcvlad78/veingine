@@ -89,6 +89,14 @@ them. Jolt pair/contact capacities must be at least four (SDK hash-map
 minimum) and within SDK limits. Scratch reserves reusable bytes; the SDK
 uses its malloc fallback if this is exhausted. It is not a hard process
 memory limit. Actual solver allocation is not included in ECS/core bytes.
+Independent native worlds may be owned by separate threads. The process
+Jolt factory/type registration is shared behind the native static mutex;
+initial acquisition failure returns without a world, admitted release or
+unlock failure diagnoses and stops before continuing. The last owned
+world unregisters types and restores diagnostics; no ownership of an
+external live Jolt factory is taken. Do not mix unsynchronized external
+SDK-global state changes with this adapter.
+
 The initial adapter is single-threaded, with one conservative broadphase
 layer and exact bilateral layer masks. Future worker-pool integration
 requires measurement and an explicit shared CPU budget.

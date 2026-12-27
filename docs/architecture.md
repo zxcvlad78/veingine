@@ -65,7 +65,7 @@ external dependencies are described in [build](build.md).
 | schedule | ecs, jobs, loop |
 | scene | ecs, schema |
 | level | scene, schema, assets, memory, algorithm |
-| physics | scene, assets, algorithm |
+| physics | scene, assets, algorithm, threading (Jolt) |
 | script | schedule, assets, algorithm, threading |
 | ecsdb | schema, script, algorithm, memory, threading |
 | console | schema, script, memory |

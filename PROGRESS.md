@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V244 — managed runtime native process mutex (27.12.2026). Ранее записанные
+Текущий проверенный срез: V245 — native Jolt runtime ownership and physics demo registration (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -29,6 +29,35 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V245: Jolt process runtime ownership and physics demo registration
+
+- Official Jolt5.7.0 release tar hash matches pinned source, independent
+  isolated profiler-disabled/assert-enabled x64 SSE2 build. Global SDK
+  runtime uses shared native constinit mutex; initial lock failure returns
+  without world, admitted unlock/release failure diagnoses and stops before
+  continuing. Guard nonzero runtime users and actual factory before
+  decrement; preserve separate native worlds and last-user teardown.
+- Actual standalone Jolt9/9 (.38s), eight concurrent native worlds across
+  two owner threads and four complete process-runtime cycles; independent
+  gravity and exact cleanup, initial-lock error plus two child admitted
+  lock/unlock failure controls. Existing native solver/queries/CCD/compound
+  tests intact; no physics algorithm change.
+- Native full optional aggregate before demo fix105/105 Werror (16.36s),
+  ASan/UBSan105/105 (29.05s) with instrumented official profiler-disabled
+  Jolt SDK, Bullet3.24, Box2D2.4.1 and actual .NET. Broader demo sweep
+  found all21 2D demos failed before solver creation: stale component
+  capacity24, actual scene4 + physics21 =25. Fixed by exposing module
+  component counts statically checked against owning registration tables;
+  both dimension demos size exactly from those counts. Exact-capacity
+  and one-short atomic-refusal regression added. After fix: 59/59 native
+  demonstrations and registration (8.78s), 21/21 actual Box2D demos under
+  ASan/UBSan (19.86s), full root Werror105/105 (18.67s) and ASan/UBSan
+  105/105 (27.77s). Actual Jolt 100k spheres + floor, 180 ticks, final
+  y=.38; core23,449,448 B, tick p50/p95 21.408/197.524 ms, median native
+  step .01121 ms and adapter/consumer20.54484 ms. Not stable60Hz; no
+  claimed speedup. ASan leak detection disabled, no Windows/macOS or
+  owner hardware runtime verification.
 
 ### 27 декабря — V244: managed runtime native process mutex
 

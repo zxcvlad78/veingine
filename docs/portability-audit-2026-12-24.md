@@ -75,7 +75,15 @@ V244 migrates the .NET process runtime mutex to the shared constinit
 native static initializer, checked acquire/release and actual CLR
 concurrent-owner tests. Actual Linux managed and sanitizer tests, MinGW
 static mutex PE and managed source COFF pass; Windows/macOS hostfxr
-link/runtime remain unverified. Jolt's separate process mutex remains.
+link/runtime remain unverified.
+
+V245 migrates the Jolt SDK process runtime to the same static native
+mutex with checked acquisition and consuming teardown. Real native
+concurrent worlds, optional aggregate Werror/ASan/UBSan and physical
+demonstrations pass. Production consumers outside the threading module
+no longer directly use pthread or GNU atomic operations in the audited
+engine/tools/game source paths. Native filesystem and socket work and
+actual Windows/macOS runtime remain open; no broad compatibility claim.
 
 ## Ordered changes
 

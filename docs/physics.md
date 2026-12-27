@@ -81,7 +81,10 @@ contract, not yet a dynamic C# or C ABI plugin loader.
 
 ## Ownership and the fixed tick
 
-1. Register scene components, then `physics_register(ecs, scene_ids, &ids)` once.
+1. Register scene components, then `physics_register(ecs, scene_ids, &ids)` once. Size ECS
+   component capacity from `scene::scene_component_count + physics::physics_component_count`
+   plus any application-specific types; both counts are statically checked
+   against their owning registration tables.
    The same expanded mapping registers both 3D and 2D component IDs
    (21 physical IDs plus four scene IDs, including optional sensor/CCD components and 2D joint descriptors); declare
    `ids.body2d`, `ids.sensor`, `ids.ccd` and `ids.ccd_linear_cast` Read in a 3D scheduler system as well as existing

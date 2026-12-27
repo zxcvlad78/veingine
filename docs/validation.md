@@ -1521,3 +1521,41 @@ threading2 test PE and managed.cpp COFF compilation with official host
 headers; no full Windows link or native Windows/macOS CLR runtime.
 No game code changed in this slice. No owner build, GPU, binaries, push
 or LSan assertion.
+
+
+## V245 — actual Jolt ownership and physics demo registration
+
+Official Jolt 5.7.0 release archive SHA256
+`9a0a405f2375dc4bd9f72486c56e1cbc7794c6a62e42fc48fadea45dfc93dacc`,
+separate unmodified Release and instrumented Debug SDK builds with
+assertions, object layer64, baseline SSE2, profiler disabled, GPU
+compute disabled, RTTI/exceptions enabled. Two external SDK array-bounds
+warnings exempted from Werror only in the SDK. Actual signed Debian
+Bullet3.24 and Box2D2.4.1 packages and .NET 10 SDK isolated in Cloud.
+No host SDK changes. Shared constinit native mutex for cold process
+runtime, no active mutex copy, independent native worlds and last-user
+teardown. Standalone actual Jolt9/9 (.38s), two owner threads,
+eight native worlds across four cycles; injected first lock failure
+recovers, admitted unlock and consuming release lock fail-stop,
+each tested in a separate process.
+
+First physical demonstration sweep exposed an existing regression:
+37/58 passed; all 21 actual Box2D demos failed before native solver
+creation (ECS workspace component capacity24 vs actual scene4 +
+physics21 =25). Both dimension demos derive capacity from module counts
+statically checked against the owner descriptor tables. Exact-capacity
+registration succeeds; one short is refused without partial registry
+or output mutation. Rebuilt actual demo and registration tests59/59
+(8.78s); all21 actual Box2D demos under ASan/UBSan21/21 (19.86s).
+Full optional final Linux Werror105/105 (18.67s) and independently
+instrumented ASan/UBSan105/105 (27.77s) including actual Jolt, Bullet,
+Box2D, CLR, LuaJIT and local TLS. ASan leak detection disabled; no
+leak-free assertion. No game code changed. No owner GPU/build,
+Windows/macOS execution or push.
+
+Actual Jolt100,001 body planar-grid fixture (100k spheres + static
+triangle floor), 180 ticks, final position y=.38000, core23,449,448 B.
+Fixed-step p50/p95=21.40829/197.52390 ms; native solver p50=.01121 ms,
+adapter/consumer p50=20.54484 ms (independent medians do not sum).
+The native sleeping workload still misses a sustained 60 Hz target;
+this correctness slice is not a speedup claim.

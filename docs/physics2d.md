@@ -80,6 +80,8 @@ explicit CPU test selection, no unattended graphics load.
 
 ## Data and authority
 
+Size ECS component capacity from `scene::scene_component_count + physics::physics_component_count`
+(plus application-specific types), not a duplicated numeric literal.
 Call `scene_register` and `physics_register` **once per ECS scene**, share that
 same component mapping with both physical worlds. Registration now contains
 20 physical component IDs (plus the 4 scene IDs), so rebuild native integration

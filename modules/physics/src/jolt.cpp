@@ -2,7 +2,7 @@
 #include <Jolt/RegisterTypes.h>
 #include <Jolt/Core/Factory.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
-#include <pthread.h>
+#include "veingine/threading/sync.hpp"
 #include <math.h>
 #include <float.h>
 #include <stdio.h>
@@ -18,7 +18,7 @@ static_assert(JPH_VERSION_MAJOR==5&&JPH_VERSION_MINOR==7&&JPH_VERSION_PATCH==0,
 static_assert(sizeof(JPH::ObjectLayer)==sizeof(uint64_t),
     "Veingine requires Jolt configured with OBJECT_LAYER_BITS=64");
 
-pthread_mutex_t runtime_mutex=PTHREAD_MUTEX_INITIALIZER;
+constinit threading::Mutex runtime_mutex=VEINGINE_THREADING_MUTEX_INITIALIZER;
 uint32_t runtime_users{};
 JPH::TraceFunction prior_trace{};
 #if defined(JPH_ENABLE_ASSERTS)
@@ -51,10 +51,13 @@ void restore_diagnostics(){
 }
 
 bool acquire_runtime(){
-    pthread_mutex_lock(&runtime_mutex);
+    if(threading::mutex_lock(&runtime_mutex))return false;
     bool ok=false;
     if(runtime_users!=UINT32_MAX){
-        if(runtime_users){++runtime_users;ok=true;}
+        if(runtime_users){
+            threading::require_sync(JPH::Factory::sInstance?0:EINVAL,"Jolt runtime ownership");
+            ++runtime_users;ok=true;
+        }
         // Don't overwrite a factory owned by another Jolt consumer.
         else if(!JPH::Factory::sInstance){
             prior_trace=JPH::Trace;JPH::Trace=trace;
@@ -75,18 +78,19 @@ bool acquire_runtime(){
             }
         }
     }
-    pthread_mutex_unlock(&runtime_mutex);
+    threading::require_sync(threading::mutex_unlock(&runtime_mutex),"Jolt runtime");
     return ok;
 }
 void release_runtime(){
-    pthread_mutex_lock(&runtime_mutex);
+    threading::require_sync(threading::mutex_lock(&runtime_mutex),"Jolt runtime");
+    threading::require_sync(runtime_users&&JPH::Factory::sInstance?0:EINVAL,"Jolt runtime ownership");
     if(!--runtime_users){
         JPH::UnregisterTypes();
         delete JPH::Factory::sInstance;
         JPH::Factory::sInstance=nullptr;
         restore_diagnostics();
     }
-    pthread_mutex_unlock(&runtime_mutex);
+    threading::require_sync(threading::mutex_unlock(&runtime_mutex),"Jolt runtime");
 }
 
 

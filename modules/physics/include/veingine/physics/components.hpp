@@ -71,6 +71,8 @@ struct PhysicsComponents {ecs::EcsComponent body,collider,velocity,load,constrai
     ecs::EcsComponent body2d,collider2d,velocity2d,load2d,sensor2d,sensor,ccd,ccd2d,constraint2d,compound_child2d,polygon2d,chain_source2d,ccd_linear_cast;
 };
 
+// ID-only mapping; the registration implementation checks its descriptor count.
+inline constexpr uint32_t physics_component_count=uint32_t(sizeof(PhysicsComponents)/sizeof(ecs::EcsComponent));
 // Register once per ECS scene; both dimensions share this mapping.
 // A 3D/2D body requires its own collider/velocity and the scene Transform.
 // The body/collider must be explicitly configured before the next fixed tick.

@@ -12,6 +12,7 @@ ecs::EcsStatus physics_register(ecs::EcsWorld *w,const scene::SceneComponents &s
         constraint_schema().storage,{sizeof(ConstraintBodies3D),alignof(ConstraintBodies3D),ecs::ECS_SPARSE},mesh_collider_source_schema().storage,compound_child_schema().storage,
         rigid_body2d_schema().storage,collider2d_schema().storage,velocity2d_schema().storage,load2d_schema().storage,sensor2d_schema().storage,sensor_schema().storage,ccd_schema().storage,ccd2d_schema().storage,constraint2d_schema().storage,compound_child2d_schema().storage,polygon2d_schema().storage,chain_collider_source2d_schema().storage,ccd_linear_cast_schema().storage
     };
+    static_assert(sizeof(descs)/sizeof(*descs)==physics_component_count);
     const scene::Transform identity{};
     const ecs::EcsBundleRequirement req[]{
         {0,1,true,collider_schema().initial},{0,2,true,velocity_schema().initial},{0,scene_ids.local,false,&identity},

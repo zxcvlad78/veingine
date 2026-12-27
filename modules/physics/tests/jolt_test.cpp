@@ -1,5 +1,30 @@
 #include "test_fixture.hpp"
 #include "veingine/physics/jolt.hpp"
+#include "veingine/threading/thread.hpp"
+#include "veingine/threading/atomic.hpp"
+#if defined(VEINGINE_TEST_JOLT_MUTEX_FAULTS)
+#include <errno.h>
+#include <pthread.h>
+#include <signal.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <unistd.h>
+namespace {
+pthread_mutex_t *runtime_lock_target{};
+bool capture_runtime_lock{},fail_runtime_lock{},fail_runtime_unlock{};
+}
+extern "C" int __real_pthread_mutex_lock(pthread_mutex_t *);
+extern "C" int __real_pthread_mutex_unlock(pthread_mutex_t *);
+extern "C" int __wrap_pthread_mutex_lock(pthread_mutex_t *mutex){
+    if(capture_runtime_lock&&!runtime_lock_target)runtime_lock_target=mutex;
+    if(fail_runtime_lock&&mutex==runtime_lock_target)return EIO;
+    return __real_pthread_mutex_lock(mutex);
+}
+extern "C" int __wrap_pthread_mutex_unlock(pthread_mutex_t *mutex){
+    if(fail_runtime_unlock&&mutex==runtime_lock_target)return EIO;
+    return __real_pthread_mutex_unlock(mutex);
+}
+#endif
 namespace p=veingine::physics;
 namespace e=veingine::ecs;
 namespace s=veingine::scene;
@@ -10,6 +35,70 @@ static p::PhysicsConfig jolt_config(uint32_t capacity){
     // Explicit solver budget for this small fixture, not runtime defaults.
     c.solver_resources={128,128,1024*1024};
     return c;
+}
+#if defined(VEINGINE_TEST_JOLT_MUTEX_FAULTS)
+template<typename Fn> static bool aborts(Fn fn){
+    const pid_t child=fork();if(child<0)return false;
+    if(child==0){const rlimit limit{0,0};setrlimit(RLIMIT_CORE,&limit);fn();_exit(91);}
+    int status{};pid_t result;do{result=waitpid(child,&status,0);}while(result<0&&errno==EINTR);
+    return result==child&&WIFSIGNALED(status)&&WTERMSIG(status)==SIGABRT;
+}
+static void runtime_failures(){
+    auto f=fixture();const auto backend=p::jolt_backend();const auto cfg=jolt_config(2);
+    // Cold first lock is the global adapter mutex. Capture it only in this
+    // single-thread fixture; subsequent injections never hit SDK locks.
+    capture_runtime_lock=true;fail_runtime_lock=true;
+    auto *w=p::physics_create(f.ecs,f.scene,f.ids,cfg,backend);
+    capture_runtime_lock=false;fail_runtime_lock=false;
+    check(!w&&runtime_lock_target,"Jolt initial runtime lock failure returns without world");
+    e::ecs_destroy(f.ecs);
+    check(aborts([&](){
+        auto child=fixture();fail_runtime_unlock=true;
+        (void)p::physics_create(child.ecs,child.scene,child.ids,cfg,backend);
+    }),"Jolt admitted initialization unlock failure fails-stop");
+    check(aborts([&](){
+        auto child=fixture();auto *world=p::physics_create(child.ecs,child.scene,child.ids,cfg,backend);
+        if(!world)_exit(92);
+        fail_runtime_lock=true;p::physics_destroy(world);
+    }),"Jolt consuming release lock failure fails-stop");
+    puts("Jolt runtime: recoverable cold lock failure and two admitted synchronization fault controls PASS");
+}
+#endif
+namespace t=veingine::threading;
+struct RuntimePair {
+    t::AtomicWord32 ready[2]{},done[2]{};
+    uint32_t completed[2]{};
+};
+static void runtime_owner(RuntimePair &pair,uint32_t index){
+    for(uint32_t round=1;round<=4;++round){
+        auto f=fixture();
+        auto *w=p::physics_create(f.ecs,f.scene,f.ids,jolt_config(2),p::jolt_backend());
+        check(w,"concurrent native Jolt world");
+        const auto sphere_entity=spawn(f,body(p::Motion3D::dynamic_body),sphere(.5f),{0,4,0});
+        t::atomic_store_release(pair.ready[index],round);
+        while(t::atomic_load_acquire(pair.ready[1-index])<round)t::yield();
+        // Both worlds own the shared SDK now. Each steps on its own thread;
+        // the faster owner may destroy before the other completes.
+        steps(w,30);
+        check(pose(f,sphere_entity).translation.y<3&&pose(f,sphere_entity).translation.y>1&&
+              velocity(f,sphere_entity).linear.y<0,"concurrent independent native gravity");
+        p::physics_destroy(w);e::ecs_destroy(f.ecs);
+        ++pair.completed[index];
+        t::atomic_store_release(pair.done[index],round);
+        while(t::atomic_load_acquire(pair.done[1-index])<round)t::yield();
+        // Next round starts only after both previous worlds were destroyed.
+    }
+}
+static void *runtime_worker(void *opaque){
+    runtime_owner(*static_cast<RuntimePair *>(opaque),1);return nullptr;
+}
+static void parallel_runtime(){
+    RuntimePair pair{};t::Thread worker{};
+    check(!t::thread_start(&worker,runtime_worker,&pair),"Jolt worker started");
+    runtime_owner(pair,0);
+    check(!t::thread_join(&worker)&&pair.completed[0]==4&&pair.completed[1]==4,
+          "eight worlds and four process runtime lifetimes");
+    puts("Jolt runtime: eight actual independent worlds, four concurrent acquire/release cycles PASS");
 }
 static void collision(){
     auto f=fixture();
@@ -246,4 +335,8 @@ static void committed_queries(){
     }
     p::physics_destroy(wa);p::physics_destroy(wb);e::ecs_destroy(a.ecs);e::ecs_destroy(b.ecs);
 }
-int main(){collision();loads();exhaustion();staged_fault();queries();committed_queries();puts("Jolt independent ECS backend PASS");}
+int main(){
+#if defined(VEINGINE_TEST_JOLT_MUTEX_FAULTS)
+    runtime_failures();
+#endif
+    parallel_runtime();collision();loads();exhaustion();staged_fault();queries();committed_queries();puts("Jolt independent ECS backend PASS");}

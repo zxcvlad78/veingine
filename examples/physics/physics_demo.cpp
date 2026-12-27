@@ -379,7 +379,7 @@ int main(int argc,char **argv){
         d.probe_samples=static_cast<uint64_t *>(calloc(sample_count,sizeof(uint64_t)));
     }
     if(sensors)d.sensor_expected=static_cast<SensorExpected *>(calloc(entity_capacity,sizeof(SensorExpected)));
-    d.ecs=e::ecs_create({entity_capacity,32,32});d.hierarchy=s::hierarchy_create(entity_capacity);
+    d.ecs=e::ecs_create({entity_capacity,s::scene_component_count+p::physics_component_count,32});d.hierarchy=s::hierarchy_create(entity_capacity);
     if(triangle_grid){d.grid_origin_count=entity_capacity;d.grid_origins=static_cast<s::Vec3 *>(calloc(entity_capacity,sizeof(s::Vec3)));}
     s::SceneComponents scene{};p::PhysicsComponents ids{};e::EcsEntity first{},floor{};bool ok=false;
     const char *failure="allocate demo resources and register components";

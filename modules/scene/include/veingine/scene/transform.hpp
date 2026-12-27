@@ -24,6 +24,9 @@ struct Parent {
 struct SceneComponents {
     ecs::EcsComponent local, global, parent, visibility;
 };
+// ID-only mapping; the registration implementation statically checks that
+// the descriptor table has exactly this many entries.
+inline constexpr uint32_t scene_component_count=uint32_t(sizeof(SceneComponents)/sizeof(ecs::EcsComponent));
 // Transform requires GlobalTransform and Parent. Register before spawning.
 ecs::EcsStatus scene_register(ecs::EcsWorld *, SceneComponents *);
 // Validate the complete typed ID mapping before using or requiring component bytes.

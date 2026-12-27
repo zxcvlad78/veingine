@@ -175,7 +175,7 @@ bool verify_volumes(Demo &d){
 // Query-only fixture with ONE real variable-length native chain. Tests
 // localized casts over very long terrain, independent of solver load.
 int long_chain_queries(uint32_t segments,uint32_t probes,bool volume){
-    Demo d{};d.ecs=e::ecs_create({1,24,24});d.sweep_count=probes;
+    Demo d{};d.ecs=e::ecs_create({1,s::scene_component_count+p::physics_component_count,24});d.sweep_count=probes;
     d.sweep_samples=static_cast<uint64_t *>(calloc(probes,sizeof(uint64_t)));
     constexpr float spacing=.1f,probe_radius=.02f,height=1;
     const float half=float(segments)*spacing*.5f,extent=half+2;
@@ -227,7 +227,7 @@ int long_chain_queries(uint32_t segments,uint32_t probes,bool volume){
 }
 
 int grid_queries(uint32_t side,uint32_t probes,bool volume){
-    const uint32_t bodies=side*(side-1)+1;Demo d{};d.ecs=e::ecs_create({bodies,24,24});
+    const uint32_t bodies=side*(side-1)+1;Demo d{};d.ecs=e::ecs_create({bodies,s::scene_component_count+p::physics_component_count,24});
     d.sweep_samples=static_cast<uint64_t *>(calloc(probes,sizeof(uint64_t)));
     if(volume)d.volume_hits=static_cast<p::PhysicsVolumeHit2D *>(calloc(bodies,sizeof(p::PhysicsVolumeHit2D)));
     constexpr float spacing=2,target_radius=.25f,probe_radius=.2f;
@@ -329,7 +329,7 @@ int main(int argc,char **argv){
     constexpr float lane=6,spawn_height=3,layer=7,child_offset=.6f;
     const float extent=float(columns)*spacing*.5f+1;
     Demo d{};d.capacity=total;d.step_ns=16666667;d.ticks=ticks;d.sensors=sensors;d.track_contacts=track_contacts;d.sweep_count=sweep_probes;d.volume_count=volume_probes;
-    d.ecs=e::ecs_create({total,24,24});d.hierarchy=s::hierarchy_create(total);
+    d.ecs=e::ecs_create({total,s::scene_component_count+p::physics_component_count,24});d.hierarchy=s::hierarchy_create(total);
     d.expected=static_cast<Expected *>(calloc(total,sizeof(Expected)));d.samples=static_cast<uint64_t *>(calloc(ticks,sizeof(uint64_t)));
     if(sweep_probes)d.sweep_samples=static_cast<uint64_t *>(calloc(sweep_probes,sizeof(uint64_t)));
     if(volume_probes)d.volume_samples=static_cast<uint64_t *>(calloc(volume_probes,sizeof(uint64_t)));
