@@ -78,17 +78,31 @@ void *asset_allocate(AssetArena *a, size_t size, size_t alignment) {
         a->status = ASSET_OK;
         return p;
     }
-    if (size > SIZE_MAX - (alignment - 1) || size + alignment - 1 > SIZE_MAX - sizeof(ArenaBlock)) {
+    // malloc supplies max_align_t alignment. For ordinary alignments the
+    // fresh block's post-header padding is known exactly; over-aligned
+    // requests retain the conservative worst-case bound.
+    const size_t padding = alignment <= alignof(max_align_t) ?
+        (alignment - (sizeof(ArenaBlock) & (alignment - 1))) & (alignment - 1) : alignment - 1;
+    if (size > SIZE_MAX - padding || size + padding > SIZE_MAX - sizeof(ArenaBlock)) {
         a->status = ASSET_LIMIT;
         return nullptr;
     }
-    const size_t need = size + alignment - 1;
-    size_t capacity = a->server->config.arena_block_bytes > need ? a->server->config.arena_block_bytes : need;
+    const size_t need = size + padding;
+    const auto &cfg = a->server->config;
+    // Most resident resources consist of one allocation; don't retain an
+    // entire target-size block for each tiny asset. Existing block pointers
+    // never move. Grow only when this arena actually needs another block.
+    size_t reserve = cfg.arena_initial_block_bytes;
+    if (a->head) {
+        const size_t previous = a->head->capacity;
+        reserve = previous <= cfg.arena_block_bytes / 2 ? previous * 2 : cfg.arena_block_bytes;
+    }
+    size_t capacity = reserve > need ? reserve : need;
     if (capacity > SIZE_MAX - sizeof(ArenaBlock))
         capacity = need;
     size_t total = capacity + sizeof(ArenaBlock);
     auto *block = static_cast<ArenaBlock *>(detail::budget_alloc(a->server, total, &a->status));
-    // If the normal block would exceed the remaining global budget, still allow
+    // If the selected growth block would exceed the remaining global budget, still allow
     // an exact allocation instead of failing a tiny resource due to slack.
     if (!block && a->status == ASSET_LIMIT && capacity != need) {
         capacity = need;

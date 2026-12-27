@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V200 — typed RPC host authorization и bounded rejection (27.12.2026). Ранее записанные
+Текущий проверенный срез: V201 — adaptive AssetServer arenas (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -24,8 +24,49 @@
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
 - Последний verified build: 96/96 CPU, 96/96 ASan/UBSan с actual .NET;
-  16/16 реальные Veinbash transport tests (TCP/TLS, 8/16/32 seats),
+  предыдущие V200 16/16 Veinbash transport tests (TCP/TLS, 8/16/32 seats),
   3/3 реальный SDL/Mesa GL. Видеокарта владельца и текущий бинарник не затронуты.
+
+### 27 декабря — V201: adaptive AssetServer arena reserve
+
+- Реальная проблема: каждая маленькая arena удерживала минимум
+  `arena_block_bytes` (в Veinbash 4096), даже если asset хранит 8 bytes.
+  Новый default starts on actual demand, geometrically grows only on
+  further allocations up to configured target; larger requests fit exact.
+  New optional `arena_initial_block_bytes` <= target permits eager reserve
+  for known workloads. Exact malloc-aligned padding for ordinary alignment,
+  conservative over-aligned sizing, overflow and global budget fallback
+  preserved. No relocation/extra per-asset metadata; +8B per server config.
+- 128 genuine small typed resources fit 8192B budget, all values/alignment
+  verified and reclaimed. Invalid reserve, explicit eager and low-budget
+  exact fallback tested; existing async lifecycle, staged reload, cancel,
+  custom types/native mesh/texture/PCM/pack tests preserved.
+- Standalone Werror Release 11/11 (baseline 11/11), full Werror96/96
+  (18.09s), ASan/UBSan96/96 (24.13s) actual CLR/Jolt SDK. LSan not claimed.
+- Five interleaved identical Release runs, two pinned Cloud CPU cores,
+  10k genuinely requested/decoded/live resources per fixture, 4096 target;
+  all values and nested pointers verified, all bytes reclaimed:
+  - uint64: resident 41,388,890→508,890 B (-98.8%), median RSS 42,752→2,688KiB;
+    30,000 malloc calls unchanged, median load28.402→31.985ms.
+  - aligned nested custom: 41,388,890→5,478,890 B (-86.8%), RSS
+    42,624→8,064KiB; malloc30,000→50,000, load29.976→28.362ms.
+  - native 4x4 RGBA textures: 41,388,890→1,308,890 B (-96.8%), RSS
+    42,752→3,456KiB; malloc30,000 unchanged, load29.012→31.188ms.
+  - Explicit eager target reproduces baseline resident bytes/malloc count;
+    tradeoff is more allocations for nested adaptive resources, and
+    variable load times; no overall speed claim.
+- Actual same Veinbash river map, same real actor order 1411 ticks,
+  meshes9/draws9/triangles48556/renderer scratch1027736 identical.
+  Actual AssetServer payload 1,566,237→905,544B (-42.2%), only 3 of
+  614400 differing RGB pixels. Real SDL/Mesa GL3/3, all 11 skin RGBA
+  identical; menu22/614400 and game44/1024000 differing RGB pixels.
+  Actual9 timber delivered 27.70s, harvest/cargo/skin/fog/audio timing,
+  cap60 retained, 121 draw starts min445.128ms software GL. Screenshot
+  inspected; no art or owner GPU FPS claim. Dedicated 60 ticks 2405
+  entities dropped0. Owner binary unchanged, no Windows/macOS/WAN test.
+- Next: profile further AssetServer resource dependency/lifetime and
+  custom schema loading; no broad release-readiness claim.
+  [AssetServer guide](docs/assets.md), [validation](docs/validation.md).
 
 ### 27 декабря — V200: typed RPC authorization, exact reply and bounded rejection
 

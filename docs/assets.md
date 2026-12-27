@@ -24,7 +24,8 @@ registered with its own decode/finalize/destroy functions.
 
 - Create AssetServer using explicit maximum entries, types, outstanding work,
   worker count, normalized path capacity, source size, CPU payload budget,
-  arena block size, and optional root directory. Null root means memory-only.
+  arena block growth target, optional initial reserve, and optional root
+  directory. Null root means memory-only.
 - Register a loader via asset_register (type IDs include server identity).
   asset_request(type, path, variant) uses disk; asset_request_memory copies the
   caller bytes for asynchronous decode. Deduplicate by (type, normalized key,
@@ -88,7 +89,17 @@ Without finalize the decode arena becomes resident. Use asset_allocate for
 aligned custom payload allocation; output must be arena-owned.
 Failed finalize must clean up external resources or return a valid resident
 object for destroy. Explicit max_payload_bytes budgets CPU input buffers,
-keys, arena blocks and padding, with atomic bounds across workers. Metadata
+keys, arena blocks and padding, with atomic bounds across workers.
+Each fresh arena starts from actual requested bytes and required alignment
+padding when `arena_initial_block_bytes=0` (default). Repeated allocations
+grow the next block geometrically, capped by `arena_block_bytes` unless one
+allocation itself requires more. Live block addresses never move; the
+existing exact-demand fallback still works under the global budget.
+A nonzero initial reserve up to the configured target is available for
+loaders/workloads with known many small allocations; setting it equal to
+`arena_block_bytes` preserves eager allocation behavior. This trades more
+resident slack for fewer allocations in some nested-resource workloads.
+Metadata
 arrays fixed at creation; measured separately. External GPU/VM/audio
 allocations are owned and budgeted by respective services, not counted
 as CPU asset arena bytes. No object constructors/destructors are implicit:

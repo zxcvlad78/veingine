@@ -11,6 +11,10 @@ struct AssetConfig {
                       // Linux openat2 + procfs required for path-confined disk reads
     uint32_t max_assets, max_types, max_pending, worker_count;
     size_t max_path_bytes, max_source_bytes, max_payload_bytes, arena_block_bytes;
+    // Initial block reserve, at most arena_block_bytes. Zero starts with
+    // actual demand; subsequent blocks grow geometrically up to the target.
+    // Set to arena_block_bytes to preserve eager blocks for known workloads.
+    size_t arena_initial_block_bytes{};
 };
 // One owner thread: requests, registry, reference counts, pump, destruction.
 // Workers only perform IO+decode. Read-only get/info may run concurrently with

@@ -67,6 +67,9 @@
 - [ ] ECS: уменьшение cache miss/памяти, профилирование реальных запросов,
   безопасные structural phases, typed system access, scheduler/jobs и
   нагрузочные тесты без fake work.
+- [x] AssetServer: adaptive arena reserve for actual small resource demand,
+  geometric growth and explicit eager policy; fixed alignment/budget invariants
+  and allocation/memory benchmark.
 - [ ] AssetServer: custom types/leases, безопасная загрузка и единая
   schema/codec, async/hot reload diagnostics, зависимые asset references,
   portable mounts, packaged mod pipeline and version compatibility.

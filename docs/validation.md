@@ -48,25 +48,38 @@ System libraries are not necessarily instrumented.
 - Dedicated headless local transport or transport-disabled tests do not
   establish public WAN availability, authentication or attack resistance.
 
-## Latest measured engine snapshot (V200, 27 December 2026)
+## Latest measured engine snapshot (V201, 27 December 2026)
 
 | Check | Result |
 |---|---|
-| CPU aggregate, warnings as errors, Bullet + Box2D + Jolt + real .NET | 96/96 (17.88 s) |
-| Same selection ASan/UBSan | 96/96 (23.68 s); Jolt SDK instrumented, CoreCLR not instrumented; LSan not verified |
+| CPU aggregate, warnings as errors, Bullet + Box2D + Jolt + real .NET | 96/96 (18.09 s) |
+| Same selection ASan/UBSan | 96/96 (24.13 s); Jolt SDK instrumented, CoreCLR not instrumented; LSan not verified |
 | Previous standalone Jolt-only physics / comparison demo (V195) | 9/9 and 29/29 |
 | Standalone RPC (V200) | 2/2 TLS-enabled, 1/1 TLS-disabled |
 | Previous standalone ECSDB (V199) | 8/8 without .NET, 9/9 with .NET; actual scoped Lua ScriptSystem and C# V1/V2/V3 |
 | Actual native/managed demos (V198) | 2/2; 1,000,000 managed ticks = 1,000,000 ECS counter |
 | Previous standalone LuaJIT module (V185) | 3/3 |
-| Actual SDL/Mesa GL (V200) | 3/3; 11 skin RGBA images identical to V199 |
+| Actual SDL/Mesa GL (V201) | 3/3; 11 skin RGBA images identical to V200 |
+| Standalone AssetServer (V201) | 11/11 Release Werror; actual small resource, alignment/budget and loaders |
 | Actual Veinbash smoke | 9 timber / 27.70 simulated seconds; harvest, cargo, skin, fog, audio timing; cap60 retained |
 | Dedicated server | 60 ticks, 2,405 entities, zero dropped time; transport disabled |
-| Actual Veinbash transport regressions (V200) | 16/16 (46.38 s), local TCP/TLS and 8/16/32 authenticated principals |
+| Previous Veinbash transport regressions (V200) | 16/16 (46.38 s), local TCP/TLS and 8/16/32 authenticated principals |
 
 V197 restored the official SHA-512 verified .NET SDK 10.0.405 / CoreCLR
 10.0.16 and reran real managed tests on the unchanged V196 code. Windows/macOS
 and owner-GPU performance are not validated; no owner binary replaced.
+
+V201 adaptive AssetServer arenas reduce actual user-visible CPU asset
+storage without moving live pointers. Five interleaved Release runs with
+10k live resources, same 4096 target: 41,388,890→508,890B (single uint64),
+→5,478,890B (aligned nested custom), →1,308,890B (native 4x4 RGBA).
+The nested case adds 20,000 malloc calls; eager initial reserve preserves
+the prior capacity and allocation count. No blanket latency improvement.
+Actual same Veinbash river scenario, identical 1411 simulation ticks,
+geometry/draws/renderer scratch, payload 1,566,237→905,544B (-42.2%).
+Three differing RGB pixels at 960×640; Mesa, not owner GPU performance.
+See [AssetServer](assets.md#threading-and-memory) and PROGRESS for exact
+load/RSS measurements.
 
 V200 adds an explicit local host authorization gate to typed RPC before
 request dispatch, binds replies to the exact admitted endpoint/peer generation/

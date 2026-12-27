@@ -337,7 +337,7 @@ AssetServer *asset_server_create(const AssetConfig &cfg) {
     if (!cfg.max_assets || cfg.max_assets > UINT32_MAX / 2 || !cfg.max_types || cfg.max_types == UINT32_MAX ||
         !cfg.max_pending || cfg.max_pending > cfg.max_assets || !cfg.worker_count ||
         cfg.worker_count > cfg.max_pending || cfg.max_path_bytes < 2 || !cfg.max_source_bytes ||
-        !cfg.max_payload_bytes || !cfg.arena_block_bytes)
+        !cfg.max_payload_bytes || !cfg.arena_block_bytes || cfg.arena_initial_block_bytes > cfg.arena_block_bytes)
         return nullptr;
     uint32_t hash_capacity = 1;
     while (hash_capacity < cfg.max_assets * 2) {

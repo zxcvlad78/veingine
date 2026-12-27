@@ -566,6 +566,54 @@ static AssetError integer_decode(const AssetInput &in, AssetArena *arena, void *
     *out = v;
     return {ASSET_OK, 0};
 }
+static void adaptive_arena_budget() {
+    constexpr uint32_t count=128;
+    AssetConfig cfg{nullptr,count,1,16,2,64,64,8192,4096};
+    auto *s=asset_server_create(cfg);AssetTypeId t{};
+    check(s&&asset_register(s,{integer_decode,nullptr,nullptr,nullptr},&t)==ASSET_OK,"adaptive tiny resources setup");
+    AssetHandle handles[count]{};
+    for(uint32_t base=0;base<count;base+=cfg.max_pending){
+        for(uint32_t i=base;i<base+cfg.max_pending;++i){
+            char path[32];snprintf(path,sizeof(path),"small/%u",i);
+            const uint64_t value=i;
+            check(asset_request_memory(s,t,path,0,&value,sizeof(value),handles+i)==ASSET_OK,"tiny source under actual budget");
+        }
+        drain(s);
+    }
+    const auto stats=asset_stats(s);
+    check(stats.ready==count&&!stats.failed&&stats.payload_bytes<cfg.max_payload_bytes&&
+          stats.payload_peak<=cfg.max_payload_bytes,"all real resident resources fit actual budget");
+    for(uint32_t i=0;i<count;++i){
+        const auto *v=static_cast<const uint64_t *>(asset_get(s,handles[i],t));
+        check(v&&*v==i&&reinterpret_cast<uintptr_t>(v)%alignof(uint64_t)==0,"tiny resource value/alignment");
+        check(asset_release(s,handles[i])==ASSET_OK,"release tiny resource");
+    }
+    check(!asset_stats(s).payload_bytes,"adaptive blocks reclaimed");
+    asset_server_destroy(s);
+
+    cfg.max_assets=2;cfg.max_pending=2;cfg.worker_count=1;cfg.max_payload_bytes=32*1024;
+    cfg.arena_initial_block_bytes=cfg.arena_block_bytes+1;
+    check(!asset_server_create(cfg),"reject invalid initial reserve");
+    cfg.arena_initial_block_bytes=cfg.arena_block_bytes;
+    s=asset_server_create(cfg);const uint64_t value=42;AssetHandle h{};
+    check(s&&asset_register(s,{integer_decode,nullptr,nullptr,nullptr},&t)==ASSET_OK&&
+          asset_request_memory(s,t,"eager",0,&value,sizeof(value),&h)==ASSET_OK,"explicit eager reserve");
+    drain(s);
+    check(asset_stats(s).payload_bytes>=cfg.arena_block_bytes&&
+          info(s,h).state==ASSET_READY,"configured eager allocation retained");
+    check(asset_release(s,h)==ASSET_OK&&!asset_stats(s).payload_bytes,"eager blocks reclaimed");
+    asset_server_destroy(s);
+
+    cfg.max_payload_bytes=128; // full reserve forbidden, exact allocation still fits
+    s=asset_server_create(cfg);
+    check(s&&asset_register(s,{integer_decode,nullptr,nullptr,nullptr},&t)==ASSET_OK&&
+          asset_request_memory(s,t,"fallback",0,&value,sizeof(value),&h)==ASSET_OK,"eager budget fallback");
+    drain(s);
+    check(info(s,h).state==ASSET_READY&&*static_cast<const uint64_t *>(asset_get(s,h,t))==value&&
+          asset_stats(s).payload_peak<=cfg.max_payload_bytes,"exact fallback preserves resource under budget");
+    check(asset_release(s,h)==ASSET_OK&&!asset_stats(s).payload_bytes,"fallback blocks reclaimed");
+    asset_server_destroy(s);
+}
 static AssetError allocate_then_reject(const AssetInput &, AssetArena *arena, void *, void **) {
     auto *p = asset_allocate(arena, 700, 8);
     if (!p)
@@ -677,6 +725,7 @@ int main(int argc, char **argv) {
     limits();
     raw_bytes();
     rejected_decode_reclaims_before_pump();
+    adaptive_arena_budget();
     puts("AssetServer: real asynchronous file and memory loading, custom types, lifetime, reload, budget, "
          "path and worker tests passed");
 }
