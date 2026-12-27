@@ -31,6 +31,7 @@ cmake -S /path/to/JoltPhysics-5.7.0/Build -B out/jolt-sdk -G Ninja \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/absolute/jolt-prefix \
   -DOBJECT_LAYER_BITS=64 -DOVERRIDE_CXX_FLAGS=OFF \
   -DINTERPROCEDURAL_OPTIMIZATION=OFF -DCPP_EXCEPTIONS_ENABLED=ON -DCPP_RTTI_ENABLED=ON \
+  -DPROFILER_IN_DEBUG_AND_RELEASE=OFF -DPROFILER_IN_DISTRIBUTION=OFF \
   -DJPH_USE_DX12=OFF -DJPH_USE_VK=OFF -DJPH_USE_MTL=OFF -DJPH_USE_CPU_COMPUTE=OFF \
   -DTARGET_UNIT_TESTS=OFF -DTARGET_HELLO_WORLD=OFF -DTARGET_PERFORMANCE_TEST=OFF \
   -DTARGET_SAMPLES=OFF -DTARGET_VIEWER=OFF
@@ -50,6 +51,16 @@ the isolated SDK build used `-Wno-error=array-bounds` (warnings remain
 visible). Veingine code was built with warnings-as-errors. No external
 source modifications or blanket warning suppression in Veingine. For
 instrumented tests, use a separately ASan/UBSan-built Jolt package.
+The engine does not create/use Jolt's built-in profiling session. V216
+restoration initially built this optional SDK profiler with its default ON:
+the ordinary aggregate passed99/99, but enabled-profiler ASan/UBSan
+aggregate failed11 tests in the SDK's TLS accessor (Profiler.h:219). Both
+official unmodified SDK packages were then configured explicitly with the
+supported built-in profiler OFF options above; all 99 ordinary and all 99
+ASan/UBSan tests passed. No source patches or sanitizer suppression. This
+does not certify the profiler-enabled sanitizer configuration or establish
+the exact TLS/compiler root cause. Core engine timing/profiling is separate.
+
 
 To build Bullet, Box2D and Jolt together, configure
 `cmake --preset physics -DVEINGINE_PHYSICS_BOX2D=ON -DVEINGINE_PHYSICS_JOLT=ON -DJolt_DIR=...`.

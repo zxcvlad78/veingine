@@ -28,7 +28,7 @@ struct VisualMaterialDef {
     float bend_amplitude,bend_base,bend_height,bend_frequency,bend_rate,bend_direction[2];
 };
 struct VisualLodLevel { char mesh[256]; float min_pixels; };
-struct VisualBinding { char mesh[256]; uint32_t material, lod_count; const VisualLodLevel *lods; };
+struct VisualBinding { char mesh[256]; uint32_t material, lod_count; const VisualLodLevel *lods; float lod_hysteresis{}; };
 struct VisualResourceModel { char resource[128], mesh[256]; };
 struct VisualScenery {char mesh[256];float x,z,scale,yaw;};
 struct VisualCargoDef {char resource[128],mesh[256];float corpse_ground_offset{};};

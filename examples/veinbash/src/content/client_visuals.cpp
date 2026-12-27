@@ -218,6 +218,13 @@ int parse_visuals(lua_State *l) {
         auto &b=bindings[i];b={};string(l,t,"mesh",b.mesh,sizeof(b.mesh));char id[128]{};
         string(l,t,"material",id,sizeof(id));require(l,find_material(c,id,&b.material),"unknown material binding");
         lua_read::field(l,t,"lods");const bool has_lods=!lua_isnil(l,-1);lua_pop(l,1);
+        lua_read::field(l,t,"lod_hysteresis");const bool has_hysteresis=!lua_isnil(l,-1);lua_pop(l,1);
+        if(has_hysteresis){
+            require(l,has_lods,"lod_hysteresis requires LOD levels");
+            b.lod_hysteresis=lua_read::real(l,t,"lod_hysteresis",0,1);
+            // After narrowing, the native renderer must still receive [0,1).
+            require(l,b.lod_hysteresis<1,"lod_hysteresis must be less than one");
+        }
         if(has_lods){
             b.lod_count=array(l,t,"lods",max_array_size<VisualLodLevel>());
             require(l,b.lod_count>=2,"LOD list needs base and reduced mesh");

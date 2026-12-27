@@ -526,6 +526,11 @@ if(VEINBASH_CLIENT AND (PROJECT_IS_TOP_LEVEL OR TARGET veingine::renderer3d))
         add_test(NAME veinbash_environment_smoke COMMAND veinbash_client --smoke --environment-smoke --map-seed 0 --map-generation 4)
         set_tests_properties(veinbash_environment_smoke PROPERTIES TIMEOUT 150 RUN_SERIAL TRUE)
         add_test(NAME veinbash_client_smoke COMMAND veinbash_client --smoke)
+        add_test(NAME veinbash_lod_authoring_smoke COMMAND "${CMAKE_COMMAND}"
+            "-Dclient=$<TARGET_FILE:veinbash_client>" "-Droot=${CMAKE_CURRENT_BINARY_DIR}/assets"
+            "-Dwork=${CMAKE_CURRENT_BINARY_DIR}/lod-authoring-smoke"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/lod_authoring_smoke.cmake")
+        set_tests_properties(veinbash_lod_authoring_smoke PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE)
         add_test(NAME veinbash_menu_start_smoke COMMAND veinbash_client --menu-smoke-start)
         add_test(NAME veinbash_menu_exit_smoke COMMAND veinbash_client --menu-smoke-exit)
         add_test(NAME veinbash_menu_seed_smoke COMMAND veinbash_client --menu-smoke-seed)

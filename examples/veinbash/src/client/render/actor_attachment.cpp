@@ -1,4 +1,6 @@
 #include "client/render/actor_attachment.hpp"
+#include "client/assets/assets.hpp"
+#include "client/assets/lod.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/scene/visibility.hpp"
@@ -8,17 +10,25 @@ namespace {
 template<typename T>T *get(ecs::EcsWorld *world,ecs::EcsEntity e,ecs::EcsComponent id){return static_cast<T *>(ecs::ecs_get(world,e,id));}
 }
 bool actor_attachment_update(ecs::EcsWorld *world,const r3::RenderComponents &ids,ecs::EcsEntity child,
-                       assets::AssetHandle choice,assets::AssetHandle material,const r3::SkinRenderer &pose){
+                       assets::AssetHandle choice,assets::AssetHandle material,const r3::SkinRenderer &pose,
+                       const ClientAssets &assets,ecs::EcsComponent lod_id){
     if(!child.generation)return !choice.generation;
     auto *visibility=get<scene::Visibility>(world,child,ids.scene.visibility);
     if(!visibility)return false;
-    visibility->visible=choice.generation!=0;
-    if(!choice.generation)return true; // do not touch hidden mesh or palette each tick
+    if(!choice.generation){visibility->visible=false;return true;} // retain hidden choice, skip pose writes
     auto *mesh=get<r3::MeshRenderer>(world,child,ids.mesh);
     auto *render_pose=get<r3::SkinRenderer>(world,child,ids.skin);
     if(!mesh||!render_pose)return false;
+    if(lod_id!=UINT32_MAX){
+        auto *lod=get<r3::MeshLod>(world,child,lod_id);
+        if(!lod)return false;
+        const uint32_t previous=lod->set;
+        if(!client_retain_lod_mesh(assets,choice,lod,&mesh->mesh))return false;
+        if(previous!=lod->set){mesh->bounds=assets.lod_sets[lod->set].bounds;mesh->has_bounds=true;}
+    }else mesh->mesh=choice;
     *render_pose=pose;
-    mesh->mesh=choice;mesh->material=material;
+    mesh->material=material;
+    visibility->visible=true;
     return true;
 }
 bool actor_attachment_spawn(ecs::EcsWorld *world,const r3::RenderComponents &ids,ecs::EcsEntity actor,

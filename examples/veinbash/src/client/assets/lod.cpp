@@ -3,6 +3,21 @@
 #include "veingine/ecs/component.hpp"
 
 namespace veingine::examples::veinbash {
+namespace {
+bool same_handle(assets::AssetHandle a,assets::AssetHandle b){
+    return a.owner==b.owner&&a.slot==b.slot&&a.generation==b.generation;
+}
+const renderer3d::MeshLodSet *find_base(const ClientAssets &a,uint32_t set,assets::AssetHandle base){
+    if(!a.lod_sets||set>=a.lod_count||!base.generation)return nullptr;
+    const auto &s=a.lod_sets[set];
+    return s.levels&&s.count&&same_handle(s.levels[0].mesh,base)?&s:nullptr;
+}
+bool contains_level(const renderer3d::MeshLodSet &set,assets::AssetHandle selected){
+    if(!selected.generation)return false;
+    for(uint32_t i=0;i<set.count;++i)if(same_handle(set.levels[i].mesh,selected))return true;
+    return false;
+}
+}
 bool client_prepare_lods(ClientAssets &a){
     const auto revision=assets::asset_ready_revision(a.server);
     if(revision&&a.prepared_lods.revision==revision)return true;
@@ -10,12 +25,27 @@ bool client_prepare_lods(ClientAssets &a){
                                    a.lod_offsets,a.lod_triangles,a.lod_triangle_capacity,&a.prepared_lods);
 }
 bool client_mesh_lod(const ClientAssets &a,assets::AssetHandle mesh,uint32_t *set){
-    if(!set||!mesh.generation)return false;
+    if(!set||!mesh.generation||!a.lod_sets)return false;
     for(uint32_t i=0;i<a.lod_count;++i){
-        const auto base=a.lod_sets[i].levels[0].mesh;
-        if(mesh.owner==base.owner&&mesh.slot==base.slot&&mesh.generation==base.generation){*set=i;return true;}
+        if(find_base(a,i,mesh)){*set=i;return true;}
     }
     return false;
+}
+bool client_lod_matches(const ClientAssets &a,const renderer3d::MeshLod *lod,assets::AssetHandle base,assets::AssetHandle selected){
+    if(!lod)return same_handle(base,selected);
+    const auto *set=find_base(a,lod->set,base);
+    return set&&contains_level(*set,selected);
+}
+bool client_retain_lod_mesh(const ClientAssets &a,assets::AssetHandle base,renderer3d::MeshLod *lod,assets::AssetHandle *selected){
+    if(!lod||!selected)return false;
+    if(const auto *current=find_base(a,lod->set,base)){
+        if(!contains_level(*current,*selected))*selected=base;
+        return true;
+    }
+    uint32_t set{};
+    if(!client_mesh_lod(a,base,&set))return false;
+    *selected=base;lod->set=set;
+    return true;
 }
 bool client_replace_lod_mesh(const ClientAssets &a,ecs::EcsWorld *w,ecs::EcsEntity entity,
                              ecs::EcsComponent mesh_id,ecs::EcsComponent lod_id,

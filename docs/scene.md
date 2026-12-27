@@ -464,8 +464,12 @@ matching mesh avoids the retained-handle search. Invalid shared policy is
 rejected before renderer writes. The selection applies to all passes and
 `LodStats` counts actual selected levels/handle changes.
 
-This opt-in core policy does not alter current Veinbash authored content
-or claim LOD synchronization of independently authored modular geometry.
+Veinbash exposes this opt-in policy as the authored binding field
+`lod_hysteresis`; existing content remains zero-policy. Presentation
+attachment updates preserve an existing valid selected level for the same
+base/set instead of resetting to the high mesh every animation update.
+This does not claim LOD synchronization of independently authored modular
+geometry. For content usage see [Veinbash material/LOD guide](../examples/veinbash/docs/art-material-pass.md).
 If an application requires parts to change as one group, it must share
 that presentation decision. Both perspective and orthographic camera projections are supported.
 

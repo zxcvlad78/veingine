@@ -438,6 +438,27 @@ deposit_models={},scenery={},actor_rigs={},terrain_material="surface"}
         }else check(info.state==a::ASSET_FAILED,"malformed LOD table rejected");
         check(a::asset_release(server,handle)==a::ASSET_OK,"LOD fixture release");
     }
+    const char *hysteresis_variants[]{
+        "visual_config(conf)","conf.bindings[1].lod_hysteresis=0; visual_config(conf)",
+        "conf.bindings[1].lod_hysteresis=.2; visual_config(conf)",
+        "conf.bindings[1].lod_hysteresis=-.1; visual_config(conf)",
+        "conf.bindings[1].lod_hysteresis=1; visual_config(conf)",
+        "conf.bindings[1].lod_hysteresis=1-2^-26; visual_config(conf)",
+        "conf.bindings[1].lod_hysteresis=0/0; visual_config(conf)",
+        "conf.bindings[1].lod_hysteresis='0.2'; visual_config(conf)",
+        "conf.bindings[1].lod_hysteresis=true; visual_config(conf)",
+        "conf.bindings[1].lods=nil; conf.bindings[1].lod_hysteresis=0; visual_config(conf)"};
+    for(unsigned i=0;i<sizeof(hysteresis_variants)/sizeof(*hysteresis_variants);++i){
+        const int n=snprintf(source,sizeof(source),"%s%s",visual_prefix,hysteresis_variants[i]);
+        check(n>0&&size_t(n)<sizeof(source),"hysteresis fixture source");
+        check(a::asset_request_memory(server,visual_type,"lod_hysteresis_fixture.lua",i,source,size_t(n),&handle)==a::ASSET_OK&&
+              veinbash_test::wait_asset(server,handle,&info,5000),"hysteresis fixture completion");
+        if(i<3){
+            const auto *visual=static_cast<const v::VisualConfig *>(a::asset_get(server,handle,visual_type));
+            check(visual&&visual->binding_count==1&&visual->bindings[0].lod_hysteresis==(i==2?.2f:0.f),"authored optional valid hysteresis");
+        }else check(info.state==a::ASSET_FAILED,"malformed or orphaned hysteresis rejected");
+        check(a::asset_release(server,handle)==a::ASSET_OK,"hysteresis fixture release");
+    }
     const char *coverage_variants[]{
         "visual_config(conf)","conf.materials[1].alpha_blend=true; visual_config(conf)",
         "conf.materials[1].alpha_blend=false; visual_config(conf)",

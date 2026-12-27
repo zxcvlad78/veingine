@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V216 — orthographic ECS camera (27.12.2026). Ранее записанные
+Текущий проверенный срез: V217 — retained attachment LOD (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -23,11 +23,49 @@
   измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний verified build V216: Werror full SDL/Mesa profile, 262/265 +
+- Последний full verified build V216: Werror full SDL/Mesa profile, 262/265 +
   3/3 exact audio environment retest; actual graphics and TLS multiplayer
-  included; targeted ASan/UBSan17/17. Optional physics/.NET aggregate last
-  fully verified V215 (99/99 CPU and sanitizer); rerun pending after Cloud
-  recovery. Видеокарта владельца и текущий бинарник не затронуты.
+  included; targeted ASan/UBSan17/17. Optional physics/.NET aggregate
+  V216 revalidated 99/99 CPU (21.87s) and 99/99 ASan/UBSan (32.31s)
+  with explicitly non-profiling official Jolt SDK. Видеокарта владельца и
+  текущий бинарник не затронуты.
+
+### 27 декабря — V217: сохранение LOD модульных частей
+
+- Воспроизведено на реальном presentation ECS с typed AssetServer mesh
+  metadata и настоящим `lod_update_prepared`: animation update каждый
+  раз возвращал authored high mesh у экипировки/анатомических частей.
+  1000 дальних кадров → 2000 spurious LOD изменений; baseline fixture
+  действительно упал. Сохранение high/low состояния V215 таким образом
+  терялось в игровом визуальном pipeline.
+- Общий attachment reconciliation различает authored base, актуальный
+  set и выбранный native level по exact generational handles. При том же
+  base/valid member нет повторного линейного поиска всех sets или записи
+  уровня; реальная замена geometry или повреждённый handle переходит
+  на правильную base, hidden choice сохраняется. Поза/материал/visibility
+  управляются прежними компонентами; никакой новой памяти на юнита.
+  Диагностика сопоставляет точный LOD binding вместо ошибочного равенства
+  только high asset. Независимые LOD thresholds для частей ещё не являются
+  синхронизированным group policy.
+- Опциональный LuaJIT `VisualBinding.lod_hysteresis` [0,1) применяется
+  к нативному MeshLodSet. Nil/0 прежнее; strict numeric finite, проверка
+  после float narrowing; orphan property без levels отклоняется. Production
+  visuals.lua не изменён; отдельный actual native SDL smoke fixture
+  временно задаёт .2 через те же authored bindings и проверяет resolved
+  policy.
+- Werror targeted5/5: 1000 distant frames 2000→0 ложных изменений,
+  1000 jitter frames 0, actual upper/lower/equipment/section/hide/stale
+  handle transitions; exact entity identity, ECS allocated bytes unchanged.
+  Parser valid/invalid tests and style/boundaries passed. Relevant Werror
+  suite 18/18 (213.60s), including actual SDL/Mesa GL inventory, scars, joints,
+  stains, mod and packed runtime. Targeted ASan/UBSan 2/2 (0.33s); LSan
+  unavailable in this Cloud setup. Actual authored `.2` smoke resolved
+  15 shared LOD sets, 10 optional policies; actual 9 timber/27.70s,
+  121 draw starts/minimum 550.528ms software GL, cap60 verified. No full
+  266-test rerun or owner GPU FPS claim; stable owner binary not replaced.
+  Обычный actual screenshot: 1/1024000 RGB pixels differs from V216;
+  15 sets, 0 optional policies, 121 starts/minimum 555.141ms software GL.
+  Оба кадра просмотрены; art quality unchanged.
 
 ### 27 декабря — V216: ортографическая ECS-камера
 
@@ -89,10 +127,18 @@
   skin/fog/audio contact checks, frame cap60 PASS, 121 starts min513.068ms
   Mesa software renderer. Dedicated60 ticks2405 entities/dropped0.
 - [Camera contracts](docs/scene.md#perspective-and-orthographic-cameras).
-  Current full 265 profile disabled optional physics and .NET; official
-  pinned Jolt and .NET archives recovered and checksum-verified after Cloud
-  restart, optional aggregate rerun separately. Owner GPU, native Windows/
-  macOS, WAN, and full-game100k FPS not verified; owner stable binary untouched.
+  The full 265 profile disabled optional physics/.NET. Additional V216
+  aggregate revalidation after Cloud restart: exact official Jolt 5.7.0
+  and .NET SDK10.0.405/CoreCLR10.0.16 checksum verified, actual Bullet,
+  Box2D, Jolt, native/managed/Lua, installed SDK consumer. Restored Jolt
+  default built-in profiler ON: ordinary99/99, sanitizer88/99 (11
+  failures, UBSan Jolt Profiler.h TLS access), retained repro stack.
+  Official supported optional profiler OFF (both debug/release and
+  distribution), no SDK source patch or sanitizer suppressions:
+  ordinary99/99 (21.87s), ASan/UBSan99/99 (32.31s). Profiler-enabled
+  sanitizer configuration remains failing/unverified, not a generic fix.
+  Owner GPU, native Windows/macOS, WAN, and full-game100k FPS not verified;
+  owner stable binary untouched.
 
 ### 27 декабря — V215: shared LOD hysteresis
 

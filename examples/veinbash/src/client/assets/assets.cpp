@@ -278,7 +278,7 @@ bool create_mesh_lods(ClientAssets &a){
         if(material_index>=a.material_count)return false;
         auto *levels=static_cast<renderer3d::MeshLodLevel *>(calloc(count,sizeof(renderer3d::MeshLodLevel)));
         if(!levels)return false;
-        auto &set=a.lod_sets[out++];set.levels=levels;set.count=count;
+        auto &set=a.lod_sets[out++];set.levels=levels;set.count=count;set.hysteresis=binding.lod_hysteresis;
         // A wearable may share its parent's rig but have its own LOD set.
         // Bound by the union of each authoring rig that references this mesh.
         bool skinned=false;

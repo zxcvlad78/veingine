@@ -28,13 +28,8 @@ bool choose(const RegionSectionAsset &section,const ActorVisualRead &read,Choice
 bool child_update(ecs::EcsWorld *world,const r3::RenderComponents &ids,const ActorVisualComponents &visual,
                   const ClientAssets &assets,ecs::EcsEntity child,const ActorRegionChild &layer,
                   const Choice &choice,const r3::SkinRenderer &pose){
-    if(!choice.mesh.generation||!actor_attachment_update(world,ids,child,choice.mesh,choice.material,pose))return false;
-    if(layer.lod){
-        auto *lod=get<r3::MeshLod>(world,child,visual.lod);uint32_t set{};
-        if(!lod||!client_mesh_lod(assets,choice.mesh,&set))return false;
-        lod->set=set;
-    }
-    return true;
+    return choice.mesh.generation&&actor_attachment_update(world,ids,child,choice.mesh,choice.material,pose,assets,
+                                                           layer.lod?visual.lod:UINT32_MAX);
 }
 bool child_spawn(ecs::EcsWorld *world,const r3::RenderComponents &ids,const ActorVisualComponents &visual,
                  const ClientAssets &assets,const ActorSkinAsset &skin,ecs::EcsEntity body,

@@ -1,6 +1,7 @@
 #include "simulation/match/match.hpp"
 #include "client/render/actor_visuals.hpp"
 #include "client/render/actor_attachment.hpp"
+#include "client/assets/lod.hpp"
 #include "client/render/actor_sections.hpp"
 #include "simulation/actors/actor_timing.hpp"
 #include "veingine/animation/player.hpp"
@@ -75,7 +76,7 @@ bool update_attachments_source(ecs::EcsWorld *world,const r3::RenderComponents &
                         const ClientAssets &assets,const ActorSkinAsset &skin,
                         const VisualMotion &state,const r3::SkinRenderer &pose,const ActorVisualRead &read){
     const auto *cargo=read.cargo;
-    if(!read.slot||!actor_attachment_update(world,ids,state.cargo,cargo?cargo->mesh:assets::AssetHandle{},cargo?cargo->material:assets::AssetHandle{},pose))return false;
+    if(!read.slot||!actor_attachment_update(world,ids,state.cargo,cargo?cargo->mesh:assets::AssetHandle{},cargo?cargo->material:assets::AssetHandle{},pose,assets,UINT32_MAX))return false;
     auto child=state.wearables;uint32_t n=0;
     while(child.generation){
         if(n++>=state.wearable_count)return false;
@@ -98,12 +99,8 @@ bool update_attachments_source(ecs::EcsWorld *world,const r3::RenderComponents &
             if(!wearable_geometry(find_wearable(skin,layer->slot,resource),read,&chosen))return false;
             chosen_mesh=chosen.mesh;chosen_material=chosen.material;
         }
-        if(!actor_attachment_update(world,ids,child,chosen_mesh,chosen_material,pose))return false;
-        if(chosen_mesh.generation&&layer->has_lod){
-            uint32_t set{};auto *lod=get<r3::MeshLod>(world,child,visual.lod);
-            if(!lod||!client_mesh_lod(assets,chosen_mesh,&set))return false;
-            lod->set=set;
-        }
+        if(!actor_attachment_update(world,ids,child,chosen_mesh,chosen_material,pose,assets,
+                                    layer->has_lod?visual.lod:UINT32_MAX))return false;
         child=layer->next;
     }
     return n==state.wearable_count;
@@ -186,7 +183,7 @@ void discard_parts(ecs::EcsWorld *world,const ActorVisualComponents &visual,cons
     }
 }
 template<typename Attachment> bool attachment_matches(ecs::EcsWorld *world,const r3::RenderComponents &ids,ecs::EcsEntity child,
-                        const Attachment *expected,const r3::SkinRenderer &pose,bool *visible){
+                        const Attachment *expected,const r3::SkinRenderer &pose,bool *visible,const ClientAssets &assets,ecs::EcsComponent lod_id){
     if(expected&&!expected->mesh.generation)expected=nullptr;
     if(!child.generation){*visible=false;return expected==nullptr;}
     const auto *v=get<scene::Visibility>(world,child,ids.scene.visibility);
@@ -198,7 +195,9 @@ template<typename Attachment> bool attachment_matches(ecs::EcsWorld *world,const
     if(!m||!child_pose||child_pose->frame_a!=pose.frame_a||
        child_pose->frame_b!=pose.frame_b||child_pose->mix!=pose.mix||child_pose->palette.owner!=pose.palette.owner||child_pose->palette.slot!=pose.palette.slot||
        child_pose->palette.generation!=pose.palette.generation)return false;
-    return (m->mesh.owner==expected->mesh.owner&&m->mesh.slot==expected->mesh.slot&&m->mesh.generation==expected->mesh.generation&&
+    const auto *lod=lod_id==UINT32_MAX?nullptr:static_cast<const r3::MeshLod *>(ecs::ecs_get_const(world,child,lod_id));
+    if(lod_id!=UINT32_MAX&&!lod)return false;
+    return (client_lod_matches(assets,lod,expected->mesh,m->mesh)&&
        m->material.owner==expected->material.owner&&m->material.slot==expected->material.slot&&m->material.generation==expected->material.generation);
 }
 bool palette_sample(r3::SkinReadPass &pass,const ActorSkinAsset &skin,const animation::AnimationPlayer &player,
@@ -501,7 +500,7 @@ bool actor_visual_equipment_matches(PresentationWorld &p,const World &w,const r3
                 const auto *expected=find_wearable(skin,layer->slot,item);
                 LedgerVisualRead source{stock,e,&w};const ActorVisualRead read{&source,ledger_slot,nullptr,ledger_region};
                 WearableGeometry fitted{};
-                if(!wearable_geometry(expected,read,&fitted)||!attachment_matches(p.ecs,ids,child,&fitted,*pose,&shown))return false;
+                if(!wearable_geometry(expected,read,&fitted)||!attachment_matches(p.ecs,ids,child,&fitted,*pose,&shown,assets,layer->has_lod?visual.lod:UINT32_MAX))return false;
                 *visible|=shown&&expected&&expected->work_clip!=UINT32_MAX;
             }
         }
@@ -519,7 +518,7 @@ bool actor_visual_cargo_matches(PresentationWorld &p,const World &w,const r3::Re
     const CargoMeshAsset *cargo{};
     if(!selected_cargo(w,stock,skin,e,&cargo))return false;
     *resource=cargo?cargo->resource:UINT32_MAX;
-    return attachment_matches(p.ecs,ids,state->cargo,cargo,*pose,visible);
+    return attachment_matches(p.ecs,ids,state->cargo,cargo,*pose,visible,assets,UINT32_MAX);
 }
 bool actor_visual_proxy_stats(ecs::EcsWorld *world,const r3::RenderComponents &ids,const ActorVisualComponents &visual,
                               const ClientAssets &assets,ecs::EcsEntity proxy,const ActorVisualRead &read,ActorVisualStats *out){
@@ -540,18 +539,18 @@ bool actor_visual_proxy_stats(ecs::EcsWorld *world,const r3::RenderComponents &i
             const auto &group=skin.cosmetics[layer->slot];uint32_t covered=inventory_no_item;
             if(layer->choice>=group.choice_count||(group.hidden_by_slot!=UINT32_MAX&&!read.slot(read.context,group.hidden_by_slot,&covered)))return false;
             const auto *expected=covered==inventory_no_item?group.choices+layer->choice:nullptr;
-            if(!attachment_matches(world,ids,child,expected,*pose,&shown))return false;
+            if(!attachment_matches(world,ids,child,expected,*pose,&shown,assets,layer->has_lod?visual.lod:UINT32_MAX))return false;
             result.cosmetics+=shown;
         }else{
             uint32_t resource{};
             WearableGeometry fitted{};
             if(!read.slot(read.context,layer->slot,&resource)||!wearable_geometry(find_wearable(skin,layer->slot,resource),read,&fitted)||
-               !attachment_matches(world,ids,child,&fitted,*pose,&shown))return false;
+               !attachment_matches(world,ids,child,&fitted,*pose,&shown,assets,layer->has_lod?visual.lod:UINT32_MAX))return false;
             result.wearables+=shown;
         }
         child=layer->next;
     }
-    if(child.generation||!attachment_matches(world,ids,state->cargo,read.cargo,*pose,&result.cargo))return false;
+    if(child.generation||!attachment_matches(world,ids,state->cargo,read.cargo,*pose,&result.cargo,assets,UINT32_MAX))return false;
     *out=result;return true;
 }
 bool actor_visual_update_proxy(ecs::EcsWorld *world,const r3::RenderComponents &ids,const ActorVisualComponents &visual,

@@ -106,6 +106,9 @@
   real rigid mesh pixel reference and measured 100k camera jitter.
 - [x] 3D: optional orthographic ECS camera, picking, affine LOD, transparent
   depth order, parallel PBR/fog, CSM overlap, actual renderer/CPU regressions.
+- [x] Veinbash presentation: preserve native attachment/section mesh LOD across
+  animation updates, optional authored hysteresis, exact handle and stale
+  regression; 2000 spurious transitions eliminated per 1000 distant frames.
 - [ ] 3D: further LOD/particles and advanced material/lighting features.
 - [ ] 2D/3D: advance batching, materials, lighting/shadows, culling, animated
   assets, transparent rendering, particles, LOD/streaming, profiling actual

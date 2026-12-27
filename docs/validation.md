@@ -374,7 +374,37 @@ frames were exact across GL4.5 core, forced GL3.3 ARB indexed and forced
 GL3.3 shared blend state. Orthographic real PBR, fog, transparent order,
 shadow cascade and LOD cases were validated, not just matrix equations.
 
-Optional Bullet/Box2D/Jolt and .NET aggregate profile last fully ran at
-V215; Cloud recovery required restoring these SDKs and its V216 rerun is
-a separate follow-up. No native Windows/macOS, owner GPU, WAN or general
-100k-unit game performance guarantee follows from these tests.
+Optional Bullet/Box2D/Jolt and .NET aggregate profile separately reran
+on V216 after Cloud SDK recovery: 99/99 ordinary (21.87s), 99/99
+ASan/UBSan (32.31s), actual .NET SDK10.0.405/CoreCLR10.0.16 and
+installed consumer. The initial restored SDK's default built-in profiler
+caused 11 reproducible UBSan failures at its TLS accessor; ordinary
+99/99 had passed. Explicitly rebuilt both official Jolt packages with
+its unused optional profiler OFF and retained the failure evidence.
+No Jolt source change or sanitizer suppression. See [SDK build](physics-jolt.md).
+No native Windows/macOS, owner GPU, WAN or general 100k-unit game performance
+guarantee follows from these tests.
+
+## V217 retained attachment LOD regression evidence
+
+The actual typed AssetServer, attachment and anatomy-region ECS update
+followed by native LOD update produced 2,000 unintended mesh transitions
+in 1,000 distant frames before the fix. The corresponding baseline
+fixture failed. After reconciliation, zero distant and zero jitter-frame
+transitions occurred; actual equipment changes, upper/lower threshold
+crossings, hiding/showing and stale selections were checked. Exact entity
+identity and allocated ECS bytes remained unchanged. This is measured
+state churn, not a measured frame-time improvement.
+
+Relevant Release Werror tests 18/18 (213.60s), including real SDL/Mesa
+OpenGL presentation/packed/mod smokes; targeted ASan/UBSan 2/2 (0.33s).
+A separate actual game fixture authored hysteresis .2 in a temporary
+editable visual catalog and resolved 15 shared native LOD sets with 10
+explicit policies. Actual gameplay delivered 9 timber in 27.70 simulated
+seconds, and 60 FPS cap sequencing passed (121 draw starts, minimum
+550.528 ms with software GL). Production authored visuals remain unchanged.
+The default capture differs from V216 at one of 1,024,000 RGB pixels,
+with 15 resolved sets and no optional policies, 121 draw starts/minimum
+555.141 ms in software GL. Both images were inspected.
+No general performance guarantee, new full aggregate count or owner GPU
+validation follows from the targeted test suite.

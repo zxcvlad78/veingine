@@ -1,4 +1,5 @@
 #include "client/diagnostics/smoke.hpp"
+#include "client/assets/lod.hpp"
 #include "client/app/world_runtime.hpp"
 #include "client/app/util.hpp"
 #include "client/render/view.hpp"
@@ -28,9 +29,8 @@ const WearableMeshAsset *wearable(const ActorSkinAsset &skin,uint32_t slot,uint3
     }
     return nullptr;
 }
-// Check existing public parts, not a second visual registry or private layout.
-// Draw may pick a lower LOD afterwards; this observes the canonical binding
-// just after the real attachment update, before the existing LOD pass.
+// Check existing parts, not a second visual registry. The current native
+// mesh can already be reduced: validate exact authored binding membership.
 bool visible_binding(Client &c,ecs::EcsEntity actor,assets::AssetHandle expected_mesh,assets::AssetHandle expected_material,bool shown,const r3::SkinRenderer &pose){
     uint32_t count{};CHECK(actor_visual_parts(c.present,c.actor_visual_ids,actor,nullptr,0,&count)&&count);
     auto *parts=static_cast<ecs::EcsEntity *>(calloc(count,sizeof(ecs::EcsEntity)));CHECK(parts);
@@ -40,7 +40,8 @@ bool visible_binding(Client &c,ecs::EcsEntity actor,assets::AssetHandle expected
         const auto *mesh=get<r3::MeshRenderer>(c,parts[i],c.render_ids.mesh);
         const auto *visibility=get<scene::Visibility>(c,parts[i],c.present.scene.visibility);
         if(!mesh||!visibility){ok=false;break;}
-        if(!visibility->visible||!handle_equal(mesh->mesh,expected_mesh))continue;
+        const auto *lod=c.actor_visual_ids.lod==UINT32_MAX?nullptr:get<r3::MeshLod>(c,parts[i],c.actor_visual_ids.lod);
+        if(!visibility->visible||!client_lod_matches(c.assets,lod,expected_mesh,mesh->mesh))continue;
         const auto *child_pose=get<r3::SkinRenderer>(c,parts[i],c.render_ids.skin);
         const auto *parent=get<scene::Parent>(c,parts[i],c.present.scene.parent);
         ok=child_pose&&same_pose(*child_pose,pose)&&parent&&parent->entity==body&&handle_equal(mesh->material,expected_material);

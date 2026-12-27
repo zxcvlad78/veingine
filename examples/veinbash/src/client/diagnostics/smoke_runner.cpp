@@ -9,6 +9,24 @@
 #include "veingine/animation/player.hpp"
 
 namespace veingine::examples::veinbash::client {
+namespace {
+bool smoke_lod_authoring(const ClientAssets &assets){
+    const auto *config=client_visuals(assets);
+    if(!config||config->binding_count!=assets.binding_count)return false;
+    uint32_t resolved=0,enabled=0;
+    for(uint32_t i=0;i<config->binding_count;++i){
+        const auto &binding=config->bindings[i];if(!binding.lod_count)continue;
+        uint32_t set{};
+        if(!client_mesh_lod(assets,assets.binding_meshes[i],&set)||set>=assets.lod_count)return false;
+        const auto &native=assets.lod_sets[set];
+        if(native.count!=binding.lod_count||native.hysteresis!=binding.lod_hysteresis)return false;
+        ++resolved;enabled+=native.hysteresis>0;
+    }
+    if(resolved!=assets.lod_count)return false;
+    printf("Veinbash LOD authoring: %u resolved shared sets, %u optional hysteresis policies, native AssetServer PASS\n",resolved,enabled);
+    return true;
+}
+}
 bool smoke_frame(Client &c,const RunOptions &o,uint64_t fixed_ns,uint32_t *frame_count,bool *finished){
     if(!frame_count||!finished)return false;
     *finished=false;auto &frames=*frame_count;bool ok=true;
@@ -98,7 +116,7 @@ bool smoke_frame(Client &c,const RunOptions &o,uint64_t fixed_ns,uint32_t *frame
                 printf("Veinbash LOD: %u/%u reduced; %llu -> %llu managed triangles (all LOD entities)\n",
                        c.lod_stats.reduced,c.lod_stats.entities,
                        (unsigned long long)c.lod_stats.base_triangles,(unsigned long long)c.lod_stats.selected_triangles);
-                ok=c.lod_stats.entities>0&&c.lod_stats.selected_triangles<=c.lod_stats.base_triangles;
+                ok=c.lod_stats.entities>0&&c.lod_stats.selected_triangles<=c.lod_stats.base_triangles&&smoke_lod_authoring(c.assets);
             }
             if(ok){
                 const auto color=r3::render_stats(c.render),shadow=r3::shadow_stats(c.shadow);

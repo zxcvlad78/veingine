@@ -271,6 +271,126 @@ static void partitioned_wearables(const v::ClientAssets &assets,const v::ActorSk
     printf("Partition-only/mixed wearables: visible section counts 3->1->0; unchanged bytes %zu PASS\n",memory);
     e::ecs_destroy(world);
 }
+
+// Exercise true presentation update + engine LOD selection with resident typed
+// metadata, not only the scalar hysteresis function. Native GPU meshes are
+// tested separately by the actual game render fixture.
+static a::AssetError skinned_lod_metadata(const a::AssetInput &,a::AssetArena *arena,void *,void **out){
+    r::Mesh3D m{};m.vao=1;m.layout_valid=true;m.frames=1;m.vertex_count=3;
+    m.joint_count=1;m.skeleton=skeleton();return decoded(arena,m,out);
+}
+struct LodRead{uint32_t item{7};bool cut{};};
+static bool lod_slot(void *opaque,uint32_t slot,uint32_t *resource){
+    if(slot!=0)return false;
+    *resource=static_cast<LodRead *>(opaque)->item;return true;
+}
+static bool lod_region(void *opaque,v::AnatomyRegionRef,v::AnatomyRegionState *state){
+    *state=static_cast<LodRead *>(opaque)->cut?v::ANATOMY_CUT_BOUNDARY:v::ANATOMY_PRESENT;return true;
+}
+static bool same_lod_handle(a::AssetHandle a,a::AssetHandle b){
+    return a.owner==b.owner&&a.slot==b.slot&&a.generation==b.generation;
+}
+static void retained_attachment_lod(const v::ActorSkinAsset &original){
+    v::ClientAssets assets{};
+    assets.server=a::asset_server_create({nullptr,16,3,16,1,128,4096,65536,1024});
+    check(assets.server&&
+          a::asset_register(assets.server,{rig,nullptr,nullptr,nullptr,an::rig_asset_type_tag()},&assets.rig_type)==a::ASSET_OK&&
+          a::asset_register(assets.server,{palette,nullptr,nullptr,nullptr,r::skin_palette_asset_type_tag()},&assets.skin_palette_type)==a::ASSET_OK&&
+          a::asset_register(assets.server,{skinned_lod_metadata,nullptr,nullptr,nullptr,r::mesh_asset_type_tag()},&assets.mesh_type)==a::ASSET_OK,
+          "retained LOD fixture typed assets");
+    auto skin=original;
+    skin.rig=request(assets.server,assets.rig_type,"retained-rig");
+    skin.palette=request(assets.server,assets.skin_palette_type,"retained-palette");
+    r::MeshLodLevel levels[5][2]{};
+    const char *names[]{"body","gear","gear-alternate","section","stump"};
+    const r::Bounds3D bounds{{-1,0,-1},{1,2,1}};
+    r::MeshLodSet sets[5]{};
+    size_t offsets[5]{};uint64_t counts[10]{};
+    for(uint32_t i=0;i<5;++i){
+        char high[48]{},low[48]{};snprintf(high,sizeof(high),"%s-high",names[i]);snprintf(low,sizeof(low),"%s-low",names[i]);
+        levels[i][0]={request(assets.server,assets.mesh_type,high),100};levels[i][1]={request(assets.server,assets.mesh_type,low),0};
+        sets[i]={levels[i],2,bounds,.2f};
+    }
+    assets.lod_sets=sets;assets.lod_count=5;assets.lod_offsets=offsets;assets.lod_triangles=counts;assets.lod_triangle_capacity=10;
+    check(v::client_prepare_lods(assets),"prepared retained LODs");
+    v::WearableMeshAsset wearables[2]{};
+    for(uint32_t i=0;i<2;++i){wearables[i].slot=0;wearables[i].resource=7+i;wearables[i].mesh=levels[1+i][0].mesh;wearables[i].material=skin.palette;}
+    v::RegionSectionAsset section{};section.present=levels[3][0].mesh;section.missing=levels[4][0].mesh;
+    section.present_material=section.missing_material=skin.palette;
+    skin.bounds=bounds;skin.wearables=wearables;skin.wearable_count=2;skin.wearable_core_slot_count=1;
+    skin.sections=&section;skin.section_count=1;skin.cargo=nullptr;skin.cargo_count=0;skin.cosmetics=nullptr;skin.cosmetic_count=0;skin.cosmetic_combinations=1;
+    assets.actor_count=1;assets.skins=&skin;
+    auto *world=e::ecs_create({16,64,64});auto *hierarchy=s::hierarchy_create(16);
+    s::SceneComponents scene{};r::RenderComponents ids{};v::ActorVisualComponents visual{};e::EcsComponent lod_id{};
+    check(world&&hierarchy&&s::scene_register(world,&scene)==e::ECS_OK&&r::render_register(world,scene,&ids)==e::ECS_OK&&
+          r::lod_register(world,ids,&lod_id)==e::ECS_OK&&v::actor_visual_register_proxy(world,&visual,lod_id),"register retained actor LOD");
+    e::EcsEntity proxy{},camera{};
+    check(e::ecs_spawn(world,{&scene.local,1},&proxy)==e::ECS_OK&&e::ecs_spawn(world,{&ids.camera,1},&camera)==e::ECS_OK,
+          "retained actor and camera");
+    s::Transform root{};root.translation.z=-10;
+    check(e::ecs_set(world,proxy,scene.local,&root)==e::ECS_OK,"actor root transform");
+    LodRead source{};const v::ActorVisualRead read{&source,lod_slot,nullptr,lod_region};
+    r::MeshRenderer draw{};draw.mesh=levels[0][0].mesh;
+    check(v::actor_visual_attach_proxy(world,ids,visual,assets,proxy,0,0,root,draw,read,false),"actor LOD attach");
+    e::EcsEntity children[2]{},regions[1]{};uint32_t n{};
+    check(v::actor_visual_parts_proxy(world,visual,proxy,children,2,&n)&&n==2&&
+          v::actor_regions_parts(world,visual,proxy,regions,1,&n)&&n==1,"wearable and region child");
+    const auto gear=children[0],region=regions[0],body=v::actor_visual_body_proxy(world,visual,proxy);
+    check(children[1]==region&&gear.generation&&body.generation,"exact actor part identity");
+    auto selected=[&](e::EcsEntity entity,a::AssetHandle expected){
+        const auto *m=static_cast<const r::MeshRenderer *>(e::ecs_get_const(world,entity,ids.mesh));
+        return m&&same_lod_handle(m->mesh,expected);
+    };
+    auto update=[&](){return v::actor_visual_update_proxy(world,ids,visual,assets,proxy,root,.01,read);};
+    auto evaluate=[&](float height,r::LodStats *stats){
+        const r::Camera3D c{0,1,.1f,100,height};
+        return e::ecs_set(world,camera,ids.camera,&c)==e::ECS_OK&&s::hierarchy_update(hierarchy,world,scene)==s::HIERARCHY_OK&&
+               r::lod_update_prepared(world,ids,lod_id,assets.prepared_lods,assets.server,camera,1000,stats);
+    };
+    r::LodStats stats{};
+    check(evaluate(40,&stats)&&stats.changed==3&&selected(body,levels[0][1].mesh)&&
+          selected(gear,levels[1][1].mesh)&&selected(region,levels[3][1].mesh),"initial distant low LOD for all actual parts");
+    // Previously every animation update assigned the authored high mesh,
+    // undoing the renderer's retained low LOD even without a new choice.
+    const auto bytes=e::ecs_stats(world).allocated_bytes;
+    uint64_t spurious=0;
+    for(uint32_t i=0;i<1000;++i){
+        check(update()&&evaluate(40,&stats)&&selected(gear,levels[1][1].mesh)&&selected(region,levels[3][1].mesh),"distant attachment update");
+        spurious+=stats.changed;
+    }
+    printf("Retained LOD: 1000 distant frames, %llu spurious mesh changes\n",(unsigned long long)spurious);
+    check(!spurious&&update()&&selected(gear,levels[1][1].mesh)&&selected(region,levels[3][1].mesh),
+          "unchanged attachment preserves previously selected mesh");
+    for(uint32_t i=0;i<1000;++i){
+        check(update()&&evaluate(i&1?18.5f:21.f,&stats)&&stats.changed==0&&
+              selected(body,levels[0][1].mesh)&&selected(gear,levels[1][1].mesh)&&selected(region,levels[3][1].mesh),
+              "jitter between actual thresholds retains all three low choices");
+    }
+    v::ActorVisualStats visual_stats{};
+    check(v::actor_visual_proxy_stats(world,ids,visual,assets,proxy,read,&visual_stats)&&visual_stats.wearables==1&&
+          bytes==e::ecs_stats(world).allocated_bytes,"diagnostic matches retained identity without extra bytes");
+    check(update()&&evaluate(15,&stats)&&stats.changed==3&&selected(gear,levels[1][0].mesh)&&selected(region,levels[3][0].mesh),
+          "real upper boundary transition");
+    check(update()&&evaluate(22,&stats)&&stats.changed==0&&selected(gear,levels[1][0].mesh),"retained high inside lower band");
+    check(update()&&evaluate(40,&stats)&&stats.changed==3,"real lower boundary transition");
+    source.item=v::inventory_no_item;
+    check(update()&&selected(gear,levels[1][1].mesh),"hide preserves underlying valid retained mesh");
+    source.item=7;
+    check(update()&&evaluate(18.5f,&stats)&&stats.changed==0&&selected(gear,levels[1][1].mesh),"same choice reappears retaining LOD");
+    source.item=8;source.cut=true;
+    check(update()&&selected(gear,levels[2][0].mesh)&&selected(region,levels[4][0].mesh),
+          "real equipment/anatomy change resets only affected choices to new authored geometry");
+    check(evaluate(40,&stats)&&stats.changed==2&&selected(gear,levels[2][1].mesh)&&selected(region,levels[4][1].mesh),
+          "new sets select their own low geometry and never stale old mesh");
+    auto *m=static_cast<r::MeshRenderer *>(e::ecs_get(world,gear,ids.mesh));check(m,"fixture mutable mesh");
+    m->mesh.generation^=UINT32_C(0x10000);
+    check(update()&&selected(gear,levels[2][0].mesh),"unexpected stale render handle repairs to correct binding");
+    e::EcsEntity current[2]{};check(v::actor_visual_parts_proxy(world,visual,proxy,current,2,&n)&&n==2&&
+          current[0]==gear&&current[1]==region&&bytes==e::ecs_stats(world).allocated_bytes,"same live entities and allocated bytes throughout");
+    s::hierarchy_destroy(hierarchy);e::ecs_destroy(world);a::asset_server_destroy(assets.server);
+    puts("Retained LOD: actual attachment/region updates, 1000 jitter frames, 0 spurious mesh changes, equipment/hide/stale transitions PASS");
+}
+
 int main(){
     double phase{};
     check(v::finite_action_pose_progress(.3,.6,.4,false,&phase)&&fabs(phase-.2)<1e-8&&
@@ -477,6 +597,7 @@ int main(){
     construction_lod(assets,present.ecs,render);
     sparse_regions();
     partitioned_wearables(assets,skin);
+    retained_attachment_lod(skin);
     v::presentation_destroy(&present);
     v::inventory_destroy(stock);a::asset_server_destroy(assets.server);
     v::world_destroy(&world);v::content_destroy(&content);
