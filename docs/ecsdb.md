@@ -29,6 +29,7 @@ Typed RPC (`rpc/typed.hpp`) is an opt-in data-driven layer over the existing bou
 - [Authored component diagnostics](#authored-component-diagnostics)
 - [Trusted native C ABI (v1)](#trusted-native-c-abi-v1)
   - [Native composition queries (ABI v2)](#native-composition-queries-abi-v2)
+  - [Multi-component selected-field queries (ABI v3)](#multi-component-selected-field-queries-abi-v3)
 - [Restricted LuaJIT runtime queries](#restricted-luajit-runtime-queries)
   - [Explicit trusted shared-library loading](#explicit-trusted-shared-library-loading)
   - [Managed C# scripts](#managed-c-scripts)
@@ -39,12 +40,14 @@ Typed RPC (`rpc/typed.hpp`) is an opt-in data-driven layer over the existing bou
 
 ## Runtime status
 
-The canonical component draft and Lua authoring parser, trusted C ABI v1/v2
+The canonical component draft and Lua authoring parser, trusted C ABI v1/v2/v3
 query interface, shared-library host and optional managed C# host are
 implemented. V184 extracted one canonical query kernel and exclusive ECS
 read phase. V185 adds the cooperative native work limit to LuaJIT.
 V196 adds a restricted, synchronous LuaJIT read-only runtime query over the
-same kernel. See [runtime Lua queries](#restricted-luajit-runtime-queries),
+same kernel. V198 extends the native/managed ABI to multi-component and
+selected-field projections through the same query/codec, not a separate library.
+See [V3 query](#multi-component-selected-field-queries-abi-v3) and [runtime Lua queries](#restricted-luajit-runtime-queries),
 [script budgets](script.md#native-work-budgets) and the [active roadmap](../ROADMAP.md).
 
 ## Authored component diagnostics
@@ -238,9 +241,68 @@ bounds, stop/failure, foreign session and actual fixed schedule. The C#
 declarations `ApiV2` and `QuerySpec` are in
 `modules/ecsdb/bindings/csharp/NativeAbi.cs`, with real .NET
 `UnmanagedCallersOnly` consumer in `tests/managed/Fixture.cs`. A projected
-query currently has one portable component column; batching multiple
-columns or scheduling query-backed writes is a separate extension. All
+V2 query has one portable component column; V3 below supports multiple
+columns. Scheduling query-backed writes remains a separate extension. All
 network validation and authorization remain outside this trusted ABI.
+
+### Multi-component selected-field queries (ABI v3)
+
+Use `vng_native_module_v1.version = VNG_ECSDB_ABI_V3`, with the unchanged
+descriptor size/export and callback signatures. Request
+`READ | QUERY | PROJECT`; the host must grant all three to call
+`query_projected`. V1 and V2 receive their **exact unchanged version and
+table size**. V3 exposes the complete V2 prefix and two additional callbacks;
+check `vng_ecsdb_api_as_v3` (or version and exact sizeof in C#). V3 can
+call its V2 prefix's query; the V2 helper intentionally accepts only v2.
+`field_find` is a READ metadata operation: component index + reflected
+field key gives stable descriptor ordinal and canonical field wire width.
+It never returns an unreflected field or native layout offset.
+
+The request `vng_query_v3` has the same required/excluded filters and
+caller-owned entity/wire buffers as V2, plus `projections` and
+`projection_count`. Each `vng_query_projection_v3` identifies a required
+component by stable registry index, and an optional field-ordinal array.
+
+- List unique projected components in **strictly increasing registry index**
+  order. Required/excluded filters themselves can still be unsorted.
+- NULL/0 fields means the whole component (including tag with zero bytes).
+  Otherwise select strictly increasing unique reflected ordinals. The
+  component's wire bytes follow that canonical field order. No native
+  padding or native layout data is serialized.
+- A row is the concatenation of the projected component payloads in the
+  declared order. The visitor stride is the sum of canonical widths; use
+  `component_find` for full component widths and `field_find` for selected
+  widths. NULL/0 wire storage for an identity-only or all-tag projection.
+- The host copies filter terms, projection descriptors and selected ordinals
+  into reusable session-owned storage before entering the exclusive ECS read
+  phase. Projection scratch grows only to actual requested column/field counts;
+  V1/V2 or ungranted sessions allocate none of that storage. The visitor
+  receives the same synchronous borrowed batch, status and early-stop
+  semantics as V2. Nothing changes the underlying ECS.
+- Selected fields use the same schema scalar/text encoding (canonical
+  little-endian, fixed-width text zero padding). Without a custom validator,
+  unrelated unselected primitive values need not be inspected; invalid
+  selected values fail encoding. When a schema has a domain validator,
+  the full reflected value is validated before invoking it, ensuring its
+  original invariant and assumptions are not bypassed. A failed component
+  never delivers its batch; previously observed batches are not rolled back.
+
+C11 and C# examples: `modules/ecsdb/tests/projection_fixture.c` and
+`tests/managed/Fixture.cs` (ProjectedEntry). Native examples use explicit
+field metadata such as `field_find(context, component, "value", &ordinal,
+&bytes)`, choose sorted descriptors, then use
+`query_projected(context, &spec, visitor, user)`. C# declarations have the
+same exact ABI layout in `bindings/csharp/NativeAbi.cs` (`ApiV3`,
+`QueryProjectionV3`, `QuerySpecV3`). V198 tested actual C11 static/DSO and
+CLR V3, and loaded **unmodified V197 C/C++ DSOs and the prior managed DLL**
+on the new host. The V2 single-full/identity hot path is retained within the
+shared traversal.
+
+This is a trusted host capability grant for projected access, not
+per-component permission enforcement or a network sandbox. Lua's existing
+V196 single-column query remains supported; multi-column Lua, scoped host
+component/field grants and adaptive Lua scratch are separate outstanding
+work.
 
 ### Restricted LuaJIT runtime queries
 

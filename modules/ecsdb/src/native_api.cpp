@@ -15,7 +15,7 @@ vng_status error(NativeSession &s,vng_status status,const char *message){
 }
 vng_status success(NativeSession &s){s.error[0]=0;return VNG_OK;}
 vng_status permit(NativeSession &s,uint32_t capability,bool mutation){
-    if((s.api.base.capabilities&capability)!=capability)return error(s,VNG_DENIED,"native capability denied");
+    if((s.api.base.base.capabilities&capability)!=capability)return error(s,VNG_DENIED,"native capability denied");
     if(query_scope_active&&capability!=VNG_ECSDB_READ)return error(s,VNG_BAD_STATE,"native query is read-only");
     if(mutation&&s.phase!=Phase::tick)return error(s,VNG_BAD_STATE,"world mutation requires native tick");
     return VNG_OK;
@@ -116,6 +116,20 @@ static vng_status despawn(void *ctx,vng_entity handle){
     if(r!=ecs::ECS_OK)return error(*s,status_from_ecs(r),"ECS despawn failed");
     return success(*s);
 }
+static vng_status field_find(void *ctx,uint32_t index,const char *key,uint32_t *field,uint64_t *wire_bytes){
+    auto *s=active(ctx);if(!s)return VNG_BAD_STATE;
+    const auto status=permit(*s,VNG_ECSDB_READ);if(status!=VNG_OK)return status;
+    const auto *entry=schema::registry_entry(s->db,index);
+    if(!entry||!key||!field||!wire_bytes)return error(*s,VNG_INVALID,"invalid field lookup");
+    const auto &schema=*entry->binding.schema;
+    const auto *p=find_property(schema,key);
+    if(!p)return error(*s,VNG_NOT_FOUND,"unknown reflected field");
+    const auto ordinal=uint32_t(p-schema.properties);
+    size_t bytes{};
+    if(!veingine::schema::registry_wire_selected_size(*entry,&ordinal,1,&bytes))
+        return error(*s,VNG_INVALID,"invalid reflected field");
+    *field=ordinal;*wire_bytes=bytes;return success(*s);
+}
 static vng_status last_error(void *ctx,char *out,uint64_t capacity){
     auto *s=active(ctx);if(!s)return VNG_BAD_STATE;
     if(!out||!capacity||capacity>SIZE_MAX)return VNG_INVALID;
@@ -124,9 +138,12 @@ static vng_status last_error(void *ctx,char *out,uint64_t capacity){
 }
 } // extern "C"
 }
-vng_ecsdb_api_v2 native_api(NativeSession *s,uint32_t capabilities){
-    const bool v2=s->module.version==VNG_ECSDB_ABI_V2;
-    return {{s->module.version,uint32_t(v2?sizeof(vng_ecsdb_api_v2):sizeof(vng_ecsdb_api_v1)),capabilities,s,
-        component_find,reset,add,property,spawn,read,write_property,despawn,last_error},v2?native_query:nullptr};
+vng_ecsdb_api_v3 native_api(NativeSession *s,uint32_t capabilities){
+    const bool v3=s->module.version==VNG_ECSDB_ABI_V3;
+    const bool v2=v3||s->module.version==VNG_ECSDB_ABI_V2;
+    const auto size=v3?sizeof(vng_ecsdb_api_v3):v2?sizeof(vng_ecsdb_api_v2):sizeof(vng_ecsdb_api_v1);
+    return {{{s->module.version,uint32_t(size),capabilities,s,
+        component_find,reset,add,property,spawn,read,write_property,despawn,last_error},v2?native_query:nullptr},
+        v3?field_find:nullptr,v3?native_query_projected:nullptr};
 }
 } // namespace veingine::ecsdb::detail

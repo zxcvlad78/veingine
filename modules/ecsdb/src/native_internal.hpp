@@ -17,10 +17,13 @@ struct NativeSession {
     Draft *draft{};
     void *scratch{};
     ecs::EcsComponent *query_types{};
+    detail::QueryProjection *query_columns{};
+    uint32_t *query_fields{};
+    size_t query_column_capacity{},query_field_capacity{};
     pthread_t owner{};
     uint64_t id{};
     vng_native_module_v1 module{};
-    vng_ecsdb_api_v2 api{};
+    vng_ecsdb_api_v3 api{};
     void *user{};
     detail::OwnedNativeCode owned{};
     detail::Phase phase{};
@@ -57,6 +60,7 @@ vng_status error(NativeSession &,vng_status,const char *);
 vng_status success(NativeSession &);
 vng_status permit(NativeSession &,uint32_t capability,bool mutation=false);
 extern "C" vng_status native_query(void *,const vng_query_v2 *,vng_query_visit_v2,void *);
-vng_ecsdb_api_v2 native_api(NativeSession *,uint32_t capabilities);
+extern "C" vng_status native_query_projected(void *,const vng_query_v3 *,vng_query_visit_v2,void *);
+vng_ecsdb_api_v3 native_api(NativeSession *,uint32_t capabilities);
 }
 }

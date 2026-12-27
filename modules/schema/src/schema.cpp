@@ -327,6 +327,15 @@ bool wire_field_valid(const Property &p, const uint8_t *wire, size_t n) {
 }
 }
 namespace {
+void encode_field(const Property &p,const uint8_t *field,uint8_t *dst,size_t n){
+    if(p.type==PropertyType::text){
+        const size_t used=strnlen(reinterpret_cast<const char *>(field),n);
+        memcpy(dst,field,used);memset(dst+used,0,n-used);
+    }else{
+        const uint64_t bits=scalar_bits(field,n);
+        for(size_t j=0;j<n;++j)dst[j]=uint8_t(bits>>(8*j));
+    }
+}
 bool wire_encode(const Schema &s,size_t expected,const void *value,void *wire,size_t size) {
     if(size!=expected||(size&&(!value||!wire)))return false;
     if(!schema_value_valid(s,value))return false;
@@ -335,13 +344,7 @@ bool wire_encode(const Schema &s,size_t expected,const void *value,void *wire,si
     for(uint32_t i=0;i<s.property_count;++i){
         const auto &p=s.properties[i]; const size_t n=width(p).size;
         const auto *field=src+p.offset;
-        if(p.type==PropertyType::text){
-            const size_t used=strnlen(reinterpret_cast<const char *>(field),n);
-            memcpy(dst,field,used); memset(dst+used,0,n-used);
-        }else{
-            const uint64_t bits=scalar_bits(field,n);
-            for(size_t j=0;j<n;++j) dst[j]=uint8_t(bits>>(8*j));
-        }
+        encode_field(p,field,dst,n);
         dst+=n;
     }
     return true;
@@ -370,6 +373,36 @@ bool schema_wire_encode(const Schema &s,const void *value,void *wire,size_t size
 bool schema_wire_decode(const Schema &s,const void *wire,size_t size,void *value){size_t expected{};return schema_wire_size(s,&expected)&&wire_decode(s,expected,wire,size,value);}
 bool registry_wire_encode(const RegistryEntry &e,const void *value,void *wire,size_t size){return e.binding.schema&&wire_encode(*e.binding.schema,e.wire_size,value,wire,size);}
 bool registry_wire_decode(const RegistryEntry &e,const void *wire,size_t size,void *value){return e.binding.schema&&wire_decode(*e.binding.schema,e.wire_size,wire,size,value);}
+bool registry_wire_selected_size(const RegistryEntry &e,const uint32_t *fields,uint32_t count,size_t *out){
+    if(!e.binding.schema||!out||!count||!fields||count>e.binding.schema->property_count)return false;
+    const auto &s=*e.binding.schema;size_t bytes=0;
+    for(uint32_t i=0;i<count;++i){
+        if(fields[i]>=s.property_count||(i&&fields[i-1]>=fields[i]))return false;
+        const auto n=width(s.properties[fields[i]]).size;
+        if(!n||n>SIZE_MAX-bytes)return false;
+        bytes+=n;
+    }
+    *out=bytes;return true;
+}
+bool registry_wire_selected_encode(const RegistryEntry &e,const uint32_t *fields,uint32_t count,
+    const void *value,void *wire,size_t size){
+    size_t expected{};
+    if(!registry_wire_selected_size(e,fields,count,&expected)||size!=expected||!wire||!value)return false;
+    const auto &s=*e.binding.schema;
+    if(uintptr_t(value)&(s.storage.alignment-1))return false;
+    // A native domain validator may assume all reflected fields are valid.
+    // For ordinary schemas only the requested fields are inspected.
+    if(s.validate){if(!schema_value_valid(s,value))return false;}
+    else for(uint32_t i=0;i<count;++i)if(!valid_initial(s.properties[fields[i]],value))return false;
+    auto *dst=static_cast<uint8_t *>(wire);
+    const auto *src=static_cast<const uint8_t *>(value);
+    for(uint32_t i=0;i<count;++i){
+        const auto &p=s.properties[fields[i]];const size_t n=width(p).size;
+        encode_field(p,src+p.offset,dst,n);dst+=n;
+    }
+    return true;
+}
+
 
 bool property_number(const Property &p,void *component,double value){
     const auto w=width(p);

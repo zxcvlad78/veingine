@@ -35,6 +35,16 @@ public static unsafe class Fixture
         return Abi.Ok;
     }
     [UnmanagedCallersOnly(CallConvs=new[]{typeof(CallConvCdecl)})]
+    public static uint ProjectedEntry(Plugin* plugin,uint size)
+    {
+        if(plugin==null||size!=(uint)sizeof(Plugin))return Abi.Invalid;
+        *plugin=new Plugin { Version=Abi.PluginVersion,Size=size,
+            Module=new Module {Version=Abi.Version3,Size=(uint)sizeof(Module),
+                RequiredCapabilities=Abi.Read|Abi.Query|Abi.Project,
+                Attach=&ProjectedAttach,Tick=&ProjectedTick,Detach=&Detach},Create=&Create,Destroy=&Destroy};
+        return Abi.Ok;
+    }
+    [UnmanagedCallersOnly(CallConvs=new[]{typeof(CallConvCdecl)})]
     public static uint BadVersion(Plugin* plugin,uint size)
     {
         if(plugin==null||size!=(uint)sizeof(Plugin))return Abi.Invalid;
@@ -54,7 +64,7 @@ public static unsafe class Fixture
             *output=(void*)GCHandle.ToIntPtr(GCHandle.Alloc(state));return Abi.Ok;
         } catch {return Abi.BackendError;}
     }
-    private sealed class Session {public nint Probe;public uint Component;}
+    private sealed class Session {public nint Probe;public uint Component,Mark,Tag,ScoreField,TokenField,MarkField;}
     private static Session Get(void* token)=>(Session)GCHandle.FromIntPtr((nint)token).Target!;
     [UnmanagedCallersOnly(CallConvs=new[]{typeof(CallConvCdecl)})]
     private static uint Attach(void* token,Api* api)
@@ -159,6 +169,74 @@ public static unsafe class Fixture
                 Capacity=capacity,Entities=entities,Wire=projected?bytes:null,WireCapacity=projected?capacity*4ul:0};
             VisitorState visit=new(){Probe=p,Api=api,Component=state.Component};
             return ((ApiV2*)api)->QueryVisit(api->Context,&query,&QueryVisit,&visit);
+        }catch{return Abi.BackendError;}
+    }
+    [UnmanagedCallersOnly(CallConvs=new[]{typeof(CallConvCdecl)})]
+    private static uint ProjectedAttach(void* token,Api* api)
+    {
+        try {
+            var state=Get(token);var p=(Probe*)state.Probe;
+            ++p->Attached;
+            if(api->Version!=Abi.Version3||api->Size!=(uint)sizeof(ApiV3))return Abi.Invalid;
+            var v3=(ApiV3*)api;uint score,mark,tag;ulong wire;
+            fixed(byte* sk="score\0"u8,mk="mark\0"u8,tk="tag\0"u8){
+                if(api->ComponentFind(api->Context,sk,&score,&wire)!=Abi.Ok||wire!=4||
+                   api->ComponentFind(api->Context,mk,&mark,&wire)!=Abi.Ok||wire!=12||
+                   api->ComponentFind(api->Context,tk,&tag,&wire)!=Abi.Ok||wire!=0)return Abi.Invalid;
+            }
+            uint sf,tf,mf,missing=123;ulong unchanged=456;
+            fixed(byte* vk="value\0"u8,ek="token\0"u8,hk="unreflected\0"u8){
+                if(v3->FieldFind(api->Context,score,vk,&sf,&wire)!=Abi.Ok||sf!=0||wire!=4||
+                   v3->FieldFind(api->Context,mark,ek,&tf,&wire)!=Abi.Ok||tf!=0||wire!=8||
+                   v3->FieldFind(api->Context,mark,vk,&mf,&wire)!=Abi.Ok||mf!=1||wire!=4||
+                   v3->FieldFind(api->Context,score,hk,&missing,&unchanged)!=Abi.NotFound||
+                   missing!=123||unchanged!=456)return Abi.Invalid;
+            }
+            state.Component=score;state.Mark=mark;state.Tag=tag;
+            state.ScoreField=sf;state.TokenField=tf;state.MarkField=mf;return Abi.Ok;
+        }catch{return Abi.BackendError;}
+    }
+    [UnmanagedCallersOnly(CallConvs=new[]{typeof(CallConvCdecl)})]
+    private static uint ProjectedVisit(void* opaque,Entity* entities,void* wire,uint count,ulong rowBytes)
+    {
+        try {
+            var state=(VisitorState*)opaque;
+            if(entities==null||wire==null||count==0||rowBytes!=16)return Abi.Invalid;
+            for(uint i=0;i<count;++i){
+                var row=new ReadOnlySpan<byte>((byte*)wire+16*i,16);
+                ulong exact=BinaryPrimitives.ReadUInt64LittleEndian(row);
+                uint mark=BinaryPrimitives.ReadUInt32LittleEndian(row[8..]);
+                uint score=BinaryPrimitives.ReadUInt32LittleEndian(row[12..]);
+                uint native;
+                if(exact!=ulong.MaxValue||mark!=score*2+1||
+                   state->Api->EntityRead(state->Api->Context,entities[i],state->Component,&native,4)!=Abi.Ok||
+                   BinaryPrimitives.ReadUInt32LittleEndian(new ReadOnlySpan<byte>(&native,4))!=score||
+                   state->Api->EntityDespawn(state->Api->Context,entities[i])!=Abi.BadState)return Abi.Invalid;
+                ++state->Probe->QueryCount;++state->Probe->QueryGuards;state->Probe->QuerySum+=mark+score;
+            }
+            QuerySpecV3 nested=new();
+            return ((ApiV3*)state->Api)->QueryProjected(state->Api->Context,&nested,&ProjectedVisit,opaque)==Abi.BadState?Abi.Ok:Abi.Invalid;
+        }catch{return Abi.BackendError;}
+    }
+    [UnmanagedCallersOnly(CallConvs=new[]{typeof(CallConvCdecl)})]
+    private static uint ProjectedTick(void* token,Api* api,ulong delta)
+    {
+        try {
+            var state=Get(token);var p=(Probe*)state.Probe;
+            if(delta==0||api->Version!=Abi.Version3||api->Size!=(uint)sizeof(ApiV3))return Abi.Invalid;
+            ++p->Ticks;p->QueryCount=0;p->QuerySum=0;p->QueryGuards=0;
+            uint* required=stackalloc uint[3]{state.Tag,state.Component,state.Mark};
+            uint* markFields=stackalloc uint[2]{state.TokenField,state.MarkField};
+            uint scoreField=state.ScoreField;
+            QueryProjectionV3* columns=stackalloc QueryProjectionV3[3];
+            columns[0]=new(){Component=state.Mark,Fields=markFields,FieldCount=2};
+            columns[1]=new(){Component=state.Component,Fields=&scoreField,FieldCount=1};
+            columns[2]=new(){Component=state.Tag};
+            Entity* entities=stackalloc Entity[2];byte* wire=stackalloc byte[32];
+            QuerySpecV3 query=new(){Required=required,RequiredCount=3,Projections=columns,
+                ProjectionCount=3,Capacity=2,Entities=entities,Wire=wire,WireCapacity=32};
+            VisitorState visit=new(){Probe=p,Api=api,Component=state.Component};
+            return ((ApiV3*)api)->QueryProjected(api->Context,&query,&ProjectedVisit,&visit);
         }catch{return Abi.BackendError;}
     }
     [UnmanagedCallersOnly(CallConvs=new[]{typeof(CallConvCdecl)})]

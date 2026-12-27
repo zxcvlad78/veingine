@@ -4,6 +4,7 @@
 #include <string.h>
 #include <time.h>
 namespace d=veingine::ecsdb;
+namespace schema=veingine::schema;
 namespace e=veingine::ecs;
 namespace sch=veingine::schedule;
 namespace loop=veingine::loop;
@@ -12,6 +13,44 @@ using namespace d::test;
 struct Probe {uint32_t mode,created,attached,ticks,detached,destroyed,cleanup_status;vng_entity own;uint32_t query_count,query_guards;uint64_t query_sum;};
 vng_status open(const Fixture &f,const d::ManagedPlugin &plugin,uint32_t caps,Probe &probe,d::NativeSession **out,char *error,size_t capacity){
     Probe *p=&probe;return d::native_session_open_managed(f.db,plugin,caps,&p,sizeof(p),out,error,capacity);
+}
+struct Mark {uint64_t token;uint32_t value;};
+constexpr Mark mark_initial{UINT64_MAX,0};
+constexpr schema::Property mark_fields[]{{"token","Token",schema::PropertyType::u64,offsetof(Mark,token),0},
+    {"value","Value",schema::PropertyType::u32,offsetof(Mark,value),0}};
+constexpr schema::Schema mark{"mark","Mark",mark_fields,&mark_initial,{sizeof(Mark),alignof(Mark),e::ECS_SPARSE},2,false};
+void projected_check(const d::ManagedPlugin &plugin){
+    Fixture f{};e::EcsComponent mark_id{};f.ecs=e::ecs_create({8,8,8});
+    check(f.ecs&&e::ecs_register(f.ecs,score.storage,&f.score)==e::ECS_OK&&
+          e::ecs_register(f.ecs,tag.storage,&f.tag)==e::ECS_OK&&
+          e::ecs_register(f.ecs,mark.storage,&mark_id)==e::ECS_OK&&
+          e::ecs_require(f.ecs,f.score,f.tag)==e::ECS_OK,"managed V3 registry");
+    const d::Binding bindings[]{{&score,f.score},{&tag,f.tag},{&mark,mark_id}};
+    f.db=d::database_create(f.ecs,bindings,3,4096);check(f.db,"managed V3 ECSDB");
+    const e::EcsComponent types[]{f.score,mark_id};
+    e::EcsEntity ent[3]{};
+    for(uint32_t i=0;i<3;++i){
+        check(e::ecs_spawn(f.ecs,{types,2},ent+i)==e::ECS_OK,"managed V3 entity");
+        const Score v{7+i,42};const Mark m{UINT64_MAX,2*v.value+1};
+        check(e::ecs_set(f.ecs,ent[i],f.score,&v)==e::ECS_OK&&e::ecs_set(f.ecs,ent[i],mark_id,&m)==e::ECS_OK,"managed V3 native values");
+    }
+    auto projected=plugin;projected.method="ProjectedEntry";
+    Probe p{};d::NativeSession *s{};char error[256]{};
+    check(open(f,projected,VNG_ECSDB_CAPS_V2,p,&s,error,sizeof(error))==VNG_INVALID&&!s&&!p.created,
+        "actual C# V3 capability denied before create");
+    check(open(f,projected,VNG_ECSDB_CAPS_V3,p,&s,error,sizeof(error))==VNG_OK&&p.attached==1,"actual CLR V3 attach");
+    auto *schedule=sch::schedule_create(f.ecs,nullptr,{1,0,0});sch::SystemId id{};
+    check(schedule&&sch::schedule_add(schedule,{sch::Phase::Fixed,fixed,s,nullptr,0,false,0},&id)==sch::SCHEDULE_OK&&
+        sch::schedule_compile(schedule)==sch::SCHEDULE_OK,"managed V3 schedule");
+    loop::LoopState ls{};
+    check(loop::loop_init(&ls,{16666667,16666667,1,0},0)==loop::LOOP_OK&&
+        loop::loop_frame(&ls,16666667,sch::schedule_callbacks(schedule))==loop::LOOP_OK&&
+        p.query_count==3&&p.query_sum==75&&p.query_guards==3,"actual CLR multi-column selected wire");
+    sch::schedule_destroy(schedule);
+    check(e::ecs_entity_count(f.ecs)==3&&e::ecs_alive(f.ecs,ent[0])&&d::native_session_close(s)==VNG_OK&&
+        p.detached==1&&p.destroyed==1,"managed V3 cleanup");
+    destroy(f);
+    puts("Actual .NET V3: multi-component selected projection, exact u64, capability and read-phase guards PASS");
 }
 double now(){timespec t{};check(!clock_gettime(CLOCK_MONOTONIC,&t),"managed query clock");return double(t.tv_sec)*1e3+t.tv_nsec/1e6;}
 int compare(const void *p,const void *q){const auto a=*static_cast<const double *>(p),b=*static_cast<const double *>(q);return (a>b)-(a<b);}
@@ -110,5 +149,5 @@ int main(int argc,char **argv){
     sch::schedule_destroy(query_schedule);
     check(e::ecs_entity_count(f.ecs)==3&&e::ecs_alive(f.ecs,extra)&&
           d::native_session_close(qs)==VNG_OK&&query.destroyed==1,"managed query guards and cleanup");
-    destroy(f);if(argc==6&&strcmp(argv[5],"--scale")==0)query_benchmark(query_plugin);puts("Actual .NET managed plugin: V1 lifecycle and V2 composition query, canonical wire and guards passed");return 0;
+    destroy(f);if(argc!=6||strcmp(argv[5],"--legacy-only")!=0)projected_check(plugin);if(argc==6&&strcmp(argv[5],"--scale")==0)query_benchmark(query_plugin);puts("Actual .NET managed plugin: V1 lifecycle and V2 composition query, canonical wire and guards passed");return 0;
 }

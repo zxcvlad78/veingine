@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V197 — actual .NET 10 revalidation (27.12.2026); V196 runtime code unchanged. Ранее записанные
+Текущий проверенный срез: V198 — ECSDB ABI V3 multi-component and selected-field projections (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -10,7 +10,7 @@
 - 25 независимых CMake-модулей, гибридная ECS (archetype/SoA и sparse set),
   required components, fixed loop и scheduler/jobs.
 - AssetServer, typed assets, Schema/ECSDB — единая композиция и кодек;
-  нативный C ABI v1/v2, C/C++ shared libraries, опциональный .NET и LuaJIT.
+  нативный C ABI v1/v2/v3, C/C++ shared libraries, опциональный .NET и LuaJIT.
 - 2D/3D renderer, atlas/skeleton animation, batching/instancing, culling,
   CSM, UI и пространственный звук. Editor существует, развитие отложено.
 - Опциональные реальные Bullet 3D и Box2D 2.4 2D с query/contacts/sensors,
@@ -23,9 +23,68 @@
   измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний verified build: 95/95 CPU, 95/95 ASan/UBSan с actual .NET;
-  V196 без .NET 94/94 + 3/3 реальный
-  SDL/Mesa GL. Видеокарта владельца и текущий бинарник не затронуты.
+- Последний verified build: 96/96 CPU, 96/96 ASan/UBSan с actual .NET;
+  3/3 реальный SDL/Mesa GL. Видеокарта владельца и текущий бинарник не затронуты.
+
+### 27 декабря — V198: ECSDB multi-component / selected-field ABI V3
+
+- Новый version=3 table расширяет V2 prefix, исходный descriptor/plugin ABI
+  и точные размеры V1/V2 без изменений. Отдельная PROJECT capability
+  требует READ+QUERY+PROJECT, поле ищется по стабильному key через READ:
+  descriptor ordinal и canonical width. Native grant не является
+  per-component ACL или sandbox. C11 static/DSO и реальный CLR 10.0.16.
+- Один общий query kernel с существующим ECS read phase и Schema codec.
+  Канонически отсортированные unique projection components, каждая required;
+  fields NULL/0 = whole component, иначе sorted unique property ordinals.
+  Row-major concatenated portable little-endian columns без native padding.
+  Component-major read внутри native storage batch. Adaptive host-owned
+  reusable columns/field ordinal buffers растут только на фактическую
+  проекцию, V1/V2 и ungranted sessions ничего не аллоцируют для V3.
+  No per-row allocation, copied input layout, borrowed native column
+  pointers cleared before unlock across success/failure/stop.
+- Shared Schema selected encoder: selected fields use the same scalar/text
+  encoder as full rows, exact u64/i64/text/boolean, no unreflected data.
+  Without native domain validator only selected primitive fields inspected;
+  with validator full value validated first (no bypass of native invariants
+  or unsafe validator assumptions). Invalid selected encoding leaves output
+  unchanged; invalid undelivered batch is not a result.
+- Tests: actual mixed archetype/sparse 3 columns incl zero-byte required tag,
+  selected and full wire match canonical entity_read, nonreflected fields denied,
+  exact UINT64_MAX/INT64_MIN, 70 required and projected zero-byte tags,
+  invalid bounds/order/duplicate/unknown fields and buffer overlap/size,
+  no stale caller input alias (visitor overwrites original descriptor arrays),
+  V3 V2 prefix query, capability refusal/foreign owner, actual fixed schedule,
+  early stop/visitor fail/lock recovery and reused entity generation,
+  native unselected NaN accepted only by selected noncustom projection,
+  selected invalid text/domain validator reject with no output mutation.
+  Exact prior V197 C/C++ DSOs and managed DLL run on new host unchanged.
+- Actual C11 mixed/dense 100k × 4 runs/mode × 30 measured scans + warmups;
+  two components (rich 8 fields and mark u32) and required tag, same exact sum
+  15,098,635 in each scan. Full73 -> selected8 portable bytes/row (−89.0%),
+  capacity128 wire scratch 9,344 -> 1,024 B. Median of run p50s:
+  dense 8.545 -> 3.821ms (−55.3%), mixed sparse 12.838 -> 7.616ms (−40.7%).
+  p95 across four runs dense full9.244–10.347 / selected4.370–6.893ms,
+  mixed13.328–16.005 / selected7.844–16.651ms (Cloud scheduling tails vary).
+  ECS storage unchanged, isolated serial Release, not 100k RTS FPS.
+- V2 intermediate mixed projected regression 2.992 -> 3.362ms observed;
+  retained single-full/identity hot path inside shared traversal. Final
+  dense per-entity 3.364 -> 3.282ms/projected 1.477 -> 1.496ms,
+  mixed per-entity 4.095 -> 4.159ms/projected 2.992 -> 3.038ms.
+  Differences ~±1.5–2.5% on variable Cloud, no claim of V2 optimization.
+  V2 Lua single projection 100k batch256 actual 27.122ms p50, 28.966ms p95
+  (V196 29–33ms p50); no whole-game claim. Managed V2 comparable workloads
+  dense projected 1.337ms/mixed2.751ms, exact rows. New native/CLR V3 works;
+  scoped/adaptive multi-column Lua remains next.
+- Standalone Werror 8/8 without .NET and 9/9 with .NET; exact V197 DSO/CLR
+  compatibility, actual C# projected multi-column query verified.
+  Full Werror 96/96 (17.70s), ASan/UBSan 96/96 (23.43s) with actual CLR,
+  Jolt SDK instrumented; CLR binary not instrumented. LSan not claimed.
+  Actual native/managed demos 2/2; 1,000,000 ticks = exact ECS counter.
+  Actual SDL/Mesa GL 3/3 (0.26s), 11 skin RGBA images identical to V196,
+  menu 0/614,400 and game 25/1,024,000 RGB pixels differed. Actual
+  9 timber / 27.70 simulated seconds, extraction 9 events/99 particles,
+  121 draw starts cap60 PASS, dedicated 60 ticks/2,405 entities/0 dropped time
+  (transport disabled). No owner build/GPU/binary or push; Win/macOS/WAN unverified.
 
 ### 27 декабря — V197: повторная проверка actual .NET runtime
 

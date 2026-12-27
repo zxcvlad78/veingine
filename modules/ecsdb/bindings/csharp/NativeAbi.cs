@@ -4,10 +4,10 @@ using System.Runtime.InteropServices;
 namespace Veingine.Ecsdb;
 public static class Abi
 {
-    public const uint Version=1, Version2=2, PluginVersion=1;
+    public const uint Version=1, Version2=2, Version3=3, PluginVersion=1;
     public const uint Ok=0, Invalid=1, Limit=2, Memory=3, NotFound=4, Stale=5,
         Denied=6, BadState=7, BackendError=8, Faulted=9, QueryStop=10;
-    public const uint Read=1, Compose=2, Write=4, Despawn=8, Query=16;
+    public const uint Read=1, Compose=2, Write=4, Despawn=8, Query=16, Project=32;
     public const uint NoProjection=uint.MaxValue;
 }
 [StructLayout(LayoutKind.Sequential)]
@@ -47,6 +47,36 @@ public unsafe struct ApiV2
     public Api Base;
     public delegate* unmanaged[Cdecl]<void*,QuerySpec*,
         delegate* unmanaged[Cdecl]<void*,Entity*,void*,uint,ulong,uint>,void*,uint> QueryVisit;
+}
+// V3 extends the full V2 prefix; check Version3 and sizeof(ApiV3)
+// before interpretation. Component and field ordinals are in registry order.
+[StructLayout(LayoutKind.Sequential)]
+public unsafe struct QueryProjectionV3
+{
+    public uint Component;
+    public uint* Fields;
+    public uint FieldCount;
+}
+[StructLayout(LayoutKind.Sequential)]
+public unsafe struct QuerySpecV3
+{
+    public uint* Required;
+    public uint RequiredCount;
+    public uint* Excluded;
+    public uint ExcludedCount;
+    public QueryProjectionV3* Projections;
+    public uint ProjectionCount, Capacity;
+    public Entity* Entities;
+    public void* Wire;
+    public ulong WireCapacity;
+}
+[StructLayout(LayoutKind.Sequential)]
+public unsafe struct ApiV3
+{
+    public ApiV2 Base;
+    public delegate* unmanaged[Cdecl]<void*,uint,byte*,uint*,ulong*,uint> FieldFind;
+    public delegate* unmanaged[Cdecl]<void*,QuerySpecV3*,
+        delegate* unmanaged[Cdecl]<void*,Entity*,void*,uint,ulong,uint>,void*,uint> QueryProjected;
 }
 [StructLayout(LayoutKind.Sequential)]
 public unsafe struct Module

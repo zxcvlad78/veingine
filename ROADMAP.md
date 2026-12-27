@@ -49,9 +49,13 @@
   bounded scratch/rows/bytes, protected callback errors после unlock,
   canonical typed fields (включая точные 64-bit), реальный ScriptSystem и
   100k benchmark.
-- [ ] ECSDB query: multi-column/selected-field projection, adaptive scratch
-  layouts for wide registries, explicit query grants and convenient language
-  adapters; measure actual Lua/native/managed workloads.
+- [x] ECSDB query: ABI V3 native/CLR multi-component and selected-field
+  projections, actual-size reusable native scratch, explicit PROJECT grant,
+  preserve V1/V2 binary ABI; benchmark dense/mixed 100k actual rows.
+- [ ] ECSDB Lua: multi-column/selected-field projection over V3 shared kernel,
+  adaptive scratch layouts, explicit host component/field grants and entity
+  scope, convenient Lua API; benchmark and lifecycle tests. Native PROJECT
+  capability is not per-component authorization.
 - [x] Повторить .NET runtime на официальном проверенном SDK после восстановления
   окружения; совместимость ABI, native/managed/Lua lifecycle и диагностика.
 

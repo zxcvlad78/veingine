@@ -27,4 +27,14 @@ uint64_t registry_signature(const Registry *);
 // Entry must be a live borrowed entry, not fabricated or mutated.
 bool registry_wire_encode(const RegistryEntry &,const void *value,void *wire,size_t size);
 bool registry_wire_decode(const RegistryEntry &,const void *wire,size_t size,void *value);
+// Canonical little-endian subset: strictly increasing reflected property
+// ordinals, positive count, no padding. Same scalar/text codec as the full
+// component. Unselected primitive fields are not read unless the schema has
+// a custom validator (then the complete native invariant is checked first).
+// The caller supplies live aligned native storage and a nonaliasing wire
+// buffer. Failure leaves output unchanged. Size output is unchanged on error.
+bool registry_wire_selected_size(const RegistryEntry &,const uint32_t *fields,uint32_t count,size_t *out);
+bool registry_wire_selected_encode(const RegistryEntry &,const uint32_t *fields,uint32_t count,
+    const void *value,void *wire,size_t size);
+
 } // namespace veingine::schema

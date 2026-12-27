@@ -48,23 +48,32 @@ System libraries are not necessarily instrumented.
 - Dedicated headless local transport or transport-disabled tests do not
   establish public WAN availability, authentication or attack resistance.
 
-## Latest measured engine snapshot (V197, 27 December 2026)
+## Latest measured engine snapshot (V198, 27 December 2026)
 
 | Check | Result |
 |---|---|
-| CPU aggregate, warnings as errors, Bullet + Box2D + Jolt + real .NET | 95/95; V196 without .NET 94/94 |
-| Same selection ASan/UBSan | 95/95; Jolt SDK instrumented, CoreCLR not instrumented; LSan not verified |
+| CPU aggregate, warnings as errors, Bullet + Box2D + Jolt + real .NET | 96/96; standalone without .NET 8/8 |
+| Same selection ASan/UBSan | 96/96; Jolt SDK instrumented, CoreCLR not instrumented; LSan not verified |
 | Previous standalone Jolt-only physics / comparison demo (V195) | 9/9 and 29/29 |
-| Standalone ECSDB (V197) | 8/8; actual Lua ScriptSystem and C# V1/V2 |
-| Actual native/managed demos (V197) | 2/2; 1,000,000 managed ticks = 1,000,000 ECS counter |
+| Standalone ECSDB (V198) | 9/9 with .NET; actual Lua ScriptSystem and C# V1/V2/V3, old binary compatibility |
+| Actual native/managed demos (V198) | 2/2; 1,000,000 managed ticks = 1,000,000 ECS counter |
 | Previous standalone LuaJIT module (V185) | 3/3 |
-| Actual SDL/Mesa GL (V196; no code change in V197) | 3/3; 11 skin RGBA images identical to V195 |
+| Actual SDL/Mesa GL (V198) | 3/3; 11 skin RGBA images identical to V196 |
 | Actual Veinbash smoke | 9 timber / 27.70 simulated seconds; harvest, cargo, skin, fog, audio timing; cap60 retained |
 | Dedicated server | 60 ticks, 2,405 entities, zero dropped time; transport disabled |
 
 V197 restored the official SHA-512 verified .NET SDK 10.0.405 / CoreCLR
 10.0.16 and reran real managed tests on the unchanged V196 code. Windows/macOS
 and owner-GPU performance are not validated; no owner binary replaced.
+
+V198 native V3 multi-component selected projection: actual 100k rows,
+same two component values, full 73 -> selected 8 canonical bytes/row,
+wire scratch at batch128 9,344 -> 1,024 B. Median of four run p50s dense
+8.545 -> 3.821ms, sparse-mixed 12.838 -> 7.616ms. Actual C# V3 tests and
+previous unmodified V197 C/C++/C# ABI binary compatibility pass. V2 final
+p50 retained within roughly 2.5% of previous baseline under shared Cloud
+variation. See [V3 query](ecsdb.md#multi-component-selected-field-queries-abi-v3)
+and PROGRESS for complete measurements and limitations.
 
 V196 restricted LuaJIT query benchmark: real 100,000 ECS rows, rich
 8-field reflected component, one Lua field sum validated across 23 scans/batch

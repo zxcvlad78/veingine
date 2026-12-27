@@ -87,7 +87,7 @@ int main(){
     read_only();exceptions();
     auto f=create();const auto module=native_fixture_module();
     d::NativeSession *session=nullptr;NativeFixture state{};char error[256]{};
-    auto wrong=module;wrong.version=VNG_ECSDB_ABI_V2+1;
+    auto wrong=module;wrong.version=VNG_ECSDB_ABI_V3+1;
     check(d::native_session_open(f.db,wrong,VNG_ECSDB_CAPS_V1,&state,&session,error,sizeof(error))==VNG_INVALID&&!session&&!state.attached,
         "unknown version rejected before C callback");
     wrong=module;wrong.size--;

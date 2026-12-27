@@ -11,6 +11,7 @@ extern "C" {
  * Fixed-width ABI values; pointer layout follows the host architecture. */
 #define VNG_ECSDB_ABI_V1 1u
 #define VNG_ECSDB_ABI_V2 2u
+#define VNG_ECSDB_ABI_V3 3u
 typedef uint32_t vng_status;
 enum {
     VNG_OK=0, VNG_INVALID=1, VNG_LIMIT=2, VNG_MEMORY=3,
@@ -21,7 +22,8 @@ enum {
     VNG_ECSDB_READ=1u, VNG_ECSDB_COMPOSE=2u,
     VNG_ECSDB_WRITE=4u, VNG_ECSDB_DESPAWN=8u,
     VNG_ECSDB_CAPS_V1=VNG_ECSDB_READ|VNG_ECSDB_COMPOSE|VNG_ECSDB_WRITE|VNG_ECSDB_DESPAWN,
-    VNG_ECSDB_QUERY=16u, VNG_ECSDB_CAPS_V2=VNG_ECSDB_CAPS_V1|VNG_ECSDB_QUERY
+    VNG_ECSDB_QUERY=16u, VNG_ECSDB_CAPS_V2=VNG_ECSDB_CAPS_V1|VNG_ECSDB_QUERY,
+    VNG_ECSDB_PROJECT=32u, VNG_ECSDB_CAPS_V3=VNG_ECSDB_CAPS_V2|VNG_ECSDB_PROJECT
 };
 typedef struct vng_entity {
     uint64_t session;
@@ -96,7 +98,46 @@ static inline const vng_ecsdb_api_v2 *vng_ecsdb_api_as_v2(const vng_ecsdb_api_v1
 }
 
 
-/* Host copies this descriptor; choose ABI_V1 or ABI_V2 in version,
+/* V3 preserves the complete V2 prefix and descriptor ABI, with version/size
+ * identifying the actual table. The V2 entry remains callable on that prefix.
+ * Projections must be in strictly increasing registry component order and
+ * each component must be required. Fields are strictly increasing reflected
+ * property ordinals, discovered by field_find. NULL/0 means the entire
+ * component (including a zero-byte tag); nonzero means selected fields only.
+ * A row concatenates the canonical bytes of each projection, without padding.
+ * NULL/0 projections means identities only. Same callback/borrow/output
+ * semantics as V2, no extra native pointers or retained input arrays.
+ * Filters and selected field ordinals are copied into host-owned scratch.
+ * No per-row allocation. New projection access requires READ|QUERY|PROJECT.
+ * This is a trusted host capability grant, not component-level ACLs. */
+typedef struct vng_query_projection_v3 {
+    uint32_t component;
+    const uint32_t *fields;
+    uint32_t field_count;
+} vng_query_projection_v3;
+typedef struct vng_query_v3 {
+    const uint32_t *required;
+    uint32_t required_count;
+    const uint32_t *excluded;
+    uint32_t excluded_count;
+    const vng_query_projection_v3 *projections;
+    uint32_t projection_count,capacity;
+    vng_entity *entities;
+    void *wire;
+    uint64_t wire_capacity;
+} vng_query_v3;
+typedef struct vng_ecsdb_api_v3 {
+    vng_ecsdb_api_v2 base;
+    /* READ; stable field ordinal and canonical field size, not native offset. */
+    vng_status (*field_find)(void *,uint32_t component,const char *key,uint32_t *field,uint64_t *wire_bytes);
+    vng_status (*query_projected)(void *,const vng_query_v3 *,vng_query_visit_v2,void *user);
+} vng_ecsdb_api_v3;
+static inline const vng_ecsdb_api_v3 *vng_ecsdb_api_as_v3(const vng_ecsdb_api_v1 *api){
+    return api&&api->version==VNG_ECSDB_ABI_V3&&api->size==sizeof(vng_ecsdb_api_v3)?
+        (const vng_ecsdb_api_v3 *)(const void *)api:0;
+}
+
+/* Host copies this descriptor; choose ABI_V1, ABI_V2 or ABI_V3 in version,
  * size is always sizeof(vng_native_module_v1). User state and code are caller-owned.
  * No exceptions, asynchronous callback retention or API use outside callbacks.
  * Attach and detach may inspect or author drafts, but cannot mutate the world.
