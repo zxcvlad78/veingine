@@ -1,4 +1,5 @@
 #include "veingine/schema/schema.hpp"
+#include "veingine/memory/aligned.hpp"
 #include "veingine/schema/asset.hpp"
 #include "veingine/schema/registry.hpp"
 #include "veingine/assets/file.hpp"
@@ -206,9 +207,9 @@ bool valid_default(const Schema &s){
     if(!s.validate)return true;
     if(s.initial)return s.validate(s.initial);
     if(!s.storage.size)return s.validate(nullptr);
-    void *zero{};const size_t alignment=s.storage.alignment<sizeof(void *)?sizeof(void *):s.storage.alignment;
-    if(posix_memalign(&zero,alignment,s.storage.size)!=0)return false;
-    memset(zero,0,s.storage.size);const bool valid=s.validate(zero);free(zero);return valid;
+    void *zero=memory::allocate_aligned(s.storage.size,s.storage.alignment);
+    if(!zero)return false;
+    memset(zero,0,s.storage.size);const bool valid=s.validate(zero);memory::free_aligned(zero);return valid;
 }
 } // namespace
 

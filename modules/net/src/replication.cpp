@@ -1,4 +1,5 @@
 #include "veingine/algorithm/heap_sort.hpp"
+#include "veingine/memory/aligned.hpp"
 #include "veingine/net/replication.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/query.hpp"
@@ -64,12 +65,11 @@ Replicator *replica_create(ecs::EcsWorld *w, ecs::EcsComponent identity, const s
     r->patches=static_cast<Patch *>(malloc(size_t(cfg.max_patches)*sizeof(Patch)));
     r->packet=static_cast<uint8_t *>(malloc(cfg.max_packet_bytes));
     if(!r->bindings||!r->patches||!r->packet){replica_destroy(r);return nullptr;}
-    void *p{};
-    if (posix_memalign(&p, alignment, cfg.max_decoded_bytes) != 0) {
+    r->decoded=static_cast<uint8_t *>(memory::allocate_aligned(cfg.max_decoded_bytes,alignment));
+    if (!r->decoded) {
         replica_destroy(r);
         return nullptr;
     }
-    r->decoded = static_cast<uint8_t *>(p);
     return r;
 }
 void replica_destroy(Replicator *r) {
@@ -79,7 +79,7 @@ void replica_destroy(Replicator *r) {
     free(r->bindings);
     free(r->patches);
     free(r->packet);
-    free(r->decoded);
+    memory::free_aligned(r->decoded);
     free(r);
 }
 ReplicaStats replica_stats(const Replicator *r) { return r ? r->stats : ReplicaStats{}; }

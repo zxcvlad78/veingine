@@ -1,13 +1,13 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V212 — relocatable CMake development SDK (27.12.2026). Ранее записанные
+Текущий проверенный срез: V213 — matched aligned native buffer ownership (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
 
 ## Состояние ядра
 
-- 25 независимых CMake-модулей, гибридная ECS (archetype/SoA и sparse set),
+- 26 независимых CMake-модулей, гибридная ECS (archetype/SoA и sparse set),
   required components, fixed loop и scheduler/jobs.
 - AssetServer, typed assets, Schema/ECSDB — единая композиция и кодек;
   нативный C ABI v1/v2/v3, C/C++ shared libraries, опциональный .NET и LuaJIT.
@@ -23,9 +23,63 @@
   измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний verified build: 98/98 CPU, 98/98 ASan/UBSan с actual .NET;
+- Последний verified build: 99/99 CPU, 99/99 ASan/UBSan с actual .NET;
   16/16 Veinbash transport tests (TCP/TLS, 8/16/32 seats),
   3/3 реальный SDL/Mesa GL. Видеокарта владельца и текущий бинарник не затронуты.
+
+### 27 декабря — V213: единая пара для выровненной нативной памяти
+
+- Закрыт portability audit item 2 на уровне исходников: leaf header-only
+  модуль `memory` / `veingine::memory`, одна явная matched native pair
+  `allocate_aligned(bytes, alignment)` / `free_aligned(pointer)`.
+  POSIX posix_memalign/free, Windows _aligned_malloc/_aligned_free.
+  Нулевой размер, невалидная степень двойки и непредставимые границы
+  отклоняются до вызова allocator, корректное меньшее выравнивание
+  приводится к pointer alignment. Никаких дополнительных heap blocks,
+  runtime fields, спрятанного padding/rounding или state.
+- Девять прежних мест вызова posix_memalign заменены в семи модулях:
+  ECS (dense columns, sparse values, aligned required defaults и их
+  rollback/lifecycle), schema zero-default validation, console arguments,
+  ECSDB draft/native write scratch, level property editing/codec,
+  replication decoded buffer, typed RPC scratch. У каждого прямой
+  private CMake dependency; обычные malloc/free и AssetServer arena
+  сохраняют своё владение. Native functions now only in memory header,
+  plus Linux test wrappers. Windows branch uses documented CRT pair;
+  фактические Win/macOS build/runtime пока не проверены.
+- Standalone memory Release Werror 1/1 + ASan/UBSan 1/1: 91 реальный
+  block/size/alignment combinations, 1..4096 alignment with nonmultiple
+  sizes, integrity, reject invalid requests without native call,
+  injected allocator failure, matching free/null. Standalone ECS 2/2
+  (0.18s) + ASan/UBSan 2/2 (2.97s); existing required failure injection
+  and sparse/archetype/default tests preserved.
+- Strengthened real module regressions with 128-byte native schema
+  default/level edit+codec/ECSDB C/C++/C# scratch, two staged replication
+  records preserve unreflected native data, 64-byte typed RPC request/
+  response, existing aligned console input. Canonical field bytes unchanged.
+  Aggregate Werror 99/99 (21.39s), ASan/UBSan 99/99 (31.93s).
+  Actual .NET and Bullet/Box2D/Jolt as before. LSan actual standalone attempts both exit1 (Cloud ptrace limitation); not leak-free claim.
+- Nine counterbalanced pinned single-core process pairs, exact V212 vs V213:
+  real 100000 dense 64-aligned records and 25000 sparse 128-aligned
+  records grown without reserve; verify every record. Both
+  13257820 tracked bytes and checksum 8749900000, RSS medians 14192/14188KiB
+  (noise). Growth p50 7.536→7.540ms, verification .859→.852ms,
+  destroy .315→.290ms; no material performance or memory regression
+  observed in this fixture, not a speedup claim. No additional allocator calls or per-entity layout changes introduced by the pair.
+- Installed SDK full 26 modules, 24 static archives, 154 headers
+  (including both C ABI headers), external core now really uses aligned
+  pair; relocation + all optional native backends/audio/GL 9/9. Minimal
+  19 modules/17 archives/97 headers, 4/4; external outside checkout full
+  and minimal runtime verified. Missing required component/version/
+  dependency rejection preserved.
+  Local transport 16/16 (46.63s), actual SDL/Mesa GL3/3 (0.38s),
+  11 skin RGBA exact vs V212, menu18/614400 and game17/1024000 RGB
+  pixels differ. Actual 9 timber/27.70s, cap60; 121 starts min
+  520.380ms software GL. Dedicated60 ticks2405 entities/dropped0.
+- [Memory contract](docs/architecture.md#aligned-native-buffers);
+  no owner GPU/binary replacement, native Win/macOS/WAN unverified.
+  Next: trusted schema native validation and ECS initial-value preflight
+  callback failure containment, so accidental native exceptions do not leak
+  scratch or escape existing failure-return contracts.
 
 ### 27 декабря — V212: устанавливаемый CMake SDK
 

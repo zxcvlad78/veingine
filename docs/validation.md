@@ -48,13 +48,14 @@ System libraries are not necessarily instrumented.
 - Dedicated headless local transport or transport-disabled tests do not
   establish public WAN availability, authentication or attack resistance.
 
-## Latest measured engine snapshot (V212, 27 December 2026)
+## Latest measured engine snapshot (V213, 27 December 2026)
 
 | Check | Result |
 |---|---|
-| CPU aggregate, warnings as errors, Bullet + Box2D + Jolt + real .NET | 98/98 (21.21 s) |
-| Same selection ASan/UBSan | 98/98 (33.68 s); Jolt SDK instrumented, CoreCLR not instrumented; LSan not verified |
-| Installed SDK (V212) | Full 9/9 actual runtime; CPU/physics 7/7 ordinary + ASan/UBSan; minimal custom libdir 4/4; standalone ECS 2/2; required component/version/dependency rejection and relocation checks |
+| CPU aggregate, warnings as errors, Bullet + Box2D + Jolt + real .NET | 99/99 (21.39 s) |
+| Same selection ASan/UBSan | 99/99 (31.93 s); Jolt SDK instrumented, CoreCLR not instrumented; LSan not verified |
+| Matched aligned storage (V213) | Standalone memory 1/1, ECS 2/2 Release and ASan/UBSan; over-aligned typed module regressions; exact 100k dense/25k sparse data/memory |
+| Installed SDK (V213) | Full 9/9 actual runtime; CPU/physics 7/7 ordinary + ASan/UBSan; minimal custom libdir 4/4; standalone ECS 2/2; required component/version/dependency rejection and relocation checks |
 | Previous standalone Jolt-only physics / comparison demo (V195) | 9/9 and 29/29 |
 | Standalone RPC (V200) | 2/2 TLS-enabled, 1/1 TLS-disabled |
 | Previous standalone ECSDB (V199) | 8/8 without .NET, 9/9 with .NET; actual scoped Lua ScriptSystem and C# V1/V2/V3 |
@@ -62,7 +63,7 @@ System libraries are not necessarily instrumented.
 | Previous standalone LuaJIT module (V185) | 3/3 |
 | Actual SDL/Mesa 2D/3D raster (V211) | 39/39 (5.99 s); eight ordinary and five transparent exact baseline frames; six GL3.3 profile captures exact |
 | Actual SDL/Mesa ASan/UBSan (V211) | 9/9 (5.04 s), LSan disabled; system driver not instrumented |
-| Actual SDL/Mesa GL (V212) | 3/3 (0.30 s); 11 skin RGBA images identical to V211 |
+| Actual SDL/Mesa GL (V213) | 3/3 (0.38 s); 11 skin RGBA images identical to V212 |
 | UI clipboard/runtime (V206) | 7/7 Release Werror, actual isolated SDL clipboard fixture and 12/12 SDL/Mesa UI regressions (26.34 s) |
 | UI standalone/runtime (V205) | 7/7 Release Werror; actual SDL/Mesa UI 12/12 (25.91 s); dark/light demo screenshots identical to V204 |
 | Standalone Jobs/Schedule (V204) | 1/1 each Release Werror, 20 repeats each Debug/Release, targeted TSan both exit0 |
@@ -71,7 +72,7 @@ System libraries are not necessarily instrumented.
 | Previous standalone AssetServer (V202) | 12/12 Release Werror, callback failure lifecycle |
 | Actual Veinbash smoke | 9 timber / 27.70 simulated seconds; harvest, cargo, skin, fog, audio timing; cap60 retained |
 | Dedicated server | 60 ticks, 2,405 entities, zero dropped time; transport disabled |
-| Actual Veinbash transport regressions (V212) | 16/16 (46.56 s), local TCP/TLS and 8/16/32 authenticated principals |
+| Actual Veinbash transport regressions (V213) | 16/16 (46.63 s), local TCP/TLS and 8/16/32 authenticated principals |
 
 V197 restored the official SHA-512 verified .NET SDK 10.0.405 / CoreCLR
 10.0.16 and reran real managed tests on the unchanged V196 code. Windows/macOS

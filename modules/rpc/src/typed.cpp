@@ -1,4 +1,5 @@
 #include "veingine/rpc/typed.hpp"
+#include "veingine/memory/aligned.hpp"
 #include "rpc_internal.hpp"
 #include <stdlib.h>
 #include <string.h>
@@ -60,10 +61,11 @@ TypedMethods *typed_methods_create(const MethodSchema *methods,uint32_t count,si
         const schema::RegistryEntry *entries[]{e.request,e.response};for(const auto *entry:entries){if(!entry||entry->wire_size>max_wire-signature_size||entry->binding.schema->storage.size>max_native){typed_methods_destroy(r);return nullptr;}
             if(signature_size+entry->wire_size>r->max_wire)r->max_wire=signature_size+entry->wire_size;
             const auto &d=entry->binding.schema->storage;if(d.size>r->max_native)r->max_native=d.size;if(d.alignment>alignment)alignment=d.alignment;}}
-    r->wire=static_cast<uint8_t *>(malloc(r->max_wire));void *native{};
-    if(!r->wire||posix_memalign(&native,alignment,r->max_native?r->max_native:1)!=0){typed_methods_destroy(r);return nullptr;}r->native=static_cast<uint8_t *>(native);return r;
+    r->wire=static_cast<uint8_t *>(malloc(r->max_wire));
+    if(r->wire)r->native=static_cast<uint8_t *>(memory::allocate_aligned(r->max_native?r->max_native:1,alignment));
+    if(!r->wire||!r->native){typed_methods_destroy(r);return nullptr;}return r;
 }
-void typed_methods_destroy(TypedMethods *r){if(r&&!r->authorizing){schema::registry_destroy(r->registry);free(r->entries);free(r->ids);free(r->wire);free(r->native);free(r);}}
+void typed_methods_destroy(TypedMethods *r){if(r&&!r->authorizing){schema::registry_destroy(r->registry);free(r->entries);free(r->ids);free(r->wire);memory::free_aligned(r->native);free(r);}}
 bool typed_methods_config(const TypedMethods *r,RpcConfig *c){if(!r||r->authorizing||!c||c->max_payload<r->max_wire)return false;c->methods=r->ids;c->method_count=r->count;return true;}
 size_t typed_methods_wire_bytes(const TypedMethods *r){return r?r->max_wire:0;}
 void typed_clear_sensitive(TypedMethods *r,Rpc *rpc){

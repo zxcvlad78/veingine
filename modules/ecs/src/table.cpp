@@ -30,7 +30,7 @@ void release_table(Table &t) {
     free(t.dense.entities);
     if (t.columns)
         for (uint32_t i = 0; i < t.count; ++i)
-            free(t.columns[i]);
+            memory::free_aligned(t.columns[i]);
     free(t.columns);
     free(t.ids);
 }
@@ -52,7 +52,7 @@ static EcsStatus resize_table(EcsWorld *w, Table &t, uint32_t capacity) {
         columns[i] = column_allocate(capacity, component);
         if (!columns[i]) {
             for (uint32_t j = 0; j < i; ++j)
-                free(columns[j]);
+                memory::free_aligned(columns[j]);
             free(columns);
             free(entities);
             return ECS_MEMORY;
@@ -66,7 +66,7 @@ static EcsStatus resize_table(EcsWorld *w, Table &t, uint32_t capacity) {
     t.dense.entities = entities;
     if (t.columns)
         for (uint32_t i = 0; i < t.count; ++i)
-            free(t.columns[i]);
+            memory::free_aligned(t.columns[i]);
     free(t.columns);
     t.columns = columns;
     t.dense.capacity = capacity;

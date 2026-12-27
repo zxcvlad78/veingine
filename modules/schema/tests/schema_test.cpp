@@ -140,7 +140,15 @@ void property_tests() {
     check(!property_format(properties[7], &v, small, sizeof(small)), "unterminated text rejected");
 }
 static bool aligned_native_value(const void *p){return *static_cast<const uint64_t *>(p)==17;}
+struct alignas(128) AlignedDefault {uint64_t value;};
+static bool aligned_zero_default(const void *p){
+    return p&&uintptr_t(p)%alignof(AlignedDefault)==0&&static_cast<const AlignedDefault *>(p)->value==0;
+}
 void native_alignment_tests(){
+    const Property zero_field{"value","Value",PropertyType::u64,offsetof(AlignedDefault,value),0};
+    const Schema zero{"aligned.zero","Aligned zero default",&zero_field,nullptr,
+        {sizeof(AlignedDefault),alignof(AlignedDefault),ecs::ECS_SPARSE},1,false,aligned_zero_default};
+    check(schema_valid(zero)&&schema_default_valid(zero),"zero implicit default is actually over-aligned");
     const uint64_t initial=17;
     const Property field{"value","Value",PropertyType::u64,0,0};
     const Schema native{"aligned","Aligned fixture",&field,&initial,{sizeof(uint64_t),alignof(uint64_t),ecs::ECS_SPARSE},1,false,aligned_native_value};

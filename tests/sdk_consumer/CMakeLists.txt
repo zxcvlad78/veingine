@@ -14,7 +14,7 @@ elseif(SDK_REJECT_VERSION)
     find_package(Veingine 999.0.0 EXACT CONFIG REQUIRED)
     message(FATAL_ERROR "Unexpected acceptance of an incompatible version")
 endif()
-find_package(Veingine ${SDK_EXPECT_VERSION} EXACT CONFIG REQUIRED COMPONENTS ecs assets script loop ecsdb ui
+find_package(Veingine ${SDK_EXPECT_VERSION} EXACT CONFIG REQUIRED COMPONENTS ecs assets script loop ecsdb ui memory
     OPTIONAL_COMPONENTS physics renderer2d renderer3d platform audio sdk_missing_component)
 if(Veingine_sdk_missing_component_FOUND OR NOT TARGET veingine::veingine)
     message(FATAL_ERROR "Incorrect installed component reporting")
@@ -30,7 +30,7 @@ endif()
 # Compile and run against installed production libraries only.
 enable_testing()
 add_executable(sdk_core core.cpp)
-target_link_libraries(sdk_core PRIVATE veingine::ecs veingine::assets veingine::script veingine::loop)
+target_link_libraries(sdk_core PRIVATE veingine::memory veingine::ecs veingine::assets veingine::script veingine::loop)
 add_test(NAME sdk_core COMMAND sdk_core)
 add_executable(sdk_umbrella core.cpp)
 target_link_libraries(sdk_umbrella PRIVATE veingine::veingine)

@@ -50,25 +50,26 @@ clients submit commands, not arbitrary ECS property writes.
 
 ## Module dependencies
 
-All 25 independent targets use `veingine::<name>`. Direct engine dependencies
+All 26 independent targets use `veingine::<name>`. Direct engine dependencies
 below follow their CMake declarations (including private link dependencies);
 external dependencies are described in [build](build.md).
 
 | Module | Direct engine dependencies |
 |---|---|
-| algorithm, assets, ecs, jobs, loop, spatial, platform | none |
-| schema | ecs, assets |
+| algorithm, memory, assets, jobs, loop, spatial, platform | none |
+| ecs | memory |
+| schema | ecs, assets, memory |
 | animation | assets, ecs, schema |
 | schedule | ecs, jobs, loop |
 | scene | ecs, schema |
-| level | scene, schema, assets |
+| level | scene, schema, assets, memory |
 | physics | scene, assets, algorithm |
 | script | schedule, assets, algorithm |
-| ecsdb | schema, script, algorithm |
-| console | schema, script |
-| net | ecs, schema, algorithm |
+| ecsdb | schema, script, algorithm, memory |
+| console | schema, script, memory |
+| net | ecs, schema, algorithm, memory |
 | session | net |
-| rpc | session, schema |
+| rpc | session, schema, memory |
 | ui | ecs |
 | graphics | assets |
 | renderer2d, renderer3d | graphics, scene, animation, algorithm |
@@ -78,6 +79,25 @@ external dependencies are described in [build](build.md).
 Root CMake composes targets; it checks the real dependency graph and compiles
 public headers independently. Engine modules never depend on game/example/editor
 code. See the [complete module index](README.md) for public headers and tests.
+
+## Aligned native buffers
+
+The leaf header-only `veingine::memory` module provides one matched
+`allocate_aligned(bytes, alignment)` / `free_aligned(pointer)` pair for
+native component columns, required defaults, typed decode/edit scratch,
+and other explicitly aligned storage. Valid small power-of-two alignments
+are promoted to pointer alignment; zero-sized, invalid and unrepresentable
+requests return null before calling the native allocator. Sizes do not need
+alignment rounding, and no engine-side metadata or extra allocation is
+introduced. Null release is a no-op. Use ordinary malloc/free for ordinary
+byte storage; do not mix the two pairs. AssetServer's arena remains its own
+allocation/lifetime domain.
+
+POSIX uses `posix_memalign` / `free`; Windows selects
+[`_aligned_malloc`](https://learn.microsoft.com/en-us/cpp/c-runtime-library/reference/aligned-malloc)
+and [`_aligned_free`](https://learn.microsoft.com/en-us/cpp/c-runtime-library/reference/aligned-free),
+which must be matched. Linux allocation, injected failure and real module
+lifetimes are tested. Native Windows/macOS execution remains unverified.
 
 ## Performance and limits
 

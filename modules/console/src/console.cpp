@@ -1,4 +1,5 @@
 #include "veingine/console/console.hpp"
+#include "veingine/memory/aligned.hpp"
 #include <stdlib.h>
 #include <string.h>
 namespace veingine::console {
@@ -69,11 +70,12 @@ Console *console_create(Config config){
     c->config=config;c->commands=static_cast<Command *>(calloc(config.max_commands,sizeof(Command)));
     c->line=static_cast<char *>(malloc(config.max_line_bytes));c->seen=static_cast<uint8_t *>(malloc(config.max_fields));
     if(config.history_entries)c->history=static_cast<char *>(malloc(size_t(config.history_entries)*config.max_line_bytes));
-    if(posix_memalign(&c->native,config.native_alignment,config.max_native_bytes)||!c->commands||!c->line||!c->seen||
+    c->native=memory::allocate_aligned(config.max_native_bytes,config.native_alignment);
+    if(!c->native||!c->commands||!c->line||!c->seen||
        (config.history_entries&&!c->history)){console_destroy(c);return nullptr;}
     return c;
 }
-void console_destroy(Console *c){if(!c||c->busy)return;free(c->commands);free(c->line);free(c->history);free(c->seen);free(c->native);free(c);}
+void console_destroy(Console *c){if(!c||c->busy)return;free(c->commands);free(c->line);free(c->history);free(c->seen);memory::free_aligned(c->native);free(c);}
 Status console_register(Console *c,const Command &command){
     if(!c||c->busy||!valid_key(command.key)||!command.help||!command.execute||strlen(command.key)>=c->config.max_line_bytes)return INVALID;
     if(command.arguments){const auto &s=*command.arguments;

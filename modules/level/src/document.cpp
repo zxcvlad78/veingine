@@ -1,4 +1,5 @@
 #include "document_detail.hpp"
+#include "veingine/memory/aligned.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/query.hpp"
@@ -661,18 +662,16 @@ bool document_property_set(Document *d, ObjectId id, uint32_t schema, uint32_t p
         return false;
     const auto size = desc->storage.size;
     const auto *old = ecs::ecs_get_const(d->state.world, e, component_at(d->state, schema));
-    void *aligned{};const size_t alignment=desc->storage.alignment<sizeof(void *)?sizeof(void *):desc->storage.alignment;
-    if(posix_memalign(&aligned,alignment,size)!=0)aligned=nullptr;
-    auto *value=static_cast<unsigned char *>(aligned);
+    auto *value=static_cast<unsigned char *>(memory::allocate_aligned(size,desc->storage.alignment));
     if (!old || !value) {
-        free(value);
+        memory::free_aligned(value);
         return false;
     }
     memcpy(value, old, size);
     bool ok = veingine::schema::property_parse(field, value, text)&&veingine::schema::schema_value_valid(*desc,value);
     if (ok && memcmp(value, old, size))
         ok = component_change(d, id, schema, true, value);
-    free(value);
+    memory::free_aligned(value);
     return ok;
 }
 bool document_add(Document *d, const Object &input, ObjectId *out) {

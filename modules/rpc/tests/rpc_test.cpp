@@ -668,9 +668,9 @@ static void idle_capacity_benchmark() {
 namespace typed_test {
 namespace r=veingine::rpc;
 namespace sc=veingine::schema;
-struct Request {uint32_t count;};
-struct Response {uint64_t total;};
-bool positive(const void *p){return static_cast<const Request *>(p)->count>0;}
+struct alignas(64) Request {uint32_t count;};
+struct alignas(64) Response {uint64_t total;};
+bool positive(const void *p){return p&&uintptr_t(p)%alignof(Request)==0&&static_cast<const Request *>(p)->count>0;}
 constexpr sc::Property request_fields[]{{"count","Count",sc::PropertyType::u32,offsetof(Request,count),0}};
 constexpr sc::Property response_fields[]{{"total","Total",sc::PropertyType::u64,offsetof(Response,total),0}};
 constexpr sc::Schema request{"gather.request","Request",request_fields,nullptr,{sizeof(Request),alignof(Request),veingine::ecs::ECS_ARCHETYPE},1,false,positive};

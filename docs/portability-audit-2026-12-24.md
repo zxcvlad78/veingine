@@ -2,6 +2,14 @@
 
 Read-only review of exact1002 Linux candidate. Native Windows/macOS compilers and runners absent from this Cloud host; neither the OS build nor execution has been demonstrated. GCC14 Linux is the verified baseline. This is a staged migration, not a compatibility declaration.
 
+## Later progress
+
+V213 consolidates item 2's native aligned allocation/free call sites into the
+leaf `veingine::memory` pair. Linux regressions and sanitizer coverage verify
+the matched ownership paths; the Windows branch follows the native CRT pair
+but is not a native Windows runtime validation. The other platform work listed
+below remains subject to its own evidence.
+
 ## Ordered changes
 
 1. **Clock (`modules/loop`)**: existing `loop_monotonic_now` and `loop_sleep_until` API, `src/clock_posix.cpp`, `CMakeLists.txt`, `include/veingine/loop/clock.hpp`, `tests/loop_test.cpp`. Keep integer nanoseconds, overflow checking, elapsed deadlines and no cumulative drift. Windows QPC and waitable timer/recheck; test conversion arithmetic on Linux, and actual deadline/interrupt behavior on respective platforms. Preserve native POSIX absolute clock_nanosleep and relative fallback used by macOS, with tests. No SDL dependency on the dedicated server.

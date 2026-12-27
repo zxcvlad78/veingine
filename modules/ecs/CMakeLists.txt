@@ -3,6 +3,9 @@ project(veingine_ecs LANGUAGES CXX)
 include(GNUInstallDirs)
 option(VEINGINE_TESTS "Build engine tests" ON)
 option(VEINGINE_ECS_CHECK_ACCESS "Check scheduler ECS access declarations in non-Debug builds" OFF)
+if(NOT TARGET veingine::memory)
+    add_subdirectory("../memory" "${CMAKE_CURRENT_BINARY_DIR}/dependencies/memory")
+endif()
 add_library(veingine_ecs STATIC
     src/ecs.cpp src/access.cpp src/component.cpp src/table.cpp
     src/sparse.cpp src/entity.cpp src/query.cpp)
@@ -13,6 +16,7 @@ target_include_directories(veingine_ecs PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_compile_options(veingine_ecs PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(veingine_ecs PRIVATE veingine::memory)
 add_library(veingine::ecs ALIAS veingine_ecs)
 if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))
     enable_testing()

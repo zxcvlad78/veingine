@@ -5,6 +5,7 @@
 #include "veingine/ecs/query.hpp"
 #include "veingine/ecs/sparse_view.hpp"
 #include "veingine/ecs/world.hpp"
+#include "veingine/memory/aligned.hpp"
 #include <stdlib.h>
 #include <string.h>
 
@@ -118,16 +119,10 @@ inline void *array_allocate(size_t count, size_t size, bool zero) {
         return nullptr;
     return zero ? calloc(count, size) : malloc(bytes);
 }
-inline void *allocate_aligned(size_t bytes,size_t alignment){
-    if(!bytes)return nullptr;
-    if(alignment<sizeof(void *))alignment=sizeof(void *);
-    void *result{};
-    return posix_memalign(&result,alignment,bytes)==0?result:nullptr;
-}
 inline void *column_allocate(uint32_t capacity, const Component &component) {
     size_t bytes{};
     if(!multiply(capacity,component.stride,&bytes))return nullptr;
-    return allocate_aligned(bytes,component.desc.alignment);
+    return memory::allocate_aligned(bytes,component.desc.alignment);
 }
 inline void *at(void *data, size_t stride, uint32_t row) {
     return stride ? static_cast<unsigned char *>(data) + stride * row : nullptr;

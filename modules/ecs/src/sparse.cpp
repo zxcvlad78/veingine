@@ -33,7 +33,7 @@ static EcsStatus resize_pool(Component &c, uint32_t capacity) {
             memcpy(values, p.values, c.stride * p.dense.count);
     }
     free(p.dense.entities);
-    free(p.values);
+    memory::free_aligned(p.values);
     p.dense.entities = entities;
     p.values = values;
     p.dense.capacity = capacity;

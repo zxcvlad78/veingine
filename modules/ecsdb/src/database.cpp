@@ -1,4 +1,5 @@
 #include "detail.hpp"
+#include "veingine/memory/aligned.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/world.hpp"
 #include <stdlib.h>
@@ -23,9 +24,9 @@ Draft *draft_create(const Database *d){
     const auto capacity=world?ecs::ecs_stats(world).components:count;
     if(capacity<count||size_t(capacity)>SIZE_MAX/sizeof(ecs::EcsComponent)||size_t(capacity)>SIZE_MAX/sizeof(void *))return nullptr;
     auto *a=static_cast<Draft *>(calloc(1,sizeof(Draft)));if(!a)return nullptr;
-    a->db=d;void *bytes{};
-    if(posix_memalign(&bytes,schema::registry_native_alignment(d),schema::registry_native_bytes(d)?schema::registry_native_bytes(d):1)!=0){draft_destroy(a);return nullptr;}
-    a->bytes=static_cast<uint8_t *>(bytes);
+    a->db=d;const size_t bytes=schema::registry_native_bytes(d);
+    a->bytes=static_cast<uint8_t *>(memory::allocate_aligned(bytes?bytes:1,schema::registry_native_alignment(d)));
+    if(!a->bytes){draft_destroy(a);return nullptr;}
     a->present=static_cast<uint8_t *>(calloc(count,1));
     a->component_capacity=world?capacity:0;
     if(world){a->components=static_cast<ecs::EcsComponent *>(malloc(size_t(capacity)*sizeof(ecs::EcsComponent)));
@@ -33,7 +34,7 @@ Draft *draft_create(const Database *d){
     if(!a->bytes||!a->present||(world&&(!a->components||!a->initials))){draft_destroy(a);return nullptr;}
     return a;
 }
-void draft_destroy(Draft *a){if(a){free(a->bytes);free(a->present);free(a->components);free(a->initials);free(a);}}
+void draft_destroy(Draft *a){if(a){memory::free_aligned(a->bytes);free(a->present);free(a->components);free(a->initials);free(a);}}
 void draft_reset(Draft *a){if(a)memset(a->present,0,database_count(a->db));}
 bool draft_add_entry(Draft *a,const Entry *e){
     if(!a||!e)return false;

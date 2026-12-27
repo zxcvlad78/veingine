@@ -9,6 +9,7 @@ available through [history](history.md), not mixed into the active roadmap.
 
 | Module / target | Responsibility | Start here |
 |---|---|---|
+| `memory` | Matched native aligned allocation/free | [Contract](architecture.md#aligned-native-buffers), [headers](../modules/memory/include/veingine/memory) |
 | `algorithm` | Allocation-free sorting, grouping, identities | [Headers](../modules/algorithm/include/veingine/algorithm), [tests](../modules/algorithm/tests) |
 | `ecs` | Dense archetypes, sparse sets, required components, read phases | [Guide](ecs.md), [example](../examples/ecs) |
 | `schema` | Typed reflection, registration, validation, canonical fields | [Guide](schema.md) |

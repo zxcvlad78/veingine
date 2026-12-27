@@ -67,6 +67,9 @@
 - [x] ECS/scene: reusable checked sparse read view over existing pools, exact
   generational lookups, version/scope lifetime and measured 100k visibility
   traversal; no additional per-entity storage.
+- [x] Portable aligned buffers: one native allocation/free pair, explicit
+  ownership across seven modules, over-aligned typed scratch and failure
+  tests on Linux; Windows/macOS native verification still open.
 - [ ] ECS: уменьшение cache miss/памяти, профилирование реальных запросов,
   безопасные structural phases, typed system access, scheduler/jobs и
   нагрузочные тесты без fake work.

@@ -1,4 +1,5 @@
 #include "document_detail.hpp"
+#include "veingine/memory/aligned.hpp"
 #include "veingine/assets/file.hpp"
 #include "veingine/ecs/component.hpp"
 #include <errno.h>
@@ -108,7 +109,7 @@ static void codec_destroy(Codec &c) {
     free(c.entries);
     free(c.key);
     free(c.text);
-    free(c.component);
+    memory::free_aligned(c.component);
     free(c.wire);
     free(c.snapshot);
     free(c.seen);
@@ -201,8 +202,7 @@ static bool codec_create(const State &s, Codec &c, bool reading,uint32_t version
     if(!legacy)c.wire=static_cast<unsigned char *>(malloc(c.wire_capacity));
     if(reading){
         c.key=static_cast<char *>(malloc(c.key_capacity));
-        void *component{};
-        if(posix_memalign(&component,alignment,c.component_capacity)==0)c.component=static_cast<unsigned char *>(component);
+        c.component=static_cast<unsigned char *>(memory::allocate_aligned(c.component_capacity,alignment));
         c.snapshot=c.snapshot_capacity?static_cast<unsigned char *>(malloc(c.snapshot_capacity)):nullptr;
         c.seen=static_cast<bool *>(malloc(size_t(c.schema_count)*sizeof(bool)));
         if(legacy){c.text=static_cast<char *>(malloc(c.text_capacity));c.fields=static_cast<bool *>(malloc(size_t(c.field_capacity)*sizeof(bool)));}

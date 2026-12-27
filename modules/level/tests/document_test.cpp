@@ -344,13 +344,13 @@ static void persistence() {
     rmdir(blocked);
     rmdir(dir);
 }
-struct Custom {
+struct alignas(128) Custom {
     float mass;
     uint32_t count;
     char label[32];
 };
 static constexpr Custom defaults{2.5f, 4, "Original"};
-static bool validate_custom(const void *p){return static_cast<const Custom *>(p)->mass>=0;}
+static bool validate_custom(const void *p){return p&&uintptr_t(p)%alignof(Custom)==0&&static_cast<const Custom *>(p)->mass>=0;}
 static constexpr veingine::schema::Property properties[]{
     {"mass", "Mass", veingine::schema::PropertyType::f32, offsetof(Custom, mass), 0},
     {"count", "Count", veingine::schema::PropertyType::u32, offsetof(Custom, count), 0},

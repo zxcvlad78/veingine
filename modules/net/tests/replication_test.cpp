@@ -30,6 +30,42 @@ static EcsEntity spawn(EcsWorld *w, EcsComponent id, EcsComponent value, uint64_
           "spawn");
     return e;
 }
+struct alignas(128) AlignedCounter {uint32_t value,local;};
+static bool valid_aligned_counter(const void *p){
+    return p&&uintptr_t(p)%alignof(AlignedCounter)==0&&static_cast<const AlignedCounter *>(p)->value<=1000;
+}
+static void aligned_fields_test(){
+    static constexpr sc::Property fields[]{{"value","Value",sc::PropertyType::u32,offsetof(AlignedCounter,value),0}};
+    constexpr sc::Schema sparse{"aligned.counter","Aligned counter",fields,nullptr,
+        {sizeof(AlignedCounter),alignof(AlignedCounter),ECS_SPARSE},1,false,valid_aligned_counter};
+    auto dense=sparse;dense.storage.storage=ECS_ARCHETYPE;
+    auto *w=ecs_create({4,4,4}),*other=ecs_create({4,4,4});
+    EcsComponent id{},other_id{},value{},other_value{};
+    check(w&&other&&net_register_identity(w,&id)==ECS_OK&&net_register_identity(other,&other_id)==ECS_OK&&
+          ecs_register(w,sparse.storage,&value)==ECS_OK&&ecs_register(other,dense.storage,&other_value)==ECS_OK,
+          "over-aligned sparse/dense schemas");
+    EcsEntity a[2]{},b[2]{};
+    for(uint32_t i=0;i<2;++i){
+        const NetworkIdentity identity{1u+i};
+        const AlignedCounter from{21u+i,77},to{0,99u+i};
+        check(ecs_spawn(w,{&id,1},&a[i])==ECS_OK&&ecs_set(w,a[i],id,&identity)==ECS_OK&&
+              ecs_add(w,a[i],value,&from)==ECS_OK&&ecs_spawn(other,{&other_id,1},&b[i])==ECS_OK&&
+              ecs_set(other,b[i],other_id,&identity)==ECS_OK&&ecs_add(other,b[i],other_value,&to)==ECS_OK,
+              "actual over-aligned records");
+    }
+    const sc::ComponentBinding src{&sparse,value},dst{&dense,other_value};
+    auto *sender=replica_create(w,id,&src,1,{4,4,256,256});
+    auto *receiver=replica_create(other,other_id,&dst,1,{4,4,256,256});
+    uint8_t bytes[256]{};size_t written{};
+    check(sender&&receiver&&replica_encode(sender,1,bytes,sizeof(bytes),&written)==REPLICA_OK&&
+          replica_apply(receiver,bytes,written)==REPLICA_OK,"two decoded over-aligned patches");
+    for(uint32_t i=0;i<2;++i){
+        const auto *actual=static_cast<const AlignedCounter *>(ecs_get_const(other,b[i],other_value));
+        check(actual&&uintptr_t(actual)%alignof(AlignedCounter)==0&&actual->value==21u+i&&actual->local==99u+i,
+              "aligned patch and preserved unreflected native data");
+    }
+    replica_destroy(receiver);replica_destroy(sender);ecs_destroy(other);ecs_destroy(w);
+}
 static bool only_identity(uint64_t id,EcsEntity,void *user){return id==*static_cast<const uint64_t *>(user);}
 static void mixed_fields_test() {
     auto *w = ecs_create({8, 8, 8});
@@ -118,7 +154,7 @@ static void snapshot_benchmark(){
 }
 int main(int argc,char **argv) {
     if(argc==2&&!strcmp(argv[1],"--bench")){snapshot_benchmark();return 0;}
-    mixed_fields_test();
+    mixed_fields_test();aligned_fields_test();
     auto *server_world = ecs_create({8, 8, 8}), *client_world = ecs_create({8, 8, 8});
     EcsComponent si{}, ci{}, sv{}, cv{}, dummy{};
     check(server_world && client_world && net_register_identity(server_world, &si) == ECS_OK &&

@@ -49,7 +49,7 @@ static void release_bundle(Component *staged,uint32_t count){
     for(uint32_t i=0;i<count;++i){
         auto &c=staged[i];
         if(!c.requirements)continue;
-        for(uint32_t j=0;j<c.requirement_count;++j)free(const_cast<void *>(c.requirements[j].value));
+        for(uint32_t j=0;j<c.requirement_count;++j)memory::free_aligned(const_cast<void *>(c.requirements[j].value));
         free(c.requirements);
     }
     free(staged);
@@ -108,7 +108,7 @@ EcsStatus ecs_register_bundle(EcsWorld *w,const EcsComponentDesc *descs,uint32_t
         const auto &desc=r.required_in_bundle?staged[r.required].desc:w->components[target].desc;
         void *copy=nullptr;
         if(desc.size&&r.default_value){
-            copy=allocate_aligned(desc.size,desc.alignment);
+            copy=memory::allocate_aligned(desc.size,desc.alignment);
             if(!copy){release_bundle(staged,count);return ECS_MEMORY;}
             memcpy(copy,r.default_value,desc.size);
         }
@@ -196,14 +196,14 @@ EcsStatus ecs_require(EcsWorld *w, EcsComponent requiring, EcsComponent required
     const auto &desc=w->components[required].desc;
     void *copy=nullptr;
     if(desc.size&&value){
-        copy=allocate_aligned(desc.size,desc.alignment);
+        copy=memory::allocate_aligned(desc.size,desc.alignment);
         if(!copy)return ECS_MEMORY;
         memcpy(copy,value,desc.size);
     }
     const size_t n = size_t(source.requirement_count) + 1;
     auto *edges = static_cast<Requirement *>(array_allocate(n, sizeof(Requirement), false));
     if (!edges) {
-        free(copy);
+        memory::free_aligned(copy);
         return ECS_MEMORY;
     }
     if (source.requirement_count)

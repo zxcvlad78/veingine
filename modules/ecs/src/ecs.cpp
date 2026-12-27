@@ -68,7 +68,7 @@ void ecs_destroy(EcsWorld *w) {
     for (uint32_t i = 0; i < w->component_count; ++i) {
         auto &component = w->components[i];
         for (uint32_t j = 0; j < component.requirement_count; ++j)
-            free(const_cast<void *>(component.requirements[j].value));
+            memory::free_aligned(const_cast<void *>(component.requirements[j].value));
         free(component.requirements);
         auto &pool = component.sparse;
         if (pool.pages) {
@@ -76,7 +76,7 @@ void ecs_destroy(EcsWorld *w) {
                 free(pool.pages[i]);
             free(pool.pages);
         }
-        free(pool.values);
+        memory::free_aligned(pool.values);
         free(pool.dense.entities);
     }
     free(w->require_queue);

@@ -1,4 +1,5 @@
 #include "native_internal.hpp"
+#include "veingine/memory/aligned.hpp"
 #include "veingine/algorithm/identity.hpp"
 #include "veingine/ecs/entity.hpp"
 #include <stdlib.h>
@@ -15,7 +16,7 @@ vng_status release(NativeSession *s){
     // attach. A borrowed static callback has no owned code to release.
     s->phase=detail::Phase::release;
     const auto status=detail::release_native_code(&s->owned,s->user);
-    draft_destroy(s->draft);free(s->scratch);free(s->query_types);free(s->query_columns);free(s->query_fields);free(s);return status;
+    draft_destroy(s->draft);memory::free_aligned(s->scratch);free(s->query_types);free(s->query_columns);free(s->query_fields);free(s);return status;
 }
 void callback_failure(NativeSession *s,vng_status status){
     if(!s->error[0])snprintf(s->error,sizeof(s->error),"native callback failed (status %u)",status);
@@ -74,7 +75,8 @@ vng_status detail::native_session_open_owned(const Database *db,const vng_native
             const auto n=schema::registry_entry(db,i)->binding.schema->storage.size;
             if(n>scratch_bytes)scratch_bytes=n;
         }
-        if(posix_memalign(&s->scratch,schema::registry_native_alignment(db),scratch_bytes)!=0)
+        s->scratch=memory::allocate_aligned(scratch_bytes,schema::registry_native_alignment(db));
+        if(!s->scratch)
             return open_failure(s,VNG_MEMORY,error,capacity,"native property workspace allocation failed");
     }
     if(granted&VNG_ECSDB_QUERY){

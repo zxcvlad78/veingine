@@ -8,10 +8,10 @@
 #include <stdlib.h>
 
 namespace veingine::ecsdb::test {
-struct Score {uint32_t value,unreflected;};
+struct alignas(128) Score {uint32_t value,unreflected;};
 inline constexpr Score initial{3,42};
 inline constexpr schema::Property fields[]{{"value","Value",schema::PropertyType::u32,offsetof(Score,value),0}};
-inline bool valid(const void *p){return static_cast<const Score *>(p)->value<=100;}
+inline bool valid(const void *p){return p&&uintptr_t(p)%alignof(Score)==0&&static_cast<const Score *>(p)->value<=100;}
 inline constexpr schema::Schema score{"score","Score",fields,&initial,{sizeof(Score),alignof(Score),ecs::ECS_ARCHETYPE},1,false,valid};
 inline constexpr schema::Schema tag{"tag","Tag",nullptr,nullptr,{0,1,ecs::ECS_SPARSE},0,false};
 inline void check(bool yes,const char *label){if(!yes){fprintf(stderr,"Native ECSDB: %s\n",label);exit(1);}}

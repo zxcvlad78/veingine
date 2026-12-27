@@ -1,4 +1,5 @@
 #include "veingine/ecs/component.hpp"
+#include "veingine/memory/aligned.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/world.hpp"
 #include "veingine/assets/raw_bytes.hpp"
@@ -13,6 +14,11 @@ static void check(bool valid,const char *label){
     if(!valid){fprintf(stderr,"SDK consumer: %s\n",label);exit(1);}
 }
 int main(){
+    namespace m=veingine::memory;
+    auto *aligned=m::allocate_aligned(33,64);
+    check(aligned&&uintptr_t(aligned)%64==0,"installed aligned allocation");
+    memset(aligned,0,33);
+    m::free_aligned(aligned);
     namespace e=veingine::ecs;
     namespace a=veingine::assets;
     namespace l=veingine::loop;
