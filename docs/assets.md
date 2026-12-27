@@ -21,6 +21,7 @@ registered with its own decode/finalize/destroy functions.
   - [Resolve directly from reflected ECS storage](#resolve-directly-from-reflected-ecs-storage)
   - [Explicit texture / atlas sources](#explicit-texture--atlas-sources)
   - [One skeletal source, separate native views](#one-skeletal-source-separate-native-views)
+  - [Portable authored PBR materials (VMAT)](#portable-authored-pbr-materials-vmat)
   - [Bounded ready-resource read passes](#bounded-ready-resource-read-passes)
 
 ## Request, lookup and lifetime
@@ -578,3 +579,64 @@ are removed. The reported byte count excludes allocator bookkeeping.
 The small timing differences and upper-tail lookup regression do not
 establish a reliable speed improvement. This is a memory optimization,
 not a whole-game performance claim.
+
+## Portable authored PBR materials (VMAT)
+
+The renderer's existing `PbrMaterialAsset` memory descriptor contains
+process-local `AssetHandle` values. It is not a durable resource format.
+`renderer3d/material_definition.hpp` instead provides a typed AssetServer
+loader and a portable authored definition. The common native PBR factor
+codec/validator is shared with the existing runtime material path: opaque,
+alpha blend/cutoff, normal motion, bend, terrain layers/patches and semantic
+texture roles use the same rules. Existing v6/v7 runtime bytes are unchanged.
+No game-specific asset names or extensions are recognized by the loader.
+
+VMAT v1 is little-endian: magic `VMAT`, u32 format version, canonical
+308-byte common factor block (including its factor version), then nine
+ordered semantic reference records. Each record is u32 kind byte length,
+u32 path byte length, u64 variant, then exact UTF-8 kind/path bytes, without
+terminators. The order is albedo, ORM, normal, emissive, team mask, layer
+albedo/ORM/normal arrays, layer-control texture. An absent role has both
+lengths and variant zero. The decoder rejects unknown flags, inconsistent
+layer/normal configuration, invalid paths/kinds, embedded NUL, truncated or
+trailing bytes, and per-reference/AssetServer budget violations. The loaded
+definition owns one compact factor block plus references/strings in its
+arena; it does not duplicate a resident runtime material or create GPU
+objects.
+
+Authoring and native lifecycle:
+
+1. Construct `PbrMaterialDefinitionSource` with scalar parameters and explicit
+   canonical catalog kind/path/variant references. All runtime handle fields
+   must be empty. Use `pbr_material_definition_size/encode` and explicit
+   `PbrMaterialDefinitionLimits` (kind/path limits include NUL). Register
+   `pbr_material_definition_loader` with limits alive until server destruction.
+   Ordinary disk, immutable VNGPCK and memory requests use one decode path.
+2. On the AssetServer owner thread, call `pbr_material_binding_begin` with
+   the existing typed kind catalog and an empty caller-owned binding. It
+   pins the current ready source revision and validates all assigned kinds
+   against native 2D/array tags before requesting any textures. A partial
+   request failure releases the candidate's refs and pin, leaving the
+   destination unchanged; workers do not recursively request dependencies.
+3. Pump the AssetServer normally. `pbr_material_binding_read` verifies exact
+   source revision and each typed path/variant lease, then invokes the same
+   native material resolver used by rendering to validate color space and
+   layer dimensions. It returns an unchanged destination on wait/failure.
+   On success, the caller may encode/request the existing runtime material
+   from memory and use its handle in an ECS MeshRenderer. The binding is
+   not a serialized asset and does not create per-entity allocations.
+4. Keep the binding, catalog and server alive while derived runtime
+   consumers exist. Release runtime consumers first, then
+   `pbr_material_binding_release` on the owner thread. The source pin
+   blocks source reload; release/rebind explicitly to change the authored
+   definition. Ordinary texture leases allow existing AssetServer reload
+   semantics; the read operation revalidates the current ready payload.
+   Do not copy a live binding. A foreign-thread release returns BUSY and
+   leaves ownership intact.
+
+This is a portable typed material capability, not a general recursive asset
+dependency graph, automatic source hot-reload, material importer, or Viewer
+material preview. Veinbash's existing Lua material authoring still uses the
+same runtime path; no game content was converted. The native regression uses
+actual textured PBR and layered terrain draws from disk and VNGPCK, compared
+byte-for-byte against independently acquired native texture handles.

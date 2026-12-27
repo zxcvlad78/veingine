@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V276 — mixed sparse ECS predicate cache (28.12.2026). Ранее записанные
+Текущий проверенный срез: V277 — portable authored PBR material VMAT (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -31,6 +31,51 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 28 декабря — V277: переносимые PBR-материалы VMAT
+
+- Раньше native `PbrMaterialAsset` сериализовал process-local AssetHandle
+  только для in-memory runtime. Новый VMAT v1 — собственный typed AssetServer
+  формат: общий canonical 308B scalar block и девять intrinsic semantic
+  map references (kind, canonical key, u64 variant), без pointer/runtime ID
+  на диске. Один arena allocation для definition и строк, без resident
+  дубликата runtime descriptor или GL объектов. Явные kind/path/AssetServer
+  budgets; проверка версий, scalar flags, layer/normal/control presence,
+  канонических путей, UTF-8/NUL, размеров, truncated/trailing data.
+- Common PBR factor codec/validator вынесен из shader draw implementation
+  в `material_asset.cpp` и внутренний `material_codec.hpp`, одна таблица
+  map members и общий draw-factor conversion; runtime v6/v7 wire unchanged.
+  Baseline/final четыре native descriptors (opaque, alpha blend, normal
+  motion/bend, layered patch), все 1808 bytes идентичны; SHA256
+  e668af6d9291037da861bf6f4f6215757eb4b0639584ab2d44ae906c6515b3cf.
+- Explicit caller-owned `PbrMaterialBinding` через существующий
+  AssetKindCatalog/Schema typed leases: pin actual ready definition,
+  validate every declared kind/tag before first request, ordinary native
+  texture leases, atomic destination/rollback при отказе после первого
+  запроса. No recursive worker load. Read checks exact revision and
+  path/variant/type, same renderer material resolver for native payload
+  compatibility; wait/failure leaves output unchanged. Source pin prevents
+  reload until release; texture reload supports existing ready revision and
+  revalidation. Release runtime consumers before binding; owner-only release,
+  foreign BUSY confirmed. Не автоматический dependency graph/hot-reload.
+- Native test: disk/memory/VNGPCK byte round-trip, nonzero 64-bit variant,
+  wrong kind before requesting dependencies, ten corrupt wire cases,
+  missing asset, actual exhausted asset slots rollback, empty payload after
+  release. Actual SDL/Mesa GL: ordinary and layered PBR, duplicate refs,
+  real sRGB/linear/array textures from disk/pack, independent manual native
+  handles and material asset draw exactly equal RGBA 64×64, layer/normal
+  visuals differ; wrong color space rejected, reload and foreign release.
+  No graphics on owner PC. Standalone Werror GPU 2/2; GPU OFF CPU-only
+  configure/build and test 1/1 without SDL dependency. Root Werror build
+  43 steps, CPU261/261 (47.25s), actual SDL/Mesa GL15/15 (126.18s),
+  SDK inner12/12, final expanded material tests root and standalone2/2
+  each, ASan/UBSan actual CPU+GL2/2 (0.33s, leak detector disabled).
+  Procedural-style, dependency graph/module boundaries pass.
+- [Format and lifetime](docs/assets.md#portable-authored-pbr-materials-vmat).
+  Veinbash authored content and stable owner binaries unchanged, no native
+  Windows/macOS/WAN/FPS claims. Next: practical Viewer support for VMAT
+  through the same typed core binding (explicit catalog mapping, staged
+  loading, cancel/release, actual preview), no independent parser/editor.
 
 ### 28 декабря — V276: прямые ID sparse-условий смешанных ECS-запросов
 

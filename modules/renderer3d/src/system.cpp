@@ -1,3 +1,4 @@
+#include "material_codec.hpp"
 #include "veingine/renderer3d/system.hpp"
 #include "render_resources.hpp"
 #include "depth_order.hpp"
@@ -153,20 +154,9 @@ bool resolve_pbr_material(const assets::AssetServer *server, const PbrMaterialAs
         return false;
     *out = {};
     auto &m = *out;
-    m.pbr.enabled = true;
-    m.pbr.encode_srgb = asset.encode_srgb;
-    m.pbr.metallic = asset.metallic;
-    m.pbr.roughness = asset.roughness;
-    m.pbr.ao = asset.ao;
-    m.pbr.normal_scale = asset.normal_scale;
-    m.pbr.team_strength = asset.team_strength;
-    m.pbr.alpha_cutoff = asset.alpha_cutoff;
-    m.pbr.double_sided = asset.double_sided;
-    m.pbr.alpha_blend = asset.alpha_blend;
-    m.pbr.environment_specular=asset.environment_specular;
+    m.pbr=detail::material_draw_factors(asset);
     m.normal_motion=asset.normal_motion;
     m.bend=asset.bend;
-    memcpy(m.pbr.emissive, asset.emissive, sizeof(m.pbr.emissive));
     *unavailable = false;
     if (!pbr_factors_valid(m.pbr))
         return false;
