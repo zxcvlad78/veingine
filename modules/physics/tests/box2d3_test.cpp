@@ -1,0 +1,210 @@
+#include "fixture2d.hpp"
+#include "veingine/physics/box2d3.hpp"
+#include "veingine/threading/thread.hpp"
+#include "veingine/threading/atomic.hpp"
+
+namespace p=veingine::physics;
+namespace e=veingine::ecs;
+using namespace veingine::physics::test;
+namespace {
+p::PhysicsConfig2D config3(uint32_t count){
+    auto c=config2(count);
+    c.velocity_iterations=c.position_iterations=0;c.native_substeps=4;
+    c.limits.max_angular_speed=40;
+    return c;
+}
+void config_contract(){
+    auto f=fixture();
+    const auto backend=p::box2d3_backend();
+    check(p::physics2d_backend_valid(backend)&&backend.capabilities==
+        (p::physics2d_substep_solver|p::physics2d_loads|p::physics2d_rays|p::physics2d_ccd),"exact implemented capability mask");
+    const auto reject=[&](const p::PhysicsConfig2D &c){check(!p::physics2d_create(f.ecs,f.scene,f.ids,c,backend),"reject incompatible solver configuration");};
+    reject(config2(2));
+    auto cfg=config3(2);auto bad=cfg;bad.position_iterations=3;reject(bad);
+    bad=cfg;bad.native_substeps=0;reject(bad);
+    bad=cfg;bad.limits.max_angular_speed=80;reject(bad);
+    bad=cfg;bad.limits.max_linear_speed=1000;reject(bad);
+    bad=cfg;bad.max_overlap_pairs=1;reject(bad);
+    bad=cfg;bad.max_contact_pairs=1;reject(bad);
+    bad=cfg;bad.max_query_hits=1;reject(bad);
+    auto old=backend;--old.version;
+    check(!p::physics2d_create(f.ecs,f.scene,f.ids,cfg,old),"old ABI rejected");
+    auto *w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,backend);check(w,"actual native v3 world");
+    p::PhysicsHit2D hit{};
+    check(p::physics2d_raycast(w,{{0,1},{0,-1},1,1,p::SensorRayMode::include},&hit).status==p::PhysicsStatus::unsupported,"sensor queries unsupported");
+    auto ent=spawn2(f,body(p::Motion2D::static_body),{p::Shape2D::edge,{1,0}},{});
+    check(p::physics2d_step(w).status==p::PhysicsStatus::unsupported&&!p::physics2d_stats(w).bodies,"edge unsupported before native sync");
+    check(e::ecs_despawn(f.ecs,ent)==e::ECS_OK,"remove unsupported body");
+    ent=spawn2(f,body(p::Motion2D::static_body),circle(.4f),{});
+    check(e::ecs_add(f.ecs,ent,f.ids.sensor2d,nullptr)==e::ECS_OK&&p::physics2d_step(w).status==p::PhysicsStatus::unsupported&&!p::physics2d_stats(w).bodies,"sensor unsupported before native sync");
+    p::physics2d_destroy(w);e::ecs_destroy(f.ecs);
+}
+void floor_rays_and_lifecycle(){
+    auto f=fixture();auto cfg=config3(4);
+    auto floor=spawn2(f,body(p::Motion2D::static_body),rectangle({8,.5f}),{0,-.5f});
+    auto ball=spawn2(f,body(p::Motion2D::dynamic_body),circle(.5f),{0,3},12);
+    auto filtered=spawn2(f,body(p::Motion2D::dynamic_body,2,2),circle(.4f),{4,3});
+    auto slanted=spawn2(f,body(p::Motion2D::static_body),rectangle({1,.25f}),{-4,2},1,1.57079632679f);
+    auto *w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,p::box2d3_backend());check(w,"native v3 floor test");
+    steps2(w,180);
+    const auto t=pose(f,ball);
+    check(fabsf(t.translation.y-.5f)<.03f&&t.translation.z==12&&fabsf(velocity2(f,ball).linear.y)<.03f,"actual circle collision, preserve Z");
+    check(pose(f,filtered).translation.y<-10,"native collision filter");
+    const auto h=ray2(w,{0,3},{0,-2});
+    check(h.entity==ball&&fabsf(h.position.y-(t.translation.y+.5f))<.025f&&h.normal.y>.99f,"actual native circle ray");
+    check(!ray2(w,{-3.4f,4},{-3.4f,1.1f}).hit&&ray2(w,{-4,4},{-4,1.1f}).entity==slanted,"actual rotated box ray");
+    check(!ray2(w,{0,3},{0,-2},2,2).hit&&!ray2(w,{0,3},{0,-2},1,0).hit,"ray mask");
+    check(ray2(w,{0,t.translation.y},{0,-2}).entity==floor,"initial overlap ignored");
+    auto moved=pose(f,floor);moved.translation.y=-2.5f;
+    check(e::ecs_set(f.ecs,floor,f.scene.local,&moved)==e::ECS_OK,"move sleeping support");steps2(w,1);
+    check(velocity2(f,ball).linear.y<-.1f,"moved support wakes");
+    steps2(w,180);
+    check(fabsf(pose(f,ball).translation.y+1.5f)<.03f,"settle on relocated support");
+    check(e::ecs_despawn(f.ecs,floor)==e::ECS_OK,"erase floor");
+    p::PhysicsHit2D stale{};
+    check(p::physics2d_raycast(w,{{0,-1.5f},{0,-4},1,1},&stale).status==p::PhysicsStatus::stale,"retired floor ray denies stale ECS handle");
+    steps2(w,1);
+    check(velocity2(f,ball).linear.y<-.1f&&p::physics2d_stats(w).bodies==3,"removed support wakes");
+    const auto replacement=spawn2(f,body(p::Motion2D::static_body),circle(.6f),{0,4});
+    check(replacement.index==floor.index&&replacement.generation!=floor.generation,"recycled ECS index");
+    steps2(w,1);check(ray2(w,{0,6},{0,2}).entity==replacement&&p::physics2d_stats(w).bodies==4,"generation-qualified native slot");
+    printf("Box2D3 floor y=%.5f; wake/edit/recycle PASS\n",double(t.translation.y));
+    p::physics2d_destroy(w);e::ecs_destroy(f.ecs);
+}
+void loads_and_motion(){
+    auto f=fixture();auto cfg=config3(2);cfg.gravity={};
+    const auto rotor=spawn2(f,body(p::Motion2D::dynamic_body),circle(.5f),{0,0},33);
+    const auto mover=spawn2(f,body(p::Motion2D::kinematic_body),rectangle({.4f,.4f}),{-5,-5},2,0,{{2,0},.5f});
+    auto *w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,p::box2d3_backend());check(w,"v3 load world");
+    p::Load2D l{};l.impulse={4,0};l.angular_impulse=.25f;
+    check(e::ecs_add(f.ecs,rotor,f.ids.load2d,&l)==e::ECS_OK,"author impulse");steps2(w,1);
+    auto v=velocity2(f,rotor);
+    check(fabsf(v.linear.x-2)<.0001f&&fabsf(v.angular-1)<.0001f,"actual native circle mass and inertia");
+    const auto *consumed=static_cast<const p::Load2D *>(e::ecs_get_const(f.ecs,rotor,f.ids.load2d));
+    check(consumed&&!consumed->impulse.x&&!consumed->angular_impulse,"consume once");
+    const auto before=pose(f,rotor);
+    l.force.x=cfg.limits.max_force+1;
+    check(e::ecs_set(f.ecs,rotor,f.ids.load2d,&l)==e::ECS_OK&&p::physics2d_step(w).status==p::PhysicsStatus::invalid_load&&
+        pose(f,rotor).translation.x==before.translation.x&&consumed->impulse.x==4,"invalid load rejected atomically");
+    l={};check(e::ecs_set(f.ecs,rotor,f.ids.load2d,&l)==e::ECS_OK,"clear load");steps2(w,59);
+    const auto t=pose(f,rotor),k=pose(f,mover);
+    check(fabsf(t.translation.x-2)<.002f&&t.translation.z==33&&fabsf(t.rotation.z-sinf(.5f))<.002f,"actual native velocity rotation");
+    check(fabsf(k.translation.x+3)<.002f&&fabsf(k.rotation.z-sinf(.25f))<.002f&&k.translation.z==2,"kinematic integration");
+    l.force={12,0};l.torque=.75f;
+    check(e::ecs_set(f.ecs,rotor,f.ids.load2d,&l)==e::ECS_OK,"author force");steps2(w,1);
+    v=velocity2(f,rotor);
+    check(fabsf(v.linear.x-2.1f)<.001f&&fabsf(v.angular-1.05f)<.001f,"force and torque");
+    steps2(w,1);check(fabsf(velocity2(f,rotor).linear.x-2.1f)<.001f,"no repeated force");
+    // Authored velocity-only edits retain native rotation. V3 stores sin/cos,
+    // not winding, so compare physical orientation, not a fictional angle.
+    steps2(w,420);const auto prior=pose(f,rotor);
+    v=velocity2(f,rotor);v.linear.y=1;
+    check(e::ecs_set(f.ecs,rotor,f.ids.velocity2d,&v)==e::ECS_OK,"velocity-only edit");steps2(w,1);
+    const auto after=pose(f,rotor);
+    const float cos_delta=prior.rotation.z*after.rotation.z+prior.rotation.w*after.rotation.w;
+    check(fabsf(fabsf(cos_delta)-cosf(v.angular*float(double(cfg.fixed_step_ns)*.5e-9)))<.001f,"native rotation preserved across turns");
+    p::physics2d_destroy(w);e::ecs_destroy(f.ecs);
+}
+void ccd(){
+    auto f=fixture();auto cfg=config3(2);cfg.gravity={};
+    const auto wall=spawn2(f,body(p::Motion2D::static_body),rectangle({.0051f,.6f}),{0,0});
+    const auto shot=spawn2(f,body(p::Motion2D::dynamic_body),circle(.1f),{-.5f,0},7,0,{{70,0},0});
+    cfg.limits.min_extent=.0051f;
+    auto *w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,p::box2d3_backend());check(w,"native thin static CCD");
+    steps2(w,1);const float stop=pose(f,shot).translation.x;
+    check(stop<-.05f&&stop>-.5f&&p::physics2d_stats(w).ccd_bodies==0,"default continuous static stops");
+    check(e::ecs_add(f.ecs,shot,f.ids.ccd2d,nullptr)==e::ECS_OK,"opt into native bullet");
+    auto t=pose(f,shot);t.translation.x=-.5f;
+    p::Velocity2D v{{70,0},0};
+    check(e::ecs_set(f.ecs,shot,f.scene.local,&t)==e::ECS_OK&&e::ecs_set(f.ecs,shot,f.ids.velocity2d,&v)==e::ECS_OK,"reset projectile");
+    steps2(w,1);check(p::physics2d_stats(w).ccd_bodies==1&&pose(f,shot).translation.x<-.05f,"actual native bullet tag");
+    check(e::ecs_remove(f.ecs,shot,f.ids.ccd2d)==e::ECS_OK,"remove bullet");steps2(w,1);
+    check(!p::physics2d_stats(w).ccd_bodies,"bullet cleared");
+    (void)wall;
+    printf("Box2D3 default thin static CCD x=%.5f\n",double(stop));
+    p::physics2d_destroy(w);e::ecs_destroy(f.ecs);
+}
+void dynamic_ccd(){
+    auto f=fixture();auto cfg=config3(2);cfg.gravity={};cfg.native_substeps=1;
+    auto heavy=body(p::Motion2D::dynamic_body);heavy.mass=100;
+    const auto target=spawn2(f,heavy,rectangle({.02f,.6f}),{0,0});
+    const auto mover=spawn2(f,body(p::Motion2D::dynamic_body),circle(.06f),{-.6f,0},7,0,{{90,0},0});
+    auto *w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,p::box2d3_backend());check(w,"native v3 dynamic CCD");
+    steps2(w,1);
+    const float control=pose(f,mover).translation.x;
+    const auto reset=[&](){
+        auto t=pose(f,mover);t.translation.x=-.6f;t.translation.y=0;t.rotation={0,0,0,1};
+        const p::Velocity2D v{{90,0},0};
+        auto q=pose(f,target);q.translation.x=q.translation.y=0;q.rotation={0,0,0,1};
+        const p::Velocity2D zero{};
+        check(e::ecs_set(f.ecs,mover,f.scene.local,&t)==e::ECS_OK&&
+            e::ecs_set(f.ecs,mover,f.ids.velocity2d,&v)==e::ECS_OK&&
+            e::ecs_set(f.ecs,target,f.scene.local,&q)==e::ECS_OK&&
+            e::ecs_set(f.ecs,target,f.ids.velocity2d,&zero)==e::ECS_OK,"reset CCD bodies");
+    };
+    reset();check(e::ecs_add(f.ecs,mover,f.ids.ccd2d,nullptr)==e::ECS_OK,"dynamic bullet");
+    steps2(w,1);const float enabled=pose(f,mover).translation.x;
+    printf("v3 dynamic CCD control %.6f enabled %.6f target velocity %.6f\n",double(control),double(enabled),double(velocity2(f,target).linear.x));
+    check(control>.7f&&enabled<-.025f&&enabled>-.6f&&p::physics2d_stats(w).ccd_bodies==1,"native dynamic-dynamic bullet differs from discrete");
+    check(e::ecs_remove(f.ecs,mover,f.ids.ccd2d)==e::ECS_OK,"clear bullet policy");reset();steps2(w,1);
+    check(pose(f,mover).translation.x>.7f&&!p::physics2d_stats(w).ccd_bodies,"native bullet reset");
+    p::physics2d_destroy(w);e::ecs_destroy(f.ecs);
+}
+
+void native_slot_and_ray_tie(){
+    const auto backend=p::box2d3_backend();const auto cfg=config3(2);
+    void *context=backend.create(cfg);check(context,"native handle fixture");
+    const auto b=body(p::Motion2D::static_body,32768,32768);
+    const p::BodyState2D state{{{0,0},.3f},{}};
+    const auto shape=circle(.5f);
+    check(backend.add(context,1,b,shape,state,false)&&backend.add(context,0,b,shape,state,false)&&
+        !backend.add(context,0,b,shape,state,false)&&!backend.add(context,2,b,shape,state,false),"exact bounded native slot admission");
+    p::BackendHit2D hit{};
+    const p::Ray2D ray{{0,3},{0,-3},32768,32768};
+    check(backend.raycast(context,ray,&hit)&&hit.hit&&hit.slot==0,"equal-fraction native hit selects lowest live slot");
+    check(backend.raycast(context,{{0,3},{0,-3},1,1},&hit)&&!hit.hit,"highest authored category bit and bilateral mask");
+    check(backend.remove(context,0)&&!backend.remove(context,0)&&!backend.read(context,0,nullptr),"removed slot is not a native body");
+    check(backend.raycast(context,ray,&hit)&&hit.hit&&hit.slot==1,"native surviving hit identity");
+    auto replacement=state;replacement.pose.position={3,0};
+    check(backend.add(context,0,b,shape,replacement,false)&&backend.raycast(context,{{3,3},{3,-3},32768,32768},&hit)&&
+        hit.hit&&hit.slot==0,"slot reused for exact new native body");
+    backend.destroy(context);
+}
+
+namespace th=veingine::threading;
+struct Owners {th::AtomicWord32 ready[2]{},done[2]{};};
+void world_owner(Owners &o,uint32_t index){
+    for(uint32_t round=1;round<=8;++round){
+        auto f=fixture();auto cfg=config3(1);
+        auto *w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,p::box2d3_backend());check(w,"independent v3 world");
+        const auto ent=spawn2(f,body(p::Motion2D::dynamic_body),circle(.4f),{float(index),4});
+        th::atomic_store_release(o.ready[index],round);
+        while(th::atomic_load_acquire(o.ready[1-index])<round)th::yield();
+        steps2(w,30);
+        const auto t=pose(f,ent);
+        check(t.translation.x==float(index)&&t.translation.y>1&&t.translation.y<3&&velocity2(f,ent).linear.y<0,"independent native gravity");
+        check(ray2(w,{float(index),4},{float(index),0}).entity==ent,"independent native ray");
+        p::physics2d_destroy(w);e::ecs_destroy(f.ecs);
+        th::atomic_store_release(o.done[index],round);
+        while(th::atomic_load_acquire(o.done[1-index])<round)th::yield();
+    }
+}
+void *worker(void *user){world_owner(*static_cast<Owners *>(user),1);return nullptr;}
+void world_lifecycle(){
+    Owners o{};th::Thread thread{};
+    check(!th::thread_start(&thread,worker,&o),"parallel native world owner");
+    world_owner(o,0);check(!th::thread_join(&thread),"join native world owner");
+    const auto backend=p::box2d3_backend();const auto cfg=config3(1);
+    // Pinned SDK world registry has 128 slots. Exhaustion is a recoverable
+    // null-world result, not a partially admitted context or a leaked slot.
+    constexpr uint32_t native_world_limit=128;
+    void *contexts[native_world_limit]{};
+    for(auto &c:contexts){c=backend.create(cfg);check(c,"allocate native world registry slot");}
+    check(!backend.create(cfg),"native registry exhaustion");
+    backend.destroy(contexts[0]);contexts[0]=backend.create(cfg);check(contexts[0],"native world generation reclaimed");
+    for(auto c:contexts)backend.destroy(c);
+    puts("Box2D3 16 concurrent independent worlds, native registry exhaustion/reuse PASS");
+}
+
+}
+int main(){config_contract();floor_rays_and_lifecycle();loads_and_motion();ccd();dynamic_ccd();native_slot_and_ray_tie();world_lifecycle();puts("Box2D3 ECS primitive adapter PASS");}

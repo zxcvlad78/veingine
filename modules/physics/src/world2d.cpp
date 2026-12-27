@@ -38,9 +38,12 @@ bool pose_from_transform(const scene::Transform &t,Pose2D *out){
 }
 }
 namespace {
-bool config_valid2(const PhysicsConfig2D &c){
+bool config_valid2(const PhysicsConfig2D &c,uint32_t capabilities){
+    const bool substeps=capabilities&physics2d_substep_solver;
+    const bool solver=substeps?c.native_substeps&&c.native_substeps<=INT_MAX&&!c.velocity_iterations&&!c.position_iterations:
+        !c.native_substeps&&c.velocity_iterations&&c.position_iterations&&c.velocity_iterations<=INT_MAX&&c.position_iterations<=INT_MAX;
     return c.max_bodies&&c.max_bodies<=UINT32_MAX/4&&c.max_query_hits<=c.max_bodies&&c.fixed_step_ns&&c.fixed_step_ns<=1000000000ULL&&
-        detail::compound_config_valid(c.compounds,c.max_bodies)&&detail::chain_config_valid2(c.chains,c.max_bodies)&&c.max_polygons<=UINT32_MAX/4&&c.max_contact_pairs<=UINT32_MAX/4&&c.max_overlap_pairs<=UINT32_MAX/4&&c.velocity_iterations&&c.position_iterations&&c.velocity_iterations<=INT_MAX&&c.position_iterations<=INT_MAX&&
+        detail::compound_config_valid(c.compounds,c.max_bodies)&&detail::chain_config_valid2(c.chains,c.max_bodies)&&c.max_polygons<=UINT32_MAX/4&&c.max_contact_pairs<=UINT32_MAX/4&&c.max_overlap_pairs<=UINT32_MAX/4&&solver&&
         (c.max_constraints?(detail::positive(c.max_constraint_anchor)&&detail::positive(c.max_constraint_length)&&
          c.max_constraint_length>=c.limits.min_extent&&detail::positive(c.max_constraint_angle)&&
          double(c.max_constraint_angle)*c.max_constraint_angle<FLT_MAX):
@@ -50,7 +53,7 @@ bool config_valid2(const PhysicsConfig2D &c){
 }
 bool physics2d_backend_valid(const Backend2D &b){
     return b.version==physics_backend2d_abi&&b.size==sizeof(Backend2D)&&
-        !(b.capabilities&~(physics2d_rays|physics2d_contacts|physics2d_loads|physics2d_sensors|physics2d_ccd|physics2d_constraints|physics2d_edges|physics2d_compound|physics2d_polygons|physics2d_chains|physics2d_sweeps|physics2d_volume_queries))&&b.create&&b.destroy&&b.add&&
+        !(b.capabilities&~(physics2d_rays|physics2d_contacts|physics2d_loads|physics2d_sensors|physics2d_ccd|physics2d_constraints|physics2d_edges|physics2d_compound|physics2d_polygons|physics2d_chains|physics2d_sweeps|physics2d_volume_queries|physics2d_substep_solver))&&b.create&&b.destroy&&b.add&&
         b.remove&&b.write&&b.read&&b.step&&bool(b.capabilities&physics2d_rays)==bool(b.raycast)&&
         bool(b.capabilities&physics2d_contacts)==bool(b.contacts)&&bool(b.capabilities&physics2d_loads)==bool(b.apply_load)&&
         bool(b.capabilities&physics2d_sensors)==bool(b.overlaps)&&bool(b.capabilities&physics2d_ccd)==bool(b.configure_ccd)&&
@@ -59,7 +62,7 @@ bool physics2d_backend_valid(const Backend2D &b){
 }
 PhysicsWorld2D *physics2d_create(ecs::EcsWorld *ecs,const scene::SceneComponents &scene,const PhysicsComponents &ids,
         const PhysicsConfig2D &config,const Backend2D &backend){
-    if(!ecs||!physics_components_valid(ecs,scene,ids)||!config_valid2(config)||!physics2d_backend_valid(backend)||
+    if(!ecs||!physics_components_valid(ecs,scene,ids)||!physics2d_backend_valid(backend)||!config_valid2(config,backend.capabilities)||
        config.max_bodies>ecs::ecs_config(ecs).max_entities||config.max_constraints>ecs::ecs_config(ecs).max_entities||
        (config.chains.max_chains&&!(backend.capabilities&physics2d_chains))||config.max_polygons>ecs::ecs_config(ecs).max_entities||(config.max_polygons&&!(backend.capabilities&physics2d_polygons))||
        config.compounds.max_children>ecs::ecs_config(ecs).max_entities||(config.compounds.max_compounds&&!(backend.capabilities&physics2d_compound))||

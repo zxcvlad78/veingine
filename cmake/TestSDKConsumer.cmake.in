@@ -59,6 +59,7 @@ if("@VEINGINE_PHYSICS@")
         "${source}/modules/physics/tests/physics_test.cpp"
         "${source}/modules/physics/tests/jolt_test.cpp"
         "${source}/modules/physics/tests/physics2d_test.cpp"
+        "${source}/modules/physics/tests/box2d3_test.cpp"
         DESTINATION "${work}/consumer")
 endif()
 if("@VEINGINE_GPU_TESTS@")

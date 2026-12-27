@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V248 — native Box2D TOI stall diagnosis and Box2D3 feasibility probe (27.12.2026). Ранее записанные
+Текущий проверенный срез: V249 — optional native Box2D 3.1.1 primitive ECS backend (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -14,7 +14,9 @@
 - 2D/3D renderer, atlas/skeleton animation, batching/instancing, culling,
   CSM, UI и пространственный звук. Editor существует, развитие отложено.
 - Опциональные реальные Bullet 3D и Box2D 2.4 2D с query/contacts/sensors,
-  constraints/CCD/compound/asset geometry; Jolt 5.7.0 — opt-in 3D backend, primitive sweeps/volumes/sensors, point/fixed constraints, batched native insertion;
+  constraints/CCD/compound/asset geometry; Box2D 3.1.1 — самостоятельный
+  opt-in 2D backend (native substeps, primitives, loads, ray, CCD; остальные
+  capabilities ещё не реализованы), Jolt 5.7.0 — opt-in 3D backend, primitive sweeps/volumes/sensors, point/fixed constraints, batched native insertion;
   asset convex hull and explicit static CCW triangle surfaces at zero outward margin;
   actual primitive/zero-margin convex compound roots;
   actual full-primitive native linear cast CCD, отдельная ECS policy;
@@ -29,6 +31,36 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V249: нативный Box2D 3.1.1 через ECS
+
+- Optional exact 3.1.1 dependency, mutually exclusive with 2.4.x in the
+  same build. Native Backend2D ABI 9 adds explicit native substeps;
+  legacy iterations still required for 2.4, no silent conversions.
+  Source API, installed SDK consumer and explicit CPU presets tested.
+- Actual native world/slot lifecycle, static/kinematic/dynamic box/circle,
+  mass/inertia, loads, rays and ordinary static plus opt-in dynamic CCD.
+  Generation-qualified ray hit, ties, high filter bit, sleeping support
+  move/remove, separate concurrent native worlds and exhaustion/reuse
+  of the pinned SDK's world registry verified. No new native worker pool.
+  Native 3.1.1 dynamic CCD control x=.900m vs bullet x=−.075m
+  (no claimed same-tick transfer of impulse).
+- Actual ECS fixed-loop profile: 100,000 dynamic circles +316 real
+  floor boxes, 180 ticks, explicit four native substeps, one worker.
+  All three runs verified each body and each supporting floor by native
+  surface rays, max horizontal drift0, vertical error0.244mm, final speed0.
+  End-to-end 7.525/7.026/6.255s; median core tick p50 12.043ms,
+  p95 88.293ms, max239.940–272.219ms. Core allocation17,254,944B,
+  ECS allocation18,864,712B, native SDK memory separate. Unlike V248's
+  legacy history workload, native manifold/history is not enabled/available;
+  not a numerically equivalent solver or stable60Hz proof.
+- Final cloud Release -Werror 73/73 with TLS; ASan/UBSan 73/73 using
+  separately instrumented upstream 3.1.1; legacy Bullet/Jolt/Box2D2.4
+  Release 103/103, standalone legacy demos21/21, v3 demos3/3 Release +3/3 ASan/UBSan.
+  Native SDK conflict / wrong version fail configure; relocated SDK tests
+  pass. Leak detection disabled, no owner build/GPU/Windows/macOS/new push.
+  Next: genuine native swept/volume queries, sensors and contact semantics;
+  no false capabilities for unsupported shapes/assets/joints.
 
 ### 27 декабря — V248: native Box2D TOI stall diagnosis and v3 feasibility
 

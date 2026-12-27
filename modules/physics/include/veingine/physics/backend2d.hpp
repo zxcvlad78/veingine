@@ -22,6 +22,7 @@ struct PhysicsConfig2D {
     uint32_t max_polygons{}; // actual body/marked child authored polygon records, zero disables
     ChainConfig2D chains{};
     uint32_t max_query_hits{}; // bounded transactional overlap result scratch; zero disables
+    uint32_t native_substeps{}; // explicit substep solver; legacy iteration counts must both be zero
 };
 struct Pose2D {Vec2 position{};float angle{};}; // radians about +Z
 struct BodyState2D {Pose2D pose{};Velocity2D velocity{};};
@@ -47,11 +48,11 @@ using BackendContactVisitor2D=bool (*)(void *,const BackendContact2D &);
 // A real sensor pair, no fictitious manifold, normal, or impulse.
 using BackendOverlap2D=BackendOverlap;
 using BackendOverlapVisitor2D=BackendOverlapVisitor;
-inline constexpr uint32_t physics2d_rays=1u,physics2d_contacts=2u,physics2d_loads=4u,physics2d_sensors=8u,physics2d_ccd=16u,physics2d_constraints=32u,physics2d_edges=64u,physics2d_compound=128u,physics2d_polygons=256u,physics2d_chains=512u,physics2d_sweeps=1024u,physics2d_volume_queries=2048u;
+inline constexpr uint32_t physics2d_rays=1u,physics2d_contacts=2u,physics2d_loads=4u,physics2d_sensors=8u,physics2d_ccd=16u,physics2d_constraints=32u,physics2d_edges=64u,physics2d_compound=128u,physics2d_polygons=256u,physics2d_chains=512u,physics2d_sweeps=1024u,physics2d_volume_queries=2048u,physics2d_substep_solver=4096u;
 // Exact authored field changes: unselected fields remain native-owned.
 // Velocity-only edits never reset an unwrapped native rotation.
 inline constexpr uint32_t physics2d_write_position=1u,physics2d_write_rotation=2u,physics2d_write_velocity=4u;
-inline constexpr uint32_t physics_backend2d_abi=8;
+inline constexpr uint32_t physics_backend2d_abi=9;
 // Trusted synchronous in-process native solver. No ECS handles cross the ABI.
 // Failure must leave a destroyable context. No callbacks may reenter ECS.
 struct Backend2D {

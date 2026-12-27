@@ -1,6 +1,7 @@
 #include "../benchmark_util.hpp"
 #include "veingine/physics/physics2d.hpp"
 #include "veingine/physics/box2d.hpp"
+#include "veingine/physics/box2d3.hpp"
 #include "veingine/assets/server.hpp"
 #include <unistd.h>
 #include "veingine/ecs/component.hpp"
@@ -18,6 +19,13 @@ namespace a=veingine::assets;namespace p=veingine::physics;namespace e=veingine:
 namespace sch=veingine::schedule;namespace loop=veingine::loop;namespace ex=veingine::examples;
 namespace {
 constexpr float radius=.5f;
+p::Backend2D selected_backend(){
+#if defined(VEINGINE_PHYSICS_HAS_BOX2D3)
+    return p::box2d3_backend();
+#else
+    return p::box2d_backend();
+#endif
+}
 // Authored benchmark fixture, not a game content default. Flat bottom
 // with actual bevelled corners: native octagon rather than a box proxy.
 constexpr p::Polygon2D octagon{8,{{-.3f,-radius},{.3f,-radius},{radius,-.2f},{radius,.2f},
@@ -34,7 +42,7 @@ struct Demo {
 };
 uint64_t solver_ns{};
 bool measured_step(void *context,float seconds){
-    uint64_t start{};return ex::monotonic_ns(&start)&&p::box2d_backend().step(context,seconds)&&ex::elapsed_ns(start,&solver_ns);
+    uint64_t start{};return ex::monotonic_ns(&start)&&selected_backend().step(context,seconds)&&ex::elapsed_ns(start,&solver_ns);
 }
 void cleanup(Demo &d){
     sch::schedule_destroy(d.schedule);p::physics2d_destroy(d.physics);
@@ -187,7 +195,7 @@ int long_chain_queries(uint32_t segments,uint32_t probes,bool volume){
         if(!prepare_chain_floor(d,segments,spacing,&type,&source))break;
         p::PhysicsConfig2D cfg{1,16666667,{},8,3,{extent+10,.01f,extent,.01f,100,100,80,100,4,0,0,0,0}};
         cfg.chains={d.assets,type,1,segments+1,segments};cfg.max_query_hits=volume?1u:0u;
-        d.physics=p::physics2d_create(d.ecs,scene,ids,cfg,p::box2d_backend());
+        d.physics=p::physics2d_create(d.ecs,scene,ids,cfg,selected_backend());
         const p::RigidBody2D ground{p::Motion::static_body,0,.7f,0,0,0,1,1};
         e::EcsEntity ent{};
         if(!d.physics||!spawn(d,scene,ids,ground,{p::Shape2D::chain,{}},{},&ent)||
@@ -238,7 +246,7 @@ int grid_queries(uint32_t side,uint32_t probes,bool volume){
         if(!d.ecs||!d.sweep_samples||(volume&&!d.volume_hits)||s::scene_register(d.ecs,&scene)!=e::ECS_OK||p::physics_register(d.ecs,scene,&ids)!=e::ECS_OK)break;
         p::PhysicsConfig2D cfg{bodies,16666667,{},8,3,{half+10,.01f,half+2,.01f,100,100,80,100,4,0,0,0,0}};
         cfg.max_query_hits=volume?bodies:0;
-        d.physics=p::physics2d_create(d.ecs,scene,ids,cfg,p::box2d_backend());if(!d.physics)break;
+        d.physics=p::physics2d_create(d.ecs,scene,ids,cfg,selected_backend());if(!d.physics)break;
         const p::RigidBody2D ground{p::Motion::static_body,0,.7f,0,0,0,1,1};
         const p::Collider2D circle{p::Shape2D::circle,{target_radius,0}};
         uint32_t created=0;
@@ -293,10 +301,11 @@ int grid_queries(uint32_t side,uint32_t probes,bool volume){
 
 }
 int main(int argc,char **argv){
-    uint32_t bodies=64,ticks=180,sensor_stride=0,ccd_stride=0,polygon_stride=0,sweep_probes=0,long_chain_segments=0,diagonal_side=0,volume_probes=0;bool profile=false,track_contacts=false,joints=false,compound=false,polygon_reorder=false,chain_floor=false,volume_bench=false;
+    uint32_t bodies=64,ticks=180,sensor_stride=0,ccd_stride=0,polygon_stride=0,sweep_probes=0,long_chain_segments=0,diagonal_side=0,volume_probes=0,substeps=0;bool profile=false,track_contacts=false,joints=false,compound=false,polygon_reorder=false,chain_floor=false,volume_bench=false;
     for(int i=1;i<argc;++i){
         if(!strcmp(argv[i],"--bodies")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&bodies)||!bodies)return 2;}
         else if(!strcmp(argv[i],"--ticks")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],1000,&ticks)||ticks<180)return 2;}
+        else if(!strcmp(argv[i],"--substeps")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],1000,&substeps)||!substeps)return 2;}
         else if(!strcmp(argv[i],"--sensor-stride")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&sensor_stride)||!sensor_stride)return 2;}
         else if(!strcmp(argv[i],"--polygon-stride")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&polygon_stride)||!polygon_stride)return 2;}
         else if(!strcmp(argv[i],"--volume-benchmark")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],316,&diagonal_side)||diagonal_side<2)return 2;volume_bench=true;}
@@ -312,6 +321,17 @@ int main(int argc,char **argv){
         else if(!strcmp(argv[i],"--chain-floor"))chain_floor=true;
         else if(!strcmp(argv[i],"--contact-events"))track_contacts=true;
         else if(!strcmp(argv[i],"--profile-solver"))profile=true;else return 2;
+    }
+    const auto capabilities=selected_backend().capabilities;
+    const bool native_substeps=capabilities&p::physics2d_substep_solver;
+    const bool native_contacts=capabilities&p::physics2d_contacts,native_sensors=capabilities&p::physics2d_sensors;
+    if(bool(substeps)!=native_substeps||(track_contacts&&!native_contacts)||(sensor_stride&&!native_sensors)||
+       (joints&&!(capabilities&p::physics2d_constraints))||(compound&&!(capabilities&p::physics2d_compound))||
+       (polygon_stride&&!(capabilities&p::physics2d_polygons))||
+       ((chain_floor||long_chain_segments)&&!(capabilities&p::physics2d_chains))||
+       (sweep_probes&&!(capabilities&p::physics2d_sweeps))||(volume_probes&&!(capabilities&p::physics2d_volume_queries))||
+       (ccd_stride&&!(capabilities&p::physics2d_ccd))){
+        fprintf(stderr,"Requested configuration or feature is not supported by the selected backend\n");return 2;
     }
     if(long_chain_segments||diagonal_side){const auto probes=volume_bench?volume_probes:sweep_probes;
         if(!probes||(volume_bench?sweep_probes:volume_probes)||(long_chain_segments&&diagonal_side)||joints||sensor_stride||ccd_stride||polygon_stride||track_contacts||compound||chain_floor)return 2;
@@ -351,7 +371,11 @@ int main(int argc,char **argv){
             config.chains={d.assets,type,rows,columns+1,rows*columns};
         }
         if(joints){config.max_constraints=bodies;config.max_constraint_anchor=2;config.max_constraint_length=2;config.max_constraint_angle=4;}
-        auto backend=p::box2d_backend();if(profile)backend.step=measured_step;
+        if(native_substeps){
+            config.velocity_iterations=config.position_iterations=0;config.native_substeps=substeps;
+            config.limits.max_angular_speed=40; // authored lane fixture, below native angular cap
+        }
+        auto backend=selected_backend();if(profile)backend.step=measured_step;
         d.physics=p::physics2d_create(d.ecs,scene,ids,config,backend);if(!d.physics)break;
         const p::RigidBody2D ground{p::Motion2D::static_body,0,.7f,0,0,0,1,1};
         const p::RigidBody2D ball{p::Motion2D::dynamic_body,2,.7f,0,.02f,.02f,1,1};
@@ -458,21 +482,33 @@ int main(int argc,char **argv){
         }
         failure="actual floor-contact manifold and all dynamic transforms";
         ContactCheck c{&d};
-        if(p::physics2d_visit_contacts(d.physics,contact,&c).status!=p::PhysicsStatus::ok||!c.valid||c.contacts!=expected_contacts){
+        if(native_contacts&&(p::physics2d_visit_contacts(d.physics,contact,&c).status!=p::PhysicsStatus::ok||!c.valid||c.contacts!=expected_contacts)){
             fprintf(stderr,"Contacts: %u/%u valid=%d\n",c.contacts,expected_contacts,int(c.valid));break;
         }
         ContactCheck overlaps{&d};
-        if(p::physics2d_visit_overlaps(d.physics,overlap,&overlaps).status!=p::PhysicsStatus::ok||
-           !overlaps.valid||overlaps.contacts!=sensors){
+        if(native_sensors&&(p::physics2d_visit_overlaps(d.physics,overlap,&overlaps).status!=p::PhysicsStatus::ok||
+           !overlaps.valid||overlaps.contacts!=sensors)){
             fprintf(stderr,"Overlaps: %u/%u valid=%d\n",overlaps.contacts,sensors,int(overlaps.valid));break;
         }
-        uint32_t checked=0;
+        uint32_t checked=0;float max_x_error=0,max_y_error=0,max_speed=0;
         for(uint32_t i=0;i<total;++i){
             const auto &x=d.expected[i];if(!x.body.generation)continue;
             const auto *t=static_cast<const s::GlobalTransform *>(e::ecs_get_const(d.ecs,x.body,scene.global));
             const auto *v=static_cast<const p::Velocity2D *>(e::ecs_get_const(d.ecs,x.body,ids.velocity2d));
-            if(!t||!v||x.contacts!=x.expected_contacts||x.overlaps!=uint32_t(x.sensor.generation!=0)||fabsf(t->matrix.values[12]-x.x)>.03f||fabsf(t->matrix.values[13]-x.y)>.03f||
+            if(!t||!v||(native_contacts&&x.contacts!=x.expected_contacts)||(native_sensors&&x.overlaps!=uint32_t(x.sensor.generation!=0))||fabsf(t->matrix.values[12]-x.x)>.03f||fabsf(t->matrix.values[13]-x.y)>.03f||
                t->matrix.values[14]!=x.z||fabsf(v->linear.x)>.03f||fabsf(v->linear.y)>.03f||fabsf(v->angular)>.03f)break;
+            if(!native_contacts){
+                // Support is verified with native surface rays, never a
+                // fabricated manifold/count. Start inside the sphere for the
+                // floor ray (native ray ignores initial overlaps).
+                p::PhysicsHit2D ball_hit{},floor_hit{};
+                if(p::physics2d_raycast(d.physics,{{x.x,x.y+2},{x.x,x.y},1,1},&ball_hit).status!=p::PhysicsStatus::ok||
+                   ball_hit.entity!=x.body||p::physics2d_raycast(d.physics,{{x.x,x.y},{x.x,x.y-1},1,1},&floor_hit).status!=p::PhysicsStatus::ok||
+                   floor_hit.entity!=x.floor||fabsf(floor_hit.position.y-(x.y-radius))>.03f)break;
+            }
+            max_x_error=fmaxf(max_x_error,fabsf(t->matrix.values[12]-x.x));
+            max_y_error=fmaxf(max_y_error,fabsf(t->matrix.values[13]-x.y));
+            max_speed=fmaxf(max_speed,hypotf(v->linear.x,v->linear.y));
             ++checked;
         }
         if(checked!=bodies){fprintf(stderr,"Verified bodies %u/%u\n",checked,bodies);break;}
@@ -491,8 +527,11 @@ int main(int argc,char **argv){
             sensors,overlaps.contacts,(unsigned long long)d.contact_events.begin,(unsigned long long)d.contact_events.persist,
             (unsigned long long)d.contact_events.end,(unsigned long long)d.overlap_events.begin,
             (unsigned long long)d.overlap_events.persist,(unsigned long long)d.overlap_events.end);
-        printf("Physics2D demo: dynamic=%u floors=%u ticks=%u floor_contacts=%u verified=%u core_bytes=%zu ECS_allocated_bytes=%zu fixed_step_p50_us=%.2f p95_us=%.2f\n",
+        if(native_contacts)printf("Physics2D demo: dynamic=%u floors=%u ticks=%u floor_contacts=%u verified=%u core_bytes=%zu ECS_allocated_bytes=%zu fixed_step_p50_us=%.2f p95_us=%.2f\n",
             bodies,rows,ticks,c.contacts,checked,stats.core_allocated_bytes,e::ecs_stats(d.ecs).allocated_bytes,percentile(d.samples,ticks,50),percentile(d.samples,ticks,95));
+        else printf("Physics2D substeps=%u: dynamic=%u floors=%u ticks=%u floor_contacts=unsupported supporting_rays=%u verified=%u core_bytes=%zu ECS_allocated_bytes=%zu fixed_step_p50_us=%.2f p95_us=%.2f max_us=%.2f max_x_error=%.6f max_y_error=%.6f max_speed=%.6f\n",
+            substeps,bodies,rows,ticks,checked,checked,stats.core_allocated_bytes,e::ecs_stats(d.ecs).allocated_bytes,
+            percentile(d.samples,ticks,50),percentile(d.samples,ticks,95),percentile(d.samples,ticks,100),double(max_x_error),double(max_y_error),double(max_speed));
         if(profile)printf("Profile: actual_backend_step_p50_us=%.2f adapter_p50_us=%.2f\n",percentile(d.solver,ticks,50),percentile(d.adapter,ticks,50));
         ok=true;
     }while(false);

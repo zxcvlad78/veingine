@@ -119,6 +119,28 @@
       }
     },
     {
+      "name": "physics2d-v3",
+      "inherits": "core",
+      "displayName": "CPU engine and explicit Box2D 3.1.1 backend",
+      "cacheVariables": {
+        "VEINGINE_PHYSICS": "ON",
+        "VEINGINE_PHYSICS_BULLET": "OFF",
+        "VEINGINE_PHYSICS_BOX2D": "OFF",
+        "VEINGINE_PHYSICS_BOX2D3": "ON"
+      }
+    },
+    {
+      "name": "physics2d-v3-san",
+      "inherits": "core-san",
+      "displayName": "CPU engine and explicit Box2D 3.1.1 backend ASan/UBSan",
+      "cacheVariables": {
+        "VEINGINE_PHYSICS": "ON",
+        "VEINGINE_PHYSICS_BULLET": "OFF",
+        "VEINGINE_PHYSICS_BOX2D": "OFF",
+        "VEINGINE_PHYSICS_BOX2D3": "ON"
+      }
+    },
+    {
       "name": "physics-jolt",
       "inherits": "core",
       "displayName": "CPU engine and independent Jolt 3D physics",
@@ -195,6 +217,16 @@
       "jobs": 1
     },
     {
+      "name": "physics2d-v3",
+      "configurePreset": "physics2d-v3",
+      "jobs": 1
+    },
+    {
+      "name": "physics2d-v3-san",
+      "configurePreset": "physics2d-v3-san",
+      "jobs": 1
+    },
+    {
       "name": "physics-jolt",
       "configurePreset": "physics-jolt",
       "jobs": 1
@@ -218,7 +250,7 @@
       },
       "filter": {
         "include": {
-          "name": "^(procedural_style|module_boundaries|dependency_graph_fixtures|veingine_warning_policy_test|veingine_(algorithm(_radix|_group)?|animation|atlas|atlas_source|rig_source|assets(_callback_failure|_pack|_pack_server|_catalog|_mesh_import|_mesh|_chain2d|_skinned_mesh|_texture|_pcm|_create_failure)?|console|ecs(_required)?|ecsdb(_snapshot|_native|_native_library|_native_query|_projection|_lua_query|_asset_reference|_managed)?|jobs|memory|level(_preview|_asset_reference)?|loop(_relative_clock)?|net(_replication)?|rpc(_tls)?|scene|schedule|schema(_asset|_bundle)?|script(_system|_native_budget)?|session(_tls|_replication)?|spatial|ui(_font_source|_tree|_choice|_combo|_virtual_list|_tooltip|_drag)?|pack_cli|sdk_consumer|physics(_contact|_sensor|_ccd|_sweep|_volume|_volume_differential|_constraint|_hull|_triangle|_compound|_ecsdb|_asset_sources|_jolt|_jolt_volume_differential|_jolt_sensor|_jolt_constraint|_jolt_hull|_jolt_triangle|_jolt_sphere_mesh|_jolt_compound|_jolt_ccd)?|physics2d(_ecsdb|_contact|_ccd|_constraint|_compound|_polygon|_chain|_sweep|_sweep_differential|_volume)?)_test)$"
+          "name": "^(procedural_style|module_boundaries|dependency_graph_fixtures|veingine_warning_policy_test|veingine_(algorithm(_radix|_group)?|animation|atlas|atlas_source|rig_source|assets(_callback_failure|_pack|_pack_server|_catalog|_mesh_import|_mesh|_chain2d|_skinned_mesh|_texture|_pcm|_create_failure)?|console|ecs(_required)?|ecsdb(_snapshot|_native|_native_library|_native_query|_projection|_lua_query|_asset_reference|_managed)?|jobs|memory|level(_preview|_asset_reference)?|loop(_relative_clock)?|net(_replication)?|rpc(_tls)?|scene|schedule|schema(_asset|_bundle)?|script(_system|_native_budget)?|session(_tls|_replication)?|spatial|ui(_font_source|_tree|_choice|_combo|_virtual_list|_tooltip|_drag)?|pack_cli|sdk_consumer|physics(_contact|_sensor|_ccd|_sweep|_volume|_volume_differential|_constraint|_hull|_triangle|_compound|_ecsdb|_asset_sources|_jolt|_jolt_volume_differential|_jolt_sensor|_jolt_constraint|_jolt_hull|_jolt_triangle|_jolt_sphere_mesh|_jolt_compound|_jolt_ccd|_body_index|_box2d3)?|physics2d(_ecsdb|_contact|_ccd|_constraint|_compound|_polygon|_chain|_sweep|_sweep_differential|_volume)?)_test)$"
         }
       }
     },
@@ -249,6 +281,16 @@
       "name": "physics2d-san",
       "inherits": "core-san",
       "configurePreset": "physics2d-san"
+    },
+    {
+      "name": "physics2d-v3",
+      "inherits": "core",
+      "configurePreset": "physics2d-v3"
+    },
+    {
+      "name": "physics2d-v3-san",
+      "inherits": "core-san",
+      "configurePreset": "physics2d-v3-san"
     },
     {
       "name": "physics-jolt",

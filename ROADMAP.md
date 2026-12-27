@@ -49,11 +49,15 @@
   Pinned Box2D3.1.1 single-worker continuous native feasibility fixture,
   100k real shapes and thin-floor CCD control verified. No legacy
   default/semantics change.
-- [ ] Optional independent Box2D3.1.1 backend: explicit dependency and
-  capability set, actual 2D physics/ECS ownership, query/contacts/sensors,
-  constraints/compound/polygon/chain/CCD semantics and differential tests.
-  Preserve 2.4.1 backend; do not claim v3 integration from native-only
-  probe. Shared explicit job budget, no competing implicit pool.
+- [x] Optional independent Box2D3.1.1 primitive backend: exact dependency,
+  explicit native-substeps ABI 9, ECS/native ownership, loads, rays,
+  static/dynamic continuous collision and native registry lifecycle.
+  Native 2.4.1 remains separately selectable, no competing implicit pool.
+  Actual 100k ECS fixed loop verified by transforms and native support rays.
+- [ ] Box2D3: native contacts and sensor final-pose semantics, constraints,
+  edges/compound/polygon/chain, sweeps/volumes and differential tests.
+  Validate shared job budget and active-world scale; no fabricated manifolds
+  or compatibility fallback. Stable60Hz is still unproven.
 - [ ] Jolt: расширять заявленные capabilities только реальными операциями
   (additional CCD source geometry/rotational semantics, positive outward hull margin).
   Public solid contacts/actual normal impulses are explicitly unsupported by

@@ -1,20 +1,20 @@
 # Physics 2D — actual optional Box2D backend
 
 The physics module has a separate planar rigid-body contract and an actual
-Box2D **2.4.x** backend. It is not a constrained Bullet 3D scene, a hand-written
-AABB collision substitute, or automatically enabled in Veinbash. The native
-dependency is independently selectable; default engine/game configuration
-remains unchanged. The versioned in-process `Backend2D` ABI 8 table permits a
-different real 2D solver. This version does not claim support for Box2D 3.x's
-different C API.
+Box2D **2.4.x** backend and an optional **3.1.1** primitive backend. Neither is
+a constrained Bullet 3D scene, a hand-written AABB collision substitute, or
+automatically enabled in Veinbash. Default engine/game configuration remains
+unchanged. The versioned in-process `Backend2D` ABI 9 table explicitly
+distinguishes legacy iterations from native substeps.
 
-**Backend status:** Box2D 2.4.x (Backend2D ABI 8) implements the
-independent planar solver. Bullet and [Jolt](physics-jolt.md) are separate optional 3D backends; neither
+**Backend status:** Box2D 2.4.x (Backend2D ABI 9) implements the
+independent planar solver with the full capability set described below. Box2D 3.1.1 supports a smaller [verified set](#optional-box2d-311-backend). Bullet and [Jolt](physics-jolt.md) are separate optional 3D backends; neither
 replaces this 2D implementation.
 
 ## Contents
 
 - [Build and run](#build-and-run)
+- [Optional Box2D 3.1.1 backend](#optional-box2d-311-backend)
 - [Data and authority](#data-and-authority)
   - [Lua/ECSDB authoring example](#luaecsdb-authoring-example)
 - [Actual multi-fixture compounds and edge geometry (ABI 4)](#actual-multi-fixture-compounds-and-edge-geometry-abi-4)
@@ -26,6 +26,52 @@ replaces this 2D implementation.
 - [Fixed-step implementation and queries](#fixed-step-implementation-and-queries)
   - [Pair lifecycle snapshots](#pair-lifecycle-snapshots)
 - [Native bounds and limitations](#native-bounds-and-limitations)
+
+## Optional Box2D 3.1.1 backend
+
+V249 adds an actual ECS backend, not a substitution for the legacy 2.4
+solver. The two native SDKs export the same CMake target / header names;
+select **one version per build**. CMake does not fetch either SDK.
+
+```sh
+cmake -S examples/physics2d -B out/physics2d-v3 -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DVEINGINE_PHYSICS_BOX2D=OFF \
+  -DVEINGINE_PHYSICS_BOX2D3=ON -Dbox2d_DIR=/path/to/box2d/lib/cmake/box2d
+cmake --build out/physics2d-v3 -j2
+ctest --test-dir out/physics2d-v3 --output-on-failure --no-tests=error
+./out/physics2d-v3/veingine_physics2d_demo --bodies 100000 --ticks 180 --substeps 4 --profile-solver
+```
+
+For the complete engine, additionally use `-DVEINGINE_PHYSICS=ON`.
+Installed SDK consumers resolve the exact native version automatically.
+Select `box2d3_backend()` from `veingine/physics/box2d3.hpp`.
+Set `PhysicsConfig2D::native_substeps` explicitly, with
+`velocity_iterations=position_iterations=0`. Legacy iterations are still
+required for the 2.4 backend, with native_substeps=0. ABI 9 bumps the
+in-process configuration contract; recompile clients/adapters using ABI 8.
+No ECS component, schema, asset or network wire format changes.
+
+Implemented capabilities: native box/circle static, kinematic and dynamic
+bodies; exact body mass/inertia, authored velocity, loads, ray queries,
+native continuous collision (static default and dynamic bullet opt-in).
+The solver runs on one caller worker, without a second worker pool. World
+creation/destruction synchronizes the process-wide native registry; distinct
+world owners can step independently. Native radians are represented as
+sine/cosine; no unwrapped-angle or identical numerical result promise.
+Bounds follow the pinned 3.1.1 native linear slop, default linear-speed cap,
+angular cap (pi/4 per fixed step) and coordinate operating limit; no global
+length-unit changes or silently mapped iteration counts. This adapter does
+not replace the SDK allocator or recovery policy for native allocation failures.
+Native 3.1.1 bullet behavior is not identical to 2.4, e.g. continuous impact
+can stop a body before the next discrete impulse solve.
+
+Sensor/solid manifolds, history, constraints, edges, compound, polygon,
+chains, native shape casts and volume queries are not yet exposed by this
+backend. Requested unsupported capabilities fail before native ECS body
+sync. The shared primitive demo verifies actual final transforms and native
+surface rays to each sphere and its floor, not fictitious contact counts.
+See [validation](validation.md) for measured results. Full game scale and
+stable 60Hz are not established.
 
 ## Build and run
 
@@ -209,7 +255,7 @@ counting-scatter/sorted child order, staged/active ownership, and scratch
 allocation. Validate each exact parent/root once per staged group (edge motion remains checked where needed), then reuse its existing hash bucket; no repeated string/parent lookup per sibling or extra per-body group data. The actual native compound
 capability is `physics2d_compound` (synchronous borrowed
 `BackendCompoundChild2D` descriptors); `physics2d_edges` is separate and
-required for edge shapes. ABI 3 introduced joints, ABI 4 introduced edges/compounds; ABI 5 introduced polygons, ABI 6 terrain chains, ABI 7 sweeps; the current ABI 8 table is version-checked.
+required for edge shapes. ABI 3 introduced joints, ABI 4 introduced edges/compounds; ABI 5 introduced polygons, ABI 6 terrain chains, ABI 7 sweeps; ABI 8 added volume queries; ABI 9 adds explicit native substeps to the config and is version-checked.
 Canonical child order and exact authored geometry comparison avoid root
 recreation when the sparse pool order changes. Real edit, removal or
 reparent retires existing native joints before body/fixture destruction,

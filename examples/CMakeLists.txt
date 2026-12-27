@@ -42,7 +42,7 @@ if(TARGET veingine::physics AND VEINGINE_PHYSICS_BULLET)
     add_subdirectory(physics)
 endif()
 
-if(TARGET veingine::physics AND VEINGINE_PHYSICS_BOX2D)
+if(TARGET veingine::physics AND (VEINGINE_PHYSICS_BOX2D OR VEINGINE_PHYSICS_BOX2D3))
     add_subdirectory(physics2d)
 endif()
 

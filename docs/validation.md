@@ -1752,3 +1752,57 @@ Temporary production and demo source instrumentation restored to byte-exact
 V247 hashes; only standalone probe sources and documentation added/changed.
 Restored Release root built with actual -Werror, CTest106/106 (26.07s).
 No new sanitizer claim for v3 SDK, no owner build/GPU/Windows/macOS/new push.
+
+## V249 — optional native Box2D 3.1.1 primitive ECS adapter
+
+The exact 3.1.1 package from V248 is selected by
+`VEINGINE_PHYSICS_BOX2D3=ON`, explicitly with `VEINGINE_PHYSICS_BOX2D=OFF`.
+Standalone configure tests reject wrong SDK versions and both-version configuration; relocated consumer tests pass.
+No default backend change or downloaded dependency in CMake. ABI9 adds
+explicit native substeps (both legacy iterations zero); v2 still requires
+legacy iterations and native_substeps zero. Native world registry activity is
+serialized only for create/destroy; native body slots and all ECS handles
+are qualified by the current world/generation. The 3.1.1 SDK world registry
+exhaustion and release/reuse, sixteen independent worlds on two owner
+threads, actual ray ties and mask checks are covered by the native fixture.
+
+Pinned sources: [world.c](https://github.com/erincatto/box2d/blob/8c661469c9507d3ad6fbd2fea3f1aa71669c2fe3/src/world.c),
+[body.c](https://github.com/erincatto/box2d/blob/8c661469c9507d3ad6fbd2fea3f1aa71669c2fe3/src/body.c),
+[constants.h](https://github.com/erincatto/box2d/blob/8c661469c9507d3ad6fbd2fea3f1aa71669c2fe3/src/constants.h).
+The native angular cap is pi/4 per fixed step, native default continuous
+collision remains enabled; native task callbacks left at default (one
+caller worker). Actual thin static wall stops at x=−.10010m; discrete
+dynamic-vs-dynamic x=.90000m, opt-in bullet x=−.07500m. No claim about
+identical v2/v3 momentum timing or intermediate manifold data. Native
+mass/inertia impulse, force/torque, wake on support edits, separate ECS
+authority, root stale/reuse, unsupported preflight, physical rotation and
+kinematic motion verified.
+
+Same independent lane author fixture as V248, actual engine scheduler,
+fixed loop and ECS hierarchy, no native contact/sensor history available.
+Three final Release runs with 100,000 circles +316 boxes, 180 ticks and
+four native substeps, one caller worker. Each run verifies all 100,000
+dynamic transforms and two actual rays per sphere (sphere surface and
+its supporting floor). Maximum lateral error0, vertical error.000244m,
+final speed0. No fabricated manifold or contact count.
+
+| Run | End-to-end (s) | Core tick p50 (ms) | p95 (ms) | max (ms) |
+|---|---:|---:|---:|---:|
+| 1 | 7.525 | 12.562 | 88.293 | 263.821 |
+| 2 | 7.026 | 12.043 | 115.247 | 272.219 |
+| 3 | 6.255 | 11.813 | 77.938 | 239.940 |
+
+Median p50 12.043ms, p95 88.293ms. Sleeping native solver median p50
+5.38us, adapter p50 11.313ms. Core allocated bytes17,254,944,
+ECS allocated bytes18,864,712, external native storage not included.
+Unlike V248, contact history is not available in this adapter; no fair
+cross-major speed ratio or total-memory reduction claim. V3 still has
+long active ticks; not stable60Hz or a 100k-game benchmark.
+
+Cloud Linux only: full final Release -Werror root73/73 with actual TLS,
+including SDK relocation, and full ASan/UBSan root73/73 with separately
+instrumented official Box2D3.1.1 Debug SDK (no native profile/AVX2/heavy
+validation). Standalone v3 demos3/3 Release and3/3 ASan/UBSan; 2.4/Bullet/Jolt Release
+root103/103, standalone legacy demos21/21, final installed legacy SDK
+retest1/1. ASan leak detection disabled. New versioned source only;
+no owner PC runtime/build/GPU, new push, Windows/macOS or game FPS claim.

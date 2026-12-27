@@ -12,7 +12,7 @@ and public multiplayer are still work in progress.
 ## Quick start
 
 Requirements: CMake 3.25+, Ninja, C++20 compiler, pkg-config, LuaJIT, FreeType,
-OpenSSL for TLS, SDL3/OpenGL/GLEW for the client. Optional Bullet, [Jolt](docs/physics-jolt.md) and Box2D 2.4.x development libraries for physics.
+OpenSSL for TLS, SDL3/OpenGL/GLEW for the client. Optional Bullet, [Jolt](docs/physics-jolt.md) and [Box2D 2.4.x or optional 3.1.1](docs/physics2d.md) development libraries for physics.
 
 Run from the repository root:
 

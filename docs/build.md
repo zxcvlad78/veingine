@@ -30,7 +30,9 @@ implementation; Windows/macOS support is not yet a verified release.
 | physics | physics | physics | CPU + Bullet (Box2D if enabled) |
 | physics-san | physics-san | physics-san | instrumented physics |
 | physics2d | physics2d | physics2d | independent Box2D, no Bullet |
-| physics2d-san | physics2d-san | physics2d-san | instrumented Box2D |
+| physics2d-san | physics2d-san | physics2d-san | instrumented Box2D 2.4 |
+| physics2d-v3 | physics2d-v3 | physics2d-v3 | exact Box2D 3.1.1 primitive backend |
+| physics2d-v3-san | physics2d-v3-san | physics2d-v3-san | instrumented Box2D 3.1.1 adapter (use instrumented package) |
 | physics-jolt | physics-jolt | physics-jolt | independent Jolt, no Bullet/Box2D |
 | physics-jolt-san | physics-jolt-san | physics-jolt-san | instrumented Jolt adapter (use instrumented package) |
 | dev | dev / veinbash | explicit CTest selection | client, tools, examples, editor |
@@ -46,6 +48,11 @@ cmake --preset physics -DVEINGINE_PHYSICS_BOX2D=ON
 cmake --build --preset physics
 ctest --preset physics -N
 ctest --preset physics
+
+cmake --preset physics2d-v3 -Dbox2d_DIR=/path/to/box2d/lib/cmake/box2d
+cmake --build --preset physics2d-v3
+ctest --preset physics2d-v3 -N
+ctest --preset physics2d-v3
 ```
 
 Before running on the owner PC, inspect the exact selected test names,

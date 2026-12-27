@@ -168,7 +168,9 @@ void capacity_and_fault(){
 void optional_capabilities(){
     auto f=fixture();auto cfg=config2(1);cfg.gravity={};
     const auto actor=spawn2(f,body(p::Motion2D::dynamic_body),circle(.4f),{0,0});
-    auto native=p::box2d_backend();auto bad=native;--bad.version;
+    auto native=p::box2d_backend();auto wrong_solver=cfg;wrong_solver.native_substeps=4;
+    check(!p::physics2d_create(f.ecs,f.scene,f.ids,wrong_solver,native),"legacy solver rejects native substeps");
+    auto bad=native;--bad.version;
     check(!p::physics2d_create(f.ecs,f.scene,f.ids,cfg,bad),"reject incompatible native backend ABI");
     native.capabilities=0;native.raycast=nullptr;native.contacts=nullptr;native.apply_load=nullptr;native.overlaps=nullptr;native.configure_ccd=nullptr;native.add_constraint=nullptr;native.remove_constraint=nullptr;native.add_compound=nullptr;native.add_polygon=nullptr;native.add_chain=nullptr;native.sweep=nullptr;native.query_overlap=nullptr;
     auto *w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,native);check(w,"actual native solver without optional callbacks");steps2(w,1);
