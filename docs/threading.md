@@ -36,6 +36,16 @@ are migrated separately; this is not a full Windows engine port.
   Jobs first locks and join retry remain explicitly recoverable; consuming
   AssetServer teardown must not free live-worker resources on failed join.
 
+- [`atomic.hpp`](../modules/threading/include/veingine/threading/atomic.hpp)
+  provides naturally aligned mutable uint64_t relaxed load/strong CAS,
+  with the same expected-value update on failure. POSIX requires native
+  lock-free 64-bit atomics; Windows uses InterlockedCompareExchange64
+  (stronger than relaxed, including the load's same-value CAS). No heap,
+  mutex, or flag added to storage. Initialize before sharing; use only
+  atomic operations concurrently. Not a publication barrier for unrelated
+  data. This first narrow API serves monotonic identity allocation; other
+  widths, acquire/release and reference count lifetimes remain separate.
+
 Windows uses CRT [`_beginthreadex`](https://learn.microsoft.com/cpp/c-runtime-library/reference/beginthread-beginthreadex)
 so thread return performs CRT cleanup; the owner explicitly waits and
 closes the native handle. Windows can reuse a finished thread ID before a

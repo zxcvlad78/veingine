@@ -1,3 +1,4 @@
+#include "veingine/algorithm/identity.hpp"
 #include "veingine/session/server.hpp"
 #include "veingine/session/client.hpp"
 #include <arpa/inet.h>
@@ -9,15 +10,6 @@ namespace veingine::session {
 static veingine::net::NetResult result(veingine::net::NetStatus status, size_t bytes = 0, int error = 0) { return {status, bytes, error}; }
 // Transport identities never repeat, including across independent servers and reopens.
 static uint64_t last_generation;
-static uint64_t allocate_generation() {
-    uint64_t id = __atomic_load_n(&last_generation, __ATOMIC_RELAXED);
-    while (id != UINT64_MAX) {
-        if (__atomic_compare_exchange_n(&last_generation, &id, id + 1, false,
-                                        __ATOMIC_RELAXED, __ATOMIC_RELAXED))
-            return id + 1;
-    }
-    return 0;
-}
 static constexpr uint16_t control_channel = 0;
 enum : uint16_t { control_hello = 1, control_welcome, control_reject, control_disconnect };
 
@@ -339,7 +331,7 @@ veingine::net::NetResult net_server_poll(NetServer *server, uint64_t now, NetSes
                 else accept_error = r;
                 break;
             }
-            const uint64_t generation = allocate_generation();
+            const uint64_t generation = algorithm::next_identity(last_generation);
             if (!generation) {
                 veingine::net::net_peer_close(&session->peer);
                 accept_error = result(veingine::net::net_system_error, 0, EOVERFLOW);
@@ -457,7 +449,7 @@ veingine::net::NetResult net_client_open(NetClient *client, const veingine::net:
         veingine::net::net_close(&socket);
         return r;
     }
-    const uint64_t generation = allocate_generation();
+    const uint64_t generation = algorithm::next_identity(last_generation);
     if (!generation) {
         veingine::net::net_peer_close(&client->session.peer);
         return result(veingine::net::net_system_error, 0, EOVERFLOW);

@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V239 — shared script/session thread identity (27.12.2026). Ранее записанные
+Текущий проверенный срез: V240 — shared native identity atomics (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -29,6 +29,33 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V240: shared native identity atomics
+
+- Shared threading 64-bit relaxed load and strong CAS (Windows native
+  Interlocked stronger ordering), naturally aligned lock-free storage.
+  Existing algorithm::next_identity now uses these operations. Removed five
+  duplicate allocation loops (assets, audio, level, session, Veinbash map);
+  independent owning counters and non-wrapping exhaustion preserved.
+- Dedicated identity test: actual worker+caller100k unique contiguous IDs,
+  final1000 IDs under contention, permanent exhaustion and high-bit CAS.
+  Standalone Linux4/4 (.08s); root Linux Werror70/70 (12.17s), installed
+  SDK also runs the same identity test. MinGW x64 cross-built all4 real
+  PE executables; identity imports only Kernel32/msvcrt, not native runtime.
+- Root ASan/UBSan70/70 (17.37s), identity TSan1/1 (.04s), standalone
+  AssetServer12/12 (.19s). Actual optimized Linux caller .text byte-exact
+  versus V239 (SHA978972c7d55d01005609ed2455033c21110e94fd825f273e54aa0eacbfa199c9).
+  No extra per-counter storage or Linux instruction overhead claimed beyond
+  the measured function; Windows load deliberately stronger.
+- Standalone game54/54 (4.08s), focused ASan5/5 (1.39s), both actual100k
+  Release/ASan exact. Dense active45.917/134.052ms, not stable20Hz.
+  Actual audio3/3 (1.04s) and SDL/Mesa GL renderer2/2 (1.63s), dedicated
+  60 ticks/2405 entities/dropped0,196 pack verified. Packed client9 timber
+  /27.7s,9 events/99 particles,756/25 draws,121 starts min559.018ms
+  cap60, inspected1280×800 frame94/1024000 RGB pixels different vs V239.
+- Next: other atomics/refcount/publication, filesystem/network port and
+  managed/tool ownership; native Windows/macOS runtime remains separate.
+  No owner build/GPU/push/binaries.
 
 ### 27 декабря — V239: shared script/session thread identity
 

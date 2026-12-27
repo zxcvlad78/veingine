@@ -1,3 +1,4 @@
+#include "veingine/algorithm/identity.hpp"
 #include "simulation/world/map_detail.hpp"
 #include <float.h>
 #include <math.h>
@@ -7,14 +8,6 @@
 namespace veingine::examples::veinbash {
 namespace {
 uint64_t next_identity;
-uint64_t identity() {
-    uint64_t current = __atomic_load_n(&next_identity, __ATOMIC_RELAXED);
-    while (current != UINT64_MAX)
-        if (__atomic_compare_exchange_n(&next_identity, &current, current + 1, false, __ATOMIC_RELAXED,
-                                        __ATOMIC_RELAXED))
-            return current + 1;
-    return 0;
-}
 using CellRect=TerrainCellRect;
 bool bounds_rectangle(uint32_t columns,uint32_t rows,float size,double left,double bottom,double right,double top,CellRect *out){
     CellRect rect{};
@@ -407,7 +400,7 @@ TerrainMap *map_create(const TerrainDefinition &def, size_t max_bytes) {
     auto *map = static_cast<TerrainMap *>(malloc(bytes));
     if (!map)
         return nullptr;
-    *map = {def.columns, def.rows, count, 0, def.cell_size, identity(), 1,1, nullptr, nullptr, nullptr,
+    *map = {def.columns, def.rows, count, 0, def.cell_size, algorithm::next_identity(next_identity), 1,1, nullptr, nullptr, nullptr,
             def.max_gradient, vertices,def.water_enabled,def.water_level,nullptr};
     if (!map->identity) {
         free(map);

@@ -1307,3 +1307,45 @@ dropped0 (transport disabled),196 packed assets verified. Packed client
 minimum574.232ms cap60, normal exit. Inspected1280×800 frame differed in
 48/1024000 RGB pixels versus V238 (no intentional visual change).
 No owner build, GPU, binary, push or leak-free assertion.
+
+
+## V240 — common non-wrapping identity and native atomic operations
+
+One common `algorithm::next_identity` now serves eight callers with
+independent per-domain counters: five duplicated loops in AssetServer,
+AudioMixer, level Document, Session and Veinbash map removed. Existing Lua
+VM, native ECSDB session and Lua query-binding callers unchanged in
+behavior. Nonzero monotonic identity and permanent exhaustion preserved.
+The new shared native 64-bit load/strong CAS works on naturally aligned
+mutable storage: Linux compiler atomics unchanged in relaxed semantics,
+Windows InterlockedCompareExchange64 is stronger (load is same-value CAS).
+No additional allocation/field. This is not a generic reference-count or
+publication API; other atomics remain for separate migrations.
+
+Dedicated identity test with one real worker + caller: exactly 100,000
+unique contiguous IDs, then 1,000 final available IDs out of 4,000 attempts
+at exhaustion, no wrap/reuse; CAS failure updates expected and high-bit
+values preserved. Linux independent algorithm4/4 (.08s); root Werror70/70
+(12.17s), ASan/UBSan70/70 (17.37s), standalone assets12/12 (.19s), identity
+TSan1/1 (.04s). The installed/relocated SDK runs the same native identity
+test against its public headers and normal link dependencies. Actual
+MinGW x64 cross-built all four algorithm test PE executables Werror,
+identity imports only Kernel32/msvcrt. No native Windows/macOS run.
+Native CI matrix includes algorithm, not executed before next push.
+
+Actual GCC -O3 x64 wrapper around old vs new identity allocation (same
+driver and compile flags): extracted .text byte-identical,
+SHA978972c7d55d01005609ed2455033c21110e94fd825f273e54aa0eacbfa199c9.
+No broad speedup claim or Windows runtime measurement.
+
+Standalone game54/54 (4.08s), focused ASan5/5 (1.39s), actual100k
+simple/dense Release+ASan exact moved1986024/1905792, fog/movement hashes
+f3a44f497f6312e8/8445c45a9c9a042c and b87acbab1d0aadb6/8bcbb2879a4797a7,
+stock0+3+0=3, health81,20 gather and20 combat ticks, exact tracked bytes.
+Dense active p50/p95 45.917/134.052ms (not stable20Hz).
+Actual audio mixer/system/client3/3 (1.04s); SDL/Mesa GL renderer2/2
+(1.63s), dedicated60 ticks/2405 entities/dropped0 (transport disabled),
+196 packed assets verified. Packed client9 timber/27.7s,9 extraction
+events/99 particles,756/25 draws,121 starts min559.018ms cap60, normal
+exit. Inspected1280×800 frame94/1024000 RGB pixels different versus V239.
+No owner build, GPU, binary, push or LSan claim.

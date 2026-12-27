@@ -172,6 +172,10 @@
   tests; independent CMake builds/installed SDK plus MinGW COFF compile.
   Managed process mutex, other tool workers, atomics and native Windows/
   macOS linkage/runtime remain.
+- [x] Shared native lock-free 64-bit identity atomics, no repeated
+  monotonically allocated owner-ID loops; concurrent exhaustion, actual
+  MinGW PE, Linux SDK and sanitizer checks. Other atomic widths/orderings
+  and reference-count/publication semantics remain.
 - [ ] Versioned public release docs, dependency graph/header checks, CI,
   Windows/macOS actual build/runtime,
   fuzzing, TSan/LSan where supported and reproducible performance checks.

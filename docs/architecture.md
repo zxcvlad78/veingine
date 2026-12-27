@@ -56,25 +56,26 @@ external dependencies are described in [build](build.md).
 
 | Module | Direct engine dependencies |
 |---|---|
-| algorithm, memory, threading, loop, spatial, platform | none |
-| assets, jobs | threading |
+| memory, threading, loop, spatial, platform | none |
+| algorithm, jobs | threading |
+| assets | threading, algorithm |
 | ecs | memory |
 | schema | ecs, assets, memory |
 | animation | assets, ecs, schema |
 | schedule | ecs, jobs, loop |
 | scene | ecs, schema |
-| level | scene, schema, assets, memory |
+| level | scene, schema, assets, memory, algorithm |
 | physics | scene, assets, algorithm |
-| script | schedule, assets, algorithm |
-| ecsdb | schema, script, algorithm, memory |
+| script | schedule, assets, algorithm, threading |
+| ecsdb | schema, script, algorithm, memory, threading |
 | console | schema, script, memory |
 | net | ecs, schema, algorithm, memory |
-| session | net |
+| session | net, algorithm |
 | rpc | session, schema, memory |
 | ui | ecs |
 | graphics | assets |
 | renderer2d, renderer3d | graphics, scene, animation, algorithm |
-| audio | scene, assets |
+| audio | scene, assets, algorithm |
 | ui_gl | ui, graphics |
 
 Root CMake composes targets; it checks the real dependency graph and compiles

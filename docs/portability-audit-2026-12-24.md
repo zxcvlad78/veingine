@@ -48,6 +48,12 @@ V239: native LuaJIT VM and ECSDB session identity migrated to shared
 ThreadId, actual independent Linux tests plus MinGW COFF compilation. The optional managed host process mutex, tools worker
 lifecycle, portable atomics and native build/runtime verification remain.
 
+V240 begins portable atomics: lock-free aligned uint64_t relaxed load/strong
+CAS, native Windows Interlocked with documented stronger ordering, common
+non-wrapping process-local ID allocator. Assets/audio/level/session/map
+share the allocator with separate owner counters. Other widths, reference
+counts and acquire/release publication are not automatically equivalent.
+
 ## Ordered changes
 
 1. **Clock (`modules/loop`)**: existing `loop_monotonic_now` and `loop_sleep_until` API, `src/clock_posix.cpp`, `CMakeLists.txt`, `include/veingine/loop/clock.hpp`, `tests/loop_test.cpp`. Keep integer nanoseconds, overflow checking, elapsed deadlines and no cumulative drift. Windows QPC and waitable timer/recheck; test conversion arithmetic on Linux, and actual deadline/interrupt behavior on respective platforms. Preserve native POSIX absolute clock_nanosleep and relative fallback used by macOS, with tests. No SDL dependency on the dedicated server.

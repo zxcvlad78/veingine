@@ -27,6 +27,7 @@ foreach(file IN LISTS package_files)
 endforeach()
 file(COPY "${source}/tests/sdk_consumer/" DESTINATION "${work}/consumer")
 file(COPY "${source}/modules/ecsdb/tests/database_test.cpp"
+    "${source}/modules/algorithm/tests/identity_test.cpp"
     "${source}/modules/threading/tests/threading_test.cpp" "${source}/modules/jobs/tests/jobs_test.cpp"
     "${source}/modules/ui/tests/ui_test.cpp" "${source}/modules/ui/tests/clipboard_fixture.hpp"
     DESTINATION "${work}/consumer")

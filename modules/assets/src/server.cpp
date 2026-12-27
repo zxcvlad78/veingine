@@ -1,3 +1,4 @@
+#include "veingine/algorithm/identity.hpp"
 #include "veingine/assets/read_pass.hpp"
 #include "internal.hpp"
 #include <errno.h>
@@ -15,14 +16,6 @@ bool owner(const AssetServer *s) {
 namespace {
 using detail::none;
 static uint64_t next_owner;
-uint64_t allocate_owner() {
-    uint64_t id = __atomic_load_n(&next_owner, __ATOMIC_RELAXED);
-    while (id != UINT64_MAX) {
-        if (__atomic_compare_exchange_n(&next_owner, &id, id + 1, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
-            return id + 1;
-    }
-    return 0;
-}
 bool account(size_t &n, size_t count, size_t item) {
     if (count > (SIZE_MAX - n) / item)
         return false;
@@ -384,7 +377,7 @@ AssetServer *asset_server_create(const AssetConfig &cfg) {
     s->config = cfg;
     s->ready_revision = 1;
     s->config.root = nullptr;
-    s->owner = allocate_owner();
+    s->owner = algorithm::next_identity(next_owner);
     s->owner_thread = threading::current_thread();
     s->root_fd = -1;
     s->hash_capacity = hash_capacity;

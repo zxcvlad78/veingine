@@ -1,3 +1,4 @@
+#include "veingine/algorithm/identity.hpp"
 #include "document_detail.hpp"
 #include "veingine/memory/aligned.hpp"
 #include "veingine/ecs/component.hpp"
@@ -312,14 +313,7 @@ static bool remove(State &s, ObjectId id) {
 using namespace detail;
 // A recycled allocation/world pointer must never validate an earlier preview.
 static uint64_t next_document_identity;
-uint64_t detail::allocate_document_identity() {
-    uint64_t id = __atomic_load_n(&next_document_identity, __ATOMIC_RELAXED);
-    while (id != UINT64_MAX)
-        if (__atomic_compare_exchange_n(&next_document_identity, &id, id + 1, false, __ATOMIC_RELAXED,
-                                        __ATOMIC_RELAXED))
-            return id + 1;
-    return 0;
-}
+uint64_t detail::allocate_document_identity() { return algorithm::next_identity(next_document_identity); }
 
 uint32_t document_authored_archetype_capacity(uint32_t capacity, const veingine::schema::Schema *custom,
                                               uint32_t count) {

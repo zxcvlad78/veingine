@@ -1,3 +1,4 @@
+#include "veingine/algorithm/identity.hpp"
 #include "veingine/assets/pcm.hpp"
 #include "veingine/audio/clip.hpp"
 #include "veingine/audio/device.hpp"
@@ -70,21 +71,13 @@ static uint32_t next_generation(uint32_t generation) {
 }
 
 static uint64_t next_mixer_id;
-static uint64_t allocate_mixer_id() {
-    uint64_t id = __atomic_load_n(&next_mixer_id, __ATOMIC_RELAXED);
-    while (id != UINT64_MAX)
-        if (__atomic_compare_exchange_n(&next_mixer_id, &id, id + 1, false, __ATOMIC_RELAXED,
-                                        __ATOMIC_RELAXED))
-            return id + 1;
-    return 0;
-}
 AudioMixer *audio_create(const AudioConfig &config) {
     if (!config_valid(config))
         return nullptr;
     auto *m = static_cast<AudioMixer *>(calloc(1, sizeof(AudioMixer)));
     if (!m)
         return nullptr;
-    m->id = allocate_mixer_id();
+    m->id = algorithm::next_identity(next_mixer_id);
     if (!m->id) {
         free(m);
         return nullptr;
