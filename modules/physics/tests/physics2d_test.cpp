@@ -43,6 +43,39 @@ void real_geometry_and_wake(){
     printf("Box2D actual support y=%.5f contact manifold points=%u native normal_y=%.5f\n",double(t.translation.y),touch.count,double(touch.normal_y));
     p::physics2d_destroy(w);e::ecs_destroy(f.ecs);
 }
+void adaptive_body_index2(){
+    constexpr uint32_t body_capacity=5,dense_capacity=9,sparse_capacity=128,old_hash_capacity=16;
+    size_t bytes[2]{};const uint32_t capacities[]{dense_capacity,sparse_capacity};
+    for(uint32_t i=0;i<2;++i){
+        auto f=fixture(capacities[i]);auto cfg=config2(body_capacity);cfg.gravity={};cfg.max_query_hits=body_capacity;
+        const auto first=spawn2(f,body(p::Motion2D::static_body),circle(.4f),{0,0});
+        const auto middle=spawn2(f,body(p::Motion2D::static_body),circle(.4f),{2,0});
+        for(uint32_t n=3;n<capacities[i];++n){e::EcsEntity dummy{};check(e::ecs_spawn(f.ecs,{},&dummy)==e::ECS_OK,"fill ECS to final index");}
+        const auto high=spawn2(f,body(p::Motion2D::static_body),circle(.4f),{4,0});
+        check(high.index==capacities[i]-1,"actual final ECS index");
+        auto *w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,p::box2d_backend());check(w,"actual adaptive 2D index world");
+        bytes[i]=p::physics2d_stats(w).core_allocated_bytes;steps2(w,1);
+        p::OverlapQuery2D query{circle(.1f),{{4,0},0},1,1};
+        p::PhysicsVolumeHit2D hit[2]{};uint32_t count=77;
+        check(p::physics2d_query_overlap(w,query,hit,2,&count,high).status==p::PhysicsStatus::ok&&!count,"native last-index ignore");
+        check(e::ecs_despawn(f.ecs,first)==e::ECS_OK,"remove first native slot");steps2(w,1);
+        check(p::physics2d_stats(w).bodies==2&&ray2(w,{2,3},{2,-3}).entity==middle&&
+              ray2(w,{4,3},{4,-3}).entity==high,"last dense slot survives removal and swap");
+        check(e::ecs_despawn(f.ecs,high)==e::ECS_OK,"despawn high index");
+        const auto reused=spawn2(f,body(p::Motion2D::static_body),circle(.4f),{4,0});
+        check(reused.index==high.index&&reused.generation!=high.generation,"recycle last ECS index");
+        count=77;check(p::physics2d_query_overlap(w,query,hit,2,&count,reused).status==p::PhysicsStatus::stale&&count==77,
+                       "new generation not yet in native index");
+        steps2(w,1);
+        check(p::physics2d_query_overlap(w,query,hit,2,&count).status==p::PhysicsStatus::ok&&count==1&&hit[0].entity==reused&&
+              p::physics2d_query_overlap(w,query,hit,2,&count,reused).status==p::PhysicsStatus::ok&&!count&&
+              p::physics2d_stats(w).bodies==2&&p::physics2d_stats(w).core_allocated_bytes==bytes[i],
+              "exact replacement generation and stable core allocation");
+        p::physics2d_destroy(w);e::ecs_destroy(f.ecs);
+    }
+    check(bytes[1]-bytes[0]==(old_hash_capacity-dense_capacity)*sizeof(uint32_t),"2D direct index allocates only exact ECS capacity");
+    printf("2D adaptive body index: dense=%zu sparse=%zu exact saved=%zu bytes PASS\n",bytes[0],bytes[1],bytes[1]-bytes[0]);
+}
 void loads_kinematic_and_atomic(){
     auto f=fixture();auto cfg=config2(4);cfg.gravity={};
     const auto rotor=spawn2(f,body(p::Motion2D::dynamic_body),circle(.5f),{0,0},33);
@@ -182,4 +215,4 @@ void authority_and_bounds(){
     p::physics2d_destroy(w);e::ecs_destroy(f.ecs);
 }
 }
-int main(){real_geometry_and_wake();loads_kinematic_and_atomic();native_rotation_and_kinematic_contact();capacity_and_fault();optional_capabilities();authority_and_bounds();puts("Physics2D native tests PASS");}
+int main(){adaptive_body_index2();real_geometry_and_wake();loads_kinematic_and_atomic();native_rotation_and_kinematic_contact();capacity_and_fault();optional_capabilities();authority_and_bounds();puts("Physics2D native tests PASS");}

@@ -39,6 +39,11 @@
   exact unit-quaternion fast path, no additional body memory. Actual 100k
   sleeping-grid median overhead reduced; exact per-tick state digests and
   active 10k CCD benchmark. Active tick target and p95 remain open.
+- [x] Shared 2D/3D physical slot index: direct exact ECS capacity when no
+  larger than original hash; sparse fallback and exact generations.
+  One million mixed operations, 7.7m oracle lookups, 12 actual 100k
+  comparisons show core memory reduction; native lifecycle and full
+  regressions. Large 2D end-to-end cold/teardown phase profiling remains.
 - [ ] Jolt: расширять заявленные capabilities только реальными операциями
   (additional CCD source geometry/rotational semantics, positive outward hull margin).
   Public solid contacts/actual normal impulses are explicitly unsupported by

@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V246 — measured 3D physics adapter hot path and coherent Jolt reads (27.12.2026). Ранее записанные
+Текущий проверенный срез: V247 — adaptive physical body index for compact and sparse ECS worlds (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -29,6 +29,42 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V247: adaptive physical body index
+
+- Shared native 2D/3D body index chooses direct entity-index storage only
+  when exact ECS capacity is no larger than the original bounded hash map.
+  Larger sparse ECS domains retain the original hash/backshift; generational
+  equality, dense swap/free-list and stable per-world allocation retained.
+  No API/ABI change, no added per-body bytes. Actual C++ x64 layouts:
+  3D world648/slot124/row96B, 2D world592/slot92/row72B unchanged.
+- Actual Bullet/Box2D tests with entity capacities 9 and128, same body
+  capacity5, highest actual index, removal/swap, reused generation,
+  stale ignore before sync and exact native overlap after sync pass.
+  Exact core allocated-byte reduction28 in compact domain; sparse storage
+  stays the original 16 entries. New independent shared slot index
+  test: 1,000,000 operations and 7,714,024 exact oracle comparisons
+  across both dimensions, compact/equal/sparse configurations; pass.
+  Standalone physics with all three native backends disabled: actual
+  -Werror index test1/1; executable runtime dependency libc only.
+- Real 100k Jolt first paired run: core24,249,673→23,601,101B
+  (-648,572 bytes exactly), final y=.38 and zero lateral drift.
+  Actual 100k Box2D plus316 lane floors (180 ticks, contact history):
+  core22,550,888→21,903,576B, exactly647,312 bytes saved. All100,000
+  bodies and contacts verified, Begin100,000/Persist13,700,000/End0
+  identical. Three alternating Jolt pairs: median total p50
+  17.794→14.085ms, adapter/consumer 15.194→12.686ms, p95
+  190.727→168.312ms; ranges overlap (final p95 up to211.460ms).
+  Native solver median .01129→.01042ms. Three alternating Box2D
+  pairs: total p50 46.384→40.310ms, adapter 22.592→22.198ms,
+  p95 183.465→166.540ms; native solver 20.603→17.747ms changes
+  too, so no attribution of total timing to the index. All six
+  runs per dimension retain exact memory/fixture outcomes.
+  Actual release -Werror index/native tests3/3, demos/registration
+  59/59 (7.38s), full root106/106 (26.52s). ASan/UBSan index/native
+  3/3, demos/registration59/59 (100.20s), root106/106 (52.37s).
+  No LSan, owner GPU/build, native Windows/macOS or stable 60Hz/game FPS
+  assertion.
 
 ### 27 декабря — V246: measured native 3D adapter hot path
 

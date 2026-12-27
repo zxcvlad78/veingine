@@ -25,8 +25,8 @@ struct Fixture {
     s::SceneComponents scene{};
     p::PhysicsComponents ids{};
 };
-inline Fixture fixture(){
-    Fixture f{};f.ecs=e::ecs_create({128,32,32});
+inline Fixture fixture(uint32_t entities=128){
+    Fixture f{};f.ecs=e::ecs_create({entities,32,32});
     check(f.ecs&&s::scene_register(f.ecs,&f.scene)==e::ECS_OK&&p::physics_register(f.ecs,f.scene,&f.ids)==e::ECS_OK,"module registration");
     return f;
 }

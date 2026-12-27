@@ -134,8 +134,14 @@ contract, not yet a dynamic C# or C ABI plugin loader.
    recoverable (its own allocators/aborts are outside our control).
 4. Destroy the physics world before its ECS world. Despawn / body removal
    releases the exact backend slot on the next fixed tick. Generational
-   handles and bounded hash indexing avoid stale slot reuse or scanning all
-   nonphysics entities. Spatial caches and native slot IDs are not save data.
+   handles and a bounded adaptive slot index avoid stale slot reuse or scanning
+   all nonphysics entities. At world creation the direct entity-index array
+   is used only if its exact ECS capacity is no greater than the original
+   power-of-two hash capacity (two entries per body, rounded up). Otherwise
+   the existing sparse hash and backward-shift removal remain. Both paths
+   check the whole generational entity and support the same active-slot
+   swap/free-list. The direct path never increases allocated index bytes;
+   no runtime growth or second map. Spatial caches and native slots are not save data.
    No allocations in the core hot-step path; Bullet owns its internal
    allocations, including new bodies/shapes and solver structures.
    The example reports requested *core* workspace, not Bullet RSS.

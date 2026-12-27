@@ -64,7 +64,7 @@ struct PhysicsWorld2D {
     uint32_t *active{},*map{};
     uint32_t map_size{},count{},free_head{},sensors{},ccd_bodies{};
     size_t bytes{};
-    bool faulted{},busy{};
+    bool faulted{},busy{},direct_map{};
 };
 namespace detail {
 inline bool valid_slot2(const PhysicsWorld2D &w,uint32_t slot){return slot<w.config.max_bodies&&w.slots[slot].entity.generation!=0;}

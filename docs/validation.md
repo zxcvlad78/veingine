@@ -1637,3 +1637,69 @@ and ASan/UBSan105/105 (47.79s); actual 58 physics demos and registration
 separately instrumented SDK, Bullet3.24, Box2D2.4.1 and actual CLR
 in the aggregate; leak detection disabled. No game code changed, no
 owner build/GPU, native Windows/macOS or push.
+
+## V247 — adaptive physical body index
+
+The shared 2D/3D body index chooses direct entity-index storage when the
+ECS entity capacity fits within the existing bounded hash table, otherwise
+retains the original hash/backshift. Direct lookup bounds the index and
+still requires the exact entity generation; dense slot removal/swap and
+free-list reuse retain the same invariants. No second map, per-body allocation
+or public ABI change. Actual x64 size probe: 3D world648/slot124/row96B,
+2D world592/slot92/row72B before and after. Actual Bullet/Box2D tests with
+the same body capacity5 and compact ECS9 vs sparse128 validate the final
+valid index, removal/swap, generation reuse and stale ignore before native
+sync followed by the exact overlap. Core bytes 1864 vs1892 (3D), 1528
+vs1556 (2D), exactly28B difference, with the original 16 hash entries
+retained for the sparse world.
+
+Three alternating real Release pairs per dimension, 180 ticks each.
+Jolt100,001 body sphere/triangle-floor grid, identical 131,072 triangles,
+solver budget400k pairs/400k contacts/131072 KiB scratch:
+
+| Metric | Baseline median (ms) | Adaptive median (ms) |
+| --- | ---: | ---: |
+| Fixed-step p50 | 17.79447 | 14.08536 |
+| Fixed-step p95 | 190.72685 | 168.31245 |
+| Adapter/consumer p50 | 15.19389 | 12.68605 |
+| Native solver p50 | .01129 | .01042 |
+
+All six runs: zero measured horizontal drift, height .38, ECS allocation
+20,816,000B, asset resident source3,950,795B; core24,249,673→23,601,101B,
+exactly648,572B less (262144−100001 slots ×4B). Adapter median −16.5%;
+p50 range15.063–18.709/12.953–18.137ms; p95 range155.715–199.675/
+149.336–211.460ms. Variable tails; not stable60Hz.
+
+Box2D100,000 dynamic bodies +316 lane floors with contact history:
+
+| Metric | Baseline median (ms) | Adaptive median (ms) |
+| --- | ---: | ---: |
+| Fixed-step p50 | 46.38390 | 40.30992 |
+| Fixed-step p95 | 183.46512 | 166.54025 |
+| Adapter p50 | 22.59162 | 22.19818 |
+| Native solver p50 | 20.60252 | 17.74672 |
+
+All six runs: verified100,000 dynamic bodies/floor contacts, Begin100,000,
+Persist13,700,000, End0; ECS allocation18,864,712B unchanged; core
+22,550,888→21,903,576B, exactly647,312B less (262144−100316 slots ×4B).
+p50 range44.653–60.384/40.149–51.659ms; p95 range165.015–186.121/
+151.306–173.437ms. The adapter median changed modestly and the native
+solver also varied; do not ascribe the full timing delta to the index.
+No stable 60Hz or game FPS claim. Large 2D demo wall time is much longer
+than measured fixed ticks; phase profiling of setup/teardown remains open.
+
+Independent backend-agnostic test uses actual shared slot functions and
+both world/slot types, deterministic churn across five compact/equal/sparse
+capacity configurations per dimension. Total1,000,000 operations and
+7,714,024 exact oracle comparisons, including stale/out-of-domain identity,
+dense swap and free-list reclamation. Release and ASan/UBSan pass.
+Final Release configured CMAKE_COMPILE_WARNING_AS_ERROR=ON, generated
+compiler flags explicitly verified -Werror; index/native3/3 (.11s),
+demos/registration59/59 (7.38s), complete optional root106/106 (26.52s).
+ASan/UBSan with actual official instrumented Jolt SDK, Bullet3.24,
+Box2D2.4.1 and CLR: index/native3/3 (1.14s), demos/registration59/59
+(100.20s), complete root106/106 (52.37s); leak detection disabled.
+Standalone physics project, all three native backends disabled, actual
+Release -Werror test1/1 (.07s), same exact randomized comparison count.
+ldd reports libc and the Linux loader only; no native solver dependency.
+No owner build, GPU validation, Windows/macOS native run or new push.

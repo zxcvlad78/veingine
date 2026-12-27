@@ -260,6 +260,39 @@ static void hash_and_capabilities(){
     check(p::physics_visit_contacts(w,contact,nullptr).status==p::PhysicsStatus::unsupported,"optional contact API unsupported");
     p::physics_destroy(w);e::ecs_destroy(f.ecs);
 }
+static void adaptive_body_index(){
+    constexpr uint32_t body_capacity=5,dense_capacity=9,sparse_capacity=128,old_hash_capacity=16;
+    size_t bytes[2]{};const uint32_t capacities[]{dense_capacity,sparse_capacity};
+    for(uint32_t i=0;i<2;++i){
+        auto f=fixture(capacities[i]);auto cfg=config(body_capacity);cfg.gravity={};cfg.max_query_hits=body_capacity;
+        const auto first=spawn(f,body(p::Motion3D::static_body),sphere(.4f),{0,0,0});
+        const auto middle=spawn(f,body(p::Motion3D::static_body),sphere(.4f),{2,0,0});
+        for(uint32_t n=3;n<capacities[i];++n){e::EcsEntity dummy{};check(e::ecs_spawn(f.ecs,{},&dummy)==e::ECS_OK,"fill ECS to final index");}
+        const auto high=spawn(f,body(p::Motion3D::static_body),sphere(.4f),{4,0,0});
+        check(high.index==capacities[i]-1,"actual final ECS index");
+        auto *w=p::physics_create(f.ecs,f.scene,f.ids,cfg,p::bullet_backend());check(w,"actual adaptive 3D index world");
+        bytes[i]=p::physics_stats(w).core_allocated_bytes;steps(w,1);
+        p::OverlapQuery3D query{sphere(.1f),{{4,0,0},{0,0,0,1}},1,1};
+        p::PhysicsVolumeHit3D hit[2]{};uint32_t count=77;
+        check(p::physics_query_overlap(w,query,hit,2,&count,high).status==p::PhysicsStatus::ok&&!count,"native last-index ignore");
+        check(e::ecs_despawn(f.ecs,first)==e::ECS_OK,"remove first native slot");steps(w,1);
+        check(p::physics_stats(w).bodies==2&&ray(w,{2,3,0},{2,-3,0}).entity==middle&&
+              ray(w,{4,3,0},{4,-3,0}).entity==high,"last dense slot survives removal and swap");
+        check(e::ecs_despawn(f.ecs,high)==e::ECS_OK,"despawn high index");
+        const auto reused=spawn(f,body(p::Motion3D::static_body),sphere(.4f),{4,0,0});
+        check(reused.index==high.index&&reused.generation!=high.generation,"recycle last ECS index");
+        count=77;check(p::physics_query_overlap(w,query,hit,2,&count,reused).status==p::PhysicsStatus::stale&&count==77,
+                       "new generation not yet in native index");
+        steps(w,1);
+        check(p::physics_query_overlap(w,query,hit,2,&count).status==p::PhysicsStatus::ok&&count==1&&hit[0].entity==reused&&
+              p::physics_query_overlap(w,query,hit,2,&count,reused).status==p::PhysicsStatus::ok&&!count&&
+              p::physics_stats(w).bodies==2&&p::physics_stats(w).core_allocated_bytes==bytes[i],
+              "exact replacement generation and stable core allocation");
+        p::physics_destroy(w);e::ecs_destroy(f.ecs);
+    }
+    check(bytes[1]-bytes[0]==(old_hash_capacity-dense_capacity)*sizeof(uint32_t),"3D direct index allocates only exact ECS capacity");
+    printf("3D adaptive body index: dense=%zu sparse=%zu exact saved=%zu bytes PASS\n",bytes[0],bytes[1],bytes[1]-bytes[0]);
+}
 static void shapes_damping_and_filters(){
     auto f=fixture();auto *w=p::physics_create(f.ecs,f.scene,f.ids,config(8),p::bullet_backend());check(w,"shape world");
     const auto floor=spawn(f,body(p::Motion3D::static_body),box({10,.5f,10}),{0,-.5f,0});
@@ -462,4 +495,4 @@ static void sleeping_support_edits(){
     check(velocity(f,distant).linear.y<-.1f,"later independent support removal wakes its own body");
     p::physics_destroy(w);e::ecs_destroy(f.ecs);
 }
-int main(){registration_capacity();validated_descriptor_reuse();sleeping_support_edits();collision();capacity();malformed_binding();hash_and_capabilities();shapes_damping_and_filters();atomic_outputs();backend_failure();loads();load_failure();puts("Physics real Bullet backend PASS");}
+int main(){registration_capacity();validated_descriptor_reuse();sleeping_support_edits();collision();capacity();malformed_binding();hash_and_capabilities();adaptive_body_index();shapes_damping_and_filters();atomic_outputs();backend_failure();loads();load_failure();puts("Physics real Bullet backend PASS");}

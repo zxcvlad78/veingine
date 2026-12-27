@@ -48,7 +48,7 @@ struct PhysicsWorld {
     uint32_t *active{},*map{};
     uint32_t map_size{},count{},free_head{},sensors{},ccd_bodies{};
     size_t bytes{};
-    bool faulted{},busy{};
+    bool faulted{},busy{},direct_map{};
 };
 namespace detail {
 inline PhysicsResult fault(PhysicsWorld &w,ecs::EcsEntity e={}){w.faulted=true;return {PhysicsStatus::backend_failed,e};}

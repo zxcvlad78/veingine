@@ -138,13 +138,14 @@ PhysicsWorld *physics_create(ecs::EcsWorld *ecs,const scene::SceneComponents &s,
        config.max_constraints>ecs::ecs_config(ecs).max_entities||
        (config.max_constraints&&!(backend.capabilities&physics_constraints))||
        (config.solver_partition==SolverPartition3D::single_batch_with_constraints&&!(backend.capabilities&physics_single_batch)))return nullptr;
-    const uint32_t map_size=detail::slot_map_size(config.max_bodies);
+    const auto layout=detail::slot_map_layout(config.max_bodies,ecs::ecs_config(ecs).max_entities);
+    const uint32_t map_size=layout.size;
     const uint64_t bytes=sizeof(PhysicsWorld)+uint64_t(config.max_bodies)*(sizeof(detail::Slot)+sizeof(detail::Row)+sizeof(uint32_t))+
         uint64_t(map_size)*sizeof(uint32_t)+uint64_t(config.max_query_hits)*sizeof(PhysicsVolumeHit);
     if(bytes>SIZE_MAX)return nullptr;
     auto *w=static_cast<PhysicsWorld *>(calloc(1,sizeof(PhysicsWorld)));
     if(!w)return nullptr;
-    *w={};w->ecs=ecs;w->scene=s;w->ids=ids;w->config=config;w->backend=backend;w->map_size=map_size;w->bytes=size_t(bytes);
+    *w={};w->ecs=ecs;w->scene=s;w->ids=ids;w->config=config;w->backend=backend;w->map_size=map_size;w->direct_map=layout.direct;w->bytes=size_t(bytes);
     w->slots=static_cast<detail::Slot *>(calloc(config.max_bodies,sizeof(detail::Slot)));
     w->rows=static_cast<detail::Row *>(calloc(config.max_bodies,sizeof(detail::Row)));
     w->active=static_cast<uint32_t *>(calloc(config.max_bodies,sizeof(uint32_t)));

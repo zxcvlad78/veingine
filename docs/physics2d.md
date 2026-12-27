@@ -83,11 +83,14 @@ explicit CPU test selection, no unattended graphics load.
 Size ECS component capacity from `scene::scene_component_count + physics::physics_component_count`
 (plus application-specific types), not a duplicated numeric literal.
 Call `scene_register` and `physics_register` **once per ECS scene**, share that
-same component mapping with both physical worlds. Registration now contains
-20 physical component IDs (plus the 4 scene IDs), so rebuild native integration
-against the expanded mapping and size the configured
-component capacity accordingly. The actual entities have only the components
+same component mapping with both physical worlds. Size registration from
+the module-owned component counts above rather than repeating the current
+number of IDs. The actual entities have only the components
 they use; a 3D world does not instantiate a 2D solver.
+The same 3D/2D native slot index chooses direct entity indexing
+when the exact ECS capacity fits within the existing bounded hash size;
+otherwise it retains hash probing and backward-shift deletion. Both
+check the complete generational identity; no per-body storage grows.
 
 - `physics.body2d`: common `RigidBody` data (the same physical property layout
   and schema field array as the 3D body). A distinct ECS ID selects
