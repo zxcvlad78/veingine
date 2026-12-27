@@ -84,6 +84,58 @@ static void coefficient_ramp(){
     CHECK(audio_mix_stats(m,&stats)&&!stats.clipped_samples&&near(stats.preclip_peak,.5f));
     audio_destroy(m);
 }
+static void silent_clock(){
+    // Compare the resumed voice to a continuously audible reference,
+    // including noninteger rates, repeated loop wraps and one-shot finish.
+    const float pcm[]{.1f,-.2f,.3f,.4f,-.6f,.2f,-.1f,.8f,.3f,-.4f,.7f,-.9f,.2f,.6f};
+    const uint32_t rates[]{32000,44100,48000,96000,1,uint32_t(INT_MAX)};
+    const size_t blocks[]{1,17,3,64,5,31};
+    const bool modes[]{false,true};
+    for(uint32_t rate:rates)for(bool loop:modes){
+        auto *silent=audio_create({48000,1,1,64,sizeof(pcm)});
+        auto *reference=audio_create({48000,1,1,64,sizeof(pcm)});
+        CHECK(silent&&reference);
+        const auto a=audio_load_pcm(silent,pcm,7,2,rate),b=audio_load_pcm(reference,pcm,7,2,rate);
+        const auto va=audio_play_spatial(silent,a,{.8f,0,loop},0,{{0,0,0},1,2});
+        const auto vb=audio_play_spatial(reference,b,{.8f,0,loop},0,{{0,0,0},1,2});
+        CHECK(va.generation&&vb.generation);
+        float out[128]{},expected[128]{};
+        for(unsigned pass=0;pass<4;++pass){
+            CHECK(audio_set_listener(silent,{{100,0,0},{1,0,0}}));
+            for(size_t n:blocks){
+                CHECK(audio_mix(silent,out,n)&&audio_mix(reference,expected,n));
+                for(size_t j=0;j<n*2;++j)CHECK(out[j]==0);
+                CHECK(audio_is_playing(silent,va)==audio_is_playing(reference,vb));
+            }
+            CHECK(audio_set_listener(silent,{{0,0,0},{1,0,0}}));
+            CHECK(audio_mix(silent,out,64)&&audio_mix(reference,expected,64)&&!memcmp(out,expected,sizeof(out)));
+            CHECK(audio_is_playing(silent,va)==audio_is_playing(reference,vb));
+            AudioBusMixStats x{},y{};CHECK(audio_bus_mix_stats(silent,0,&x)&&audio_bus_mix_stats(reference,0,&y)&&
+                x.voices==y.voices&&x.predicted_peak==y.predicted_peak&&x.scale==y.scale);
+        }
+        CHECK(audio_unload(silent,a)&&audio_unload(reference,b)&&!audio_is_playing(silent,va)&&!audio_is_playing(reference,vb));
+        audio_destroy(silent);audio_destroy(reference);
+    }
+    // A gain-zero bus or master must not freeze an in-progress dezipper.
+    auto *silent=audio_create({48000,1,1,64,sizeof(pcm),1,17});
+    auto *reference=audio_create({48000,1,1,64,sizeof(pcm),1,17});
+    CHECK(silent&&reference);
+    const auto a=audio_load_pcm(silent,pcm,7,2,44100),b=audio_load_pcm(reference,pcm,7,2,44100);
+    const auto va=audio_play(silent,a,{.8f,0,true}),vb=audio_play(reference,b,{.8f,0,true});
+    CHECK(va.generation&&vb.generation);
+    float out[128]{},expected[128]{};
+    for(unsigned stage=0;stage<2;++stage){
+        CHECK(stage?audio_set_bus_gain(silent,0,0):audio_set_master_gain(silent,0));
+        CHECK(audio_set_voice(silent,va,.3f,.25f)&&audio_set_voice(reference,vb,.3f,.25f));
+        CHECK(audio_mix(silent,out,7)&&audio_mix(reference,expected,7));
+        for(size_t j=0;j<14;++j)CHECK(out[j]==0);
+        CHECK(stage?audio_set_bus_gain(silent,0,1):audio_set_master_gain(silent,1));
+        CHECK(audio_mix(silent,out,64)&&audio_mix(reference,expected,64)&&!memcmp(out,expected,sizeof(out)));
+        CHECK(audio_set_voice(silent,va,.8f,0)&&audio_set_voice(reference,vb,.8f,0));
+        CHECK(audio_mix(silent,out,64)&&audio_mix(reference,expected,64)&&!memcmp(out,expected,sizeof(out)));
+    }
+    audio_destroy(silent);audio_destroy(reference);
+}
 static void wav_test(AudioMixer *mixer) {
     // PCM16 mono WAV, 24000 Hz, 2 frames: zero, 0.5.
     const unsigned char wav[] = {'R',  'I',  'F', 'F', 40,   0,    0, 0, 'W', 'A', 'V', 'E',
@@ -416,7 +468,7 @@ static void resample_limit_test() {
 
 int main() {
     CHECK(SDL_SetMemoryFunctions(tracked_malloc, tracked_calloc, tracked_realloc, tracked_free));
-    coefficient_ramp();
+    coefficient_ramp();silent_clock();
     wav_validation_test();
     spatial_bus_test();
     bus_peak_budget_test();

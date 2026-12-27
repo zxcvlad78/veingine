@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V259 — единое редактирование текста UI (27.12.2026). Ранее записанные
+Текущий проверенный срез: V260 — silent spatial voice mixing (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -31,6 +31,53 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V260: исключение лишней работы тихих голосов
+
+- Подтверждённая причина: `modules/audio/src/audio.cpp` продолжал
+  читать и интерполировать PCM каждого активного голоса, даже если
+  источник вне дальности слышимости или bus/master gain точно нулевой.
+  Один template-проход `mix_voice<Audible>` сохраняет прежний exact
+  per-sample floating-point position/step, fmod loop wrap, one-shot
+  completion и dezipper; silent variant только исключает PCM
+  read/lerp/accumulation. Нет остановки или перезапуска голоса при
+  телепорте камеры, умножения phase на block length, новых выделений
+  или resident bytes; bus conservative peak/scale/count и порядок
+  audible mixing сохранены.
+- `--benchmark-spatial` использует существующие диагностические PCM
+  fixtures (не новые игровые звуки): 48k stereo, 256 output frames,
+  реальные 32/44.1/48k clips, 64-frame ramp, два source clusters,
+  перемещение listener каждые 32 блока; после transition 1/8 voices
+  слышимы, остальные остаются live. Сравнение baseline/candidate
+  4 AB/BA native releases на одном Cloud CPU1 со всеми одинаковыми
+  inputs. Время listener update исключено из mix timing. Median
+  per-run p50/p95:
+  - distant128 135.665→49.483 / 341.560→95.032 µs;
+  - distant512 567.949→184.501 / 947.635→429.193 µs;
+  - distant2048 2348.860→774.626 / 3940.401→1504.032 µs
+    (p50 −67.02%; block budget 5333.333 µs).
+  - dense16 21.175→21.309 µs, dense64 71.314→71.128,
+    dense128 135.319→137.523 (+1.63%, p95 251.101→277.370).
+    Не выдаём за ускорение всех workloads. Все шесть output digests
+    exact во всех 8 runs; bytewise resumed samples совпали с continuously
+    audible reference в regression.
+- Тест `silent_clock`: 6 source rates (32/44.1/48/96k, 1, INT_MAX),
+  loop, one-shot, irregular blocks, listener teleport, exact resume,
+  generation/finish/unload, bus peak/scale/count, master/bus mute при
+  активном gain ramp. Проверены реальные SDL dummy callbacks, ECS audio
+  system, Veinbash client audio. Werror incremental full Release
+  132/132 named aggregate (36.14s, включая SDK actual consumer), сначала
+  targeted 8/8. Standalone audio ASan/UBSan 2/2 (0.36s), LSan disabled.
+  Actual SDL/Mesa environment/client integration 2/2 (207.16s):
+  126/121 draw starts, 4/31 rig stance contacts и 0/10 transfer poses,
+  audio timing и cap 60 FPS PASS; это software renderer, не FPS GTX.
+- Никакой новый игровой звук не генерировался; PCM fixture только
+  числовой тест. Микс на Cloud измерен отдельно от game FPS и реального
+  speaker/device queue; аппаратную задержку и качество слышимого звука
+  не объявляем исправленными. Owner GPU/build не запускался,
+  стабильные бинарники и cap60 не изменены. Документация актуализирована:
+  standalone CMake, точная gain-ramp semantics и пределы проверки.
+  Следом дальнейшая стабилизация ядра по ROADMAP, editor отложен.
 
 ### 27 декабря — V259: редактирование текста и единый SDL input adapter
 

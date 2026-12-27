@@ -35,13 +35,13 @@ static AudioClipId make_tone(AudioMixer *mixer, uint32_t rate, uint32_t channels
     return id;
 }
 
-static bool bench(uint32_t voices) {
+static bool bench(uint32_t voices,bool distant=false) {
     // 256-frame output blocks are suitable for measuring a game audio mixer;
     // 48 kHz, three resident assets, differing rates/types and mixed spatial/UI
     // playback. All slots are populated and all setup happens before timing.
     constexpr uint32_t rate = 48000, block = 256, repetitions = 512, warmup = 64;
     constexpr uint32_t sample_rates[]{44100, 48000, 32000};
-    AudioMixer *mixer = audio_create({rate, 3, voices, block, 2 * 1024 * 1024, 2});
+    AudioMixer *mixer = audio_create({rate, 3, voices, block, 2 * 1024 * 1024, 2, distant?64u:0u});
     if (!mixer)
         return false;
     AudioClipId clips[3]{};
@@ -55,7 +55,14 @@ static bool bench(uint32_t voices) {
         const AudioPlay options{0.25f / sqrtf(static_cast<float>(voices)), 0, true};
         const uint32_t bus = i % 2;
         AudioVoiceId voice{};
-        if (i % 3 == 0) {
+        if(distant){
+            // Two nearby clusters (one audible at a time), the remaining
+            // voices lie outside both camera positions. Keep all voices live.
+            const uint32_t group=i%8;
+            const float x=group==1?100.f:0.f;
+            const float z=group<2?2.f+float(i%7):200.f;
+            voice=audio_play_spatial(mixer,clips[i%3],options,bus,{{x,0,z},1,18});
+        }else if (i % 3 == 0) {
             voice = audio_play_on_bus(mixer, clips[i % 3], options, bus);
         } else {
             const float x = static_cast<float>(i % 9) - 4.0f;
@@ -68,23 +75,29 @@ static bool bench(uint32_t voices) {
     float out[block * 2];
     double times[repetitions]{};
     double checksum = 0;
+    uint64_t digest=14695981039346656037ull;
     for (uint32_t i = 0; ok && i < warmup + repetitions; ++i) {
+        if(distant&&i%32==0)
+            ok=audio_set_listener(mixer,{{(i/32)%2?100.f:0.f,0,0},{1,0,0}});
         uint64_t start{}, elapsed{};
-        ok = example::monotonic_ns(&start) && audio_mix(mixer, out, block) &&
+        ok = ok && example::monotonic_ns(&start) && audio_mix(mixer, out, block) &&
              example::elapsed_ns(start, &elapsed);
         if (ok && i >= warmup) {
             times[i - warmup] = elapsed / 1000.0;
             // Consume every block outside timed region and reject silent work.
-            for (float sample : out)
+            for (float sample : out){
                 checksum += fabsf(sample);
+                uint32_t bits{};memcpy(&bits,&sample,sizeof(bits));
+                digest=(digest^bits)*1099511628211ull;
+            }
         }
     }
     if (ok && checksum > 0) {
         qsort(times, repetitions, sizeof(*times), veingine::examples::compare_samples<double>);
         const double p50 = times[veingine::examples::percentile_index(repetitions, 50)],
                      p95 = times[veingine::examples::percentile_index(repetitions, 95)];
-        printf("%3u voices: p50=%8.3f us, p95=%8.3f us, block budget=%8.3f us, checksum=%.3f\n", voices, p50,
-               p95, block * 1000000.0 / rate, checksum);
+        printf("%s %4u voices: p50=%8.3f us, p95=%8.3f us, block budget=%8.3f us, checksum=%.3f digest=%016llx\n",
+               distant?"spatial-distant":"dense",voices,p50,p95,block*1000000.0/rate,checksum,(unsigned long long)digest);
     } else
         ok = false;
     audio_destroy(mixer);
@@ -114,7 +127,7 @@ static bool parse_gain(const char *text, float *result) {
     return true;
 }
 static void usage(const char *program) {
-    printf("Usage: %s [--benchmark | --list | --play] [--dummy] [--device INDEX]\n"
+    printf("Usage: %s [--benchmark | --benchmark-spatial | --list | --play] [--dummy] [--device INDEX]\n"
            "       [--master 0..1] [--bus 0..1] [--milliseconds N] [--wav PATH]\n"
            "Default action lists output devices; playback requires explicit --play.\n"
            "--dummy selects SDL's silent dummy backend; --benchmark is offline.\n",
@@ -122,7 +135,7 @@ static void usage(const char *program) {
 }
 
 int main(int argc, char **argv) {
-    bool dummy = false, play = false, benchmark = false, device_specified = false;
+    bool dummy = false, play = false, benchmark = false, spatial_benchmark=false, device_specified = false;
     const char *wav = nullptr;
     uint32_t index = 0, duration = 1000;
     float master = 0.35f, bus = 0.6f;
@@ -136,6 +149,8 @@ int main(int argc, char **argv) {
             play = false;
         else if (strcmp(arg, "--benchmark") == 0)
             benchmark = true;
+        else if(strcmp(arg,"--benchmark-spatial")==0)
+            benchmark=spatial_benchmark=true;
         else if (strcmp(arg, "--help") == 0) {
             usage(argv[0]);
             return 0;
@@ -158,7 +173,7 @@ int main(int argc, char **argv) {
             usage(argv[0]);
             return 1;
         }
-        return bench(16) && bench(64) && bench(128) ? 0 : 1;
+        return (spatial_benchmark?bench(128,true)&&bench(512,true)&&bench(2048,true):bench(16)&&bench(64)&&bench(128))?0:1;
     }
     if (dummy && !SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy")) {
         fprintf(stderr, "failed to set dummy driver\n");

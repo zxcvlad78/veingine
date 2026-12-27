@@ -154,6 +154,12 @@
 - [ ] AssetServer: custom types/leases, безопасная загрузка и единая
   schema/codec, async/hot reload diagnostics, зависимые asset references,
   portable mounts, packaged mod pipeline and version compatibility.
+- [x] Audio: skip PCM interpolation for exactly inaudible live voices,
+  preserving exact fractional sample clock, loops, gain ramp and bus
+  accounting. Paired 128/512/2048 spatial workload, matching output digest
+  and bytewise resume reference, no extra per-voice bytes.
+- [ ] Audio: real hardware/device queue latency, further efficient source
+  selection and optional audio features only with actual reference tests.
 - [x] 2D extraction: exact finite planar projection, no unused Z work; measured
   math/render timing, differential and real GPU pixel comparisons; unsuccessful
   alternate texture-cache experiment discarded.

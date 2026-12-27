@@ -25,7 +25,7 @@ Each header can be included independently. The previous flat `veingine/audio.hpp
 
 ## Buses and 3D point sources
 
-`max_buses` defaults to one, so existing aggregate config and `audio_play` calls retain behavior. Bus 0 serves legacy voices. Set the master and each bus gain independently in [0,1] and route voices through `audio_play_on_bus`/`audio_set_voice_bus`. Coefficients multiply voice volume and apply before final saturation, with no intermediate bus clipping. Silent/muted voices still advance their positions. Control changes are immediate at the next mix buffer, not sample-ramped.
+`max_buses` defaults to one, so existing aggregate config and `audio_play` calls retain behavior. Bus 0 serves legacy voices. Set the master and each bus gain independently in [0,1] and route voices through `audio_play_on_bus`/`audio_set_voice_bus`. Coefficients multiply voice volume and apply before final saturation, with no intermediate bus clipping. Silent/muted voices still advance their exact resampling positions and lifecycle. When both current channel coefficients are zero with no pending ramp, or the effective bus/master gain is zero, the mixer skips PCM reads, interpolation and accumulation, without skipping the playback clock, gain envelope or per-bus accounting. Bus/master changes take effect at the next mix buffer. The optional `gain_ramp_frames` dezipper applies to subsequent positional/voice coefficient changes, not initial clip onset or bus/master gain.
 
 `audio_play_spatial` places a point source in the listener's Cartesian world coordinates; `audio_set_voice_spatial` moves it or enables spatialization on a current voice. `audio_clear_voice_spatial` restores ordinary stereo playback. Supply `reference_distance > 0` and `max_distance > reference_distance` in the same units as positions. At distance d <= reference r the gain is 1; at d >= maximum m the gain is 0; in between, gain = `(r/d - r/m)/(1-r/m)`, continuously reaching zero at the boundary. The stereo pan is the normalized source direction projected onto the normalized listener right vector, plus the manual pan offset, clamped to [-1,1]. Coincident source/listener is centered. Stereo clips spatialized as point sources are downmixed to mono by averaging input channels, then panned. `audio_set_listener` recalculates only active spatial voices, with fixed worst-case work proportional to configured voice count; per-voice spatial changes are slot lookups. Distance and projection calculations happen on the control thread, not per output sample. This is a stereo spatial mixer, not physically accurate binaural rendering.
 
@@ -37,23 +37,30 @@ Use `audio_list_devices` with null output and zero capacity to query total count
 
 There is one owning control thread. SDL playback may call the mixer concurrently; changes to shared voices, PCM pointers and statistics synchronize with the SDL stream lock. No user lock is taken inside the stream callback (SDL already holds it). Caller must not destroy/quit SDL globally while playback is active or use the mixer from multiple control threads. Clip loading/copying and freeing do not hold the audio stream lock except for publication/removal. Mixing itself allocates nothing and iterates fixed-capacity voice data; device callback chunks requests using the preallocated scratch buffer. SDL's own stream submission/buffering can allocate internally. `max_pcm_bytes` bounds resident and pending decoded PCM. WAV parsing validates file/chunk extents, format, block alignment, decoded size and available clip slot before allocating. Decoding uses a fixed 4 KiB scratch buffer with no second file-sized buffer; SDL file I/O itself may allocate small management buffers. Duplicate format/data chunks, nonfinite/out-of-range float samples, malformed lengths and unsupported encodings are rejected. This is a bounded asset loader, not a general compressed streaming decoder.
 
-Linear resampling is a basic, predictable quality/performance tradeoff; downsampling does not apply an anti-aliasing low-pass filter. The audio module does not claim HRTF, occlusion, Doppler, effects, compressed streaming, gain smoothing, or real-hardware latency guarantees. These should be independently measured and tested before adding them to the public API.
+Linear resampling is a basic, predictable quality/performance tradeoff; downsampling does not apply an anti-aliasing low-pass filter. The audio module does not claim HRTF, occlusion, Doppler, effects, compressed streaming, or real-hardware latency guarantees. These should be independently measured and tested before adding them to the public API.
 
 ## Regression test
 
-`c++ -std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror -Imodules/audio/include modules/audio/src/audio.cpp modules/audio/tests/audio_test.cpp $(pkg-config --cflags --libs sdl3) -o /tmp/veingine-audio-test && /tmp/veingine-audio-test`
+```sh
+cmake -S modules/audio -B out/audio -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+cmake --build out/audio --parallel 2
+ctest --test-dir out/audio -N -R '^veingine_audio_(test|system_test)$'
+ctest --test-dir out/audio --output-on-failure -R '^veingine_audio_(test|system_test)$'
+```
 
 The regression checks source ownership, invalid samples, memory/slot budgets, silence, interpolation per frame and across loop boundaries, independent stereo mixing, pan, gain, clipping, stale handles, unloading active voices, WAV decoding, listener orientation/position changes, attenuation, stereo point-source conversion, master/bus gain and routing, device enumeration/selection, and SDL device lifecycle. It forces SDL's dummy driver so the test cannot produce audible sound. Dummy driver callback operation proves end-to-end software submission; real device playback and latency have not been tested.
 
 ## Standalone example and performance
 
-Build from repository root (one compiler process):
+Build the standalone CMake example from repository root:
 
 ```sh
-c++ -std=c++20 -O3 -Wall -Wextra -Wpedantic -Werror -Imodules/audio/include modules/audio/src/audio.cpp examples/audio/audio_demo.cpp $(pkg-config --cflags --libs sdl3) -o /tmp/veingine-audio-demo
-/tmp/veingine-audio-demo --dummy --list
-/tmp/veingine-audio-demo --dummy --play --device 0 --master 0.3 --bus 0.7 --milliseconds 300
-/tmp/veingine-audio-demo --benchmark
+cmake -S examples/audio -B out/audio-demo -DCMAKE_BUILD_TYPE=Release -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+cmake --build out/audio-demo --parallel 2
+out/audio-demo/veingine_audio_demo --dummy --list
+out/audio-demo/veingine_audio_demo --dummy --play --device 0 --master 0.3 --bus 0.7 --milliseconds 300
+out/audio-demo/veingine_audio_demo --benchmark
+out/audio-demo/veingine_audio_demo --benchmark-spatial
 ```
 
 The example synthesizes short integral-period harmonic PCM tones, uses two independent buses and moves a point source from left to right. These tones are original diagnostic signals, not production sound assets. `--wav PATH` substitutes a supplied WAV for the moving source. `--list` does not open a device; `--play` explicitly starts playback, and `--dummy` keeps it silent. To hear it on actual speakers, a user can intentionally invoke `--play` without `--dummy`. `--device INDEX` selects the currently enumerated output by index (omitting it uses SDL default). No real speaker playback was triggered during verification.
@@ -69,6 +76,42 @@ Recorded on the Arch desktop, release `-O3`, pinned CPU 2 (`taskset -c 2 /tmp/ve
 | 128 | 113.982 µs | 122.558 µs | 2.30% |
 
 These are one-run measurements, not hard latency limits. Dummy playback produced 9 additional callbacks and 9,216 frames in a 200 ms observation window at the 48 kHz source rate; 300 ms dummy example run submitted 15,360 frames over 15 callbacks with zero submission failures. The tests additionally check downsampling, fractional rate and chunk-boundary continuity, large loop-step wrapping, exact clip budget and voice capacity. Optimized and ASan/UBSan/leak test runs passed. Real-device buffer timing remains unverified.
+
+## V260: silent spatial voices (27 December 2026)
+
+A dense voice pool previously interpolated and accumulated every PCM sample
+even when all its output channels were exactly zero. The mixer now shares
+one compile-time voice traversal for audible and silent paths. The silent
+path preserves the same floating-point incremental phase, loop seam,
+one-shot completion, dezipper updates and per-bus peak/count accounting.
+It never freezes or removes a distant voice, nor approximates phase with
+a block-length multiplication. No extra per-voice bytes or allocation.
+
+`--benchmark-spatial`: 128/512/2048 live looping voices, three
+PCM sources at 32/44.1/48 kHz, listener shifts between two independent
+clusters every 32 blocks, 64-frame voice dezipper, 1/8 voices audible after
+each transition. 48 kHz output and 256-frame blocks, same clip/voice and
+listener inputs for baseline and candidate. Four AB/BA runs each, cloud
+GCC14 Release, one pinned CPU1, median of per-run p50/p95:
+
+| Workload | p50 before → after (µs) | p95 before → after (µs) |
+|---|---:|---:|
+| dense 16 | 21.175 → 21.309 | 60.418 → 46.311 |
+| dense 64 | 71.314 → 71.128 | 229.866 → 172.338 |
+| dense 128 | 135.319 → 137.523 | 251.101 → 277.370 |
+| distant 128 | 135.665 → 49.483 | 341.560 → 95.032 |
+| distant 512 | 567.949 → 184.501 | 947.635 → 429.193 |
+| distant 2048 | 2348.860 → 774.626 | 3940.401 → 1504.032 |
+
+All six output digests match across baseline/candidate runs. Exact
+bytewise reference tests cover resuming a muted/distant voice, six source
+rates including extreme ratios, loop/one-shot completion, gain changes
+while muted and release. Dense128 median is 1.63% slower and p95 varies;
+this is not a general mixer speedup. The measured workload with 2048
+distant voices cut median CPU mixing time by 67.02%. These are offline
+actual mixer blocks, not game frame time, speaker listening quality or
+a hardware/device callback latency guarantee. The listener update itself
+is outside the measured mixing window.
 
 ## Stabilization audit: bounded WAV loading
 

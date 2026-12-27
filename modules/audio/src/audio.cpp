@@ -458,6 +458,46 @@ bool audio_is_playing(AudioMixer *m, AudioVoiceId id) {
     return playing;
 }
 
+// Preserve the exact resampling clock, looping, gain ramp and completion
+// semantics even outside the listener's range or with a muted gain stage.
+// Only the PCM read/interpolation/accumulation is conditional per voice.
+template<bool Audible>
+static void mix_voice(AudioVoice *v,const AudioClip *c,float gain,float *stereo,size_t frames){
+    double position = v->position;
+    uint32_t remaining=v->ramp_remaining;
+    float left_gain=v->current_left,right_gain=v->current_right;
+    const float left_step=remaining?(v->left-left_gain)/remaining:0;
+    const float right_step=remaining?(v->right-right_gain)/remaining:0;
+    const uint32_t right_channel = c->channels - 1;
+    const bool point_stereo = v->spatial && c->channels == 2;
+    for (size_t j = 0; j < frames; ++j) {
+        if constexpr (Audible) {
+            const uint32_t a = static_cast<uint32_t>(position);
+            const uint32_t b = a + 1 < c->frames ? a + 1 : (v->loop ? 0 : a);
+            const float fraction = static_cast<float>(position - a);
+            const float *x = c->samples + static_cast<size_t>(a) * c->channels;
+            const float *y = c->samples + static_cast<size_t>(b) * c->channels;
+            float left = x[0] + (y[0] - x[0]) * fraction;
+            float right = x[right_channel] + (y[right_channel] - x[right_channel]) * fraction;
+            if (point_stereo)
+                left = right = (left + right) * 0.5f;
+            stereo[2*j]+=left*(left_gain*gain);stereo[2*j+1]+=right*(right_gain*gain);
+        }
+        if(remaining&&!--remaining){left_gain=v->left;right_gain=v->right;}
+        else if(remaining){left_gain+=left_step;right_gain+=right_step;}
+        position += v->step;
+        if (position >= c->frames) {
+            if (!v->loop) {
+                finish_voice(v);
+                break;
+            }
+            position = fmod(position, c->frames);
+        }
+    }
+    v->position = position;
+    v->ramp_remaining=remaining;v->current_left=left_gain;v->current_right=right_gain;
+}
+
 static void mix(AudioMixer *m, float *stereo, size_t frames) {
     memset(stereo, 0, frames * stereo_frame_bytes);
     // Per-block conservative headroom. The sum of interpolated PCM peaks
@@ -487,39 +527,11 @@ static void mix(AudioMixer *m, float *stereo, size_t frames) {
         if (!v->active)
             continue;
         const AudioClip *c = m->clips + v->clip;
-        double position = v->position;
         const auto &bus=m->buses[v->bus];
-        const float gain = bus.gain * bus.scale * m->master_gain;
-        uint32_t remaining=v->ramp_remaining;
-        float left_gain=v->current_left,right_gain=v->current_right;
-        const float left_step=remaining?(v->left-left_gain)/remaining:0;
-        const float right_step=remaining?(v->right-right_gain)/remaining:0;
-        const uint32_t right_channel = c->channels - 1;
-        const bool point_stereo = v->spatial && c->channels == 2;
-        for (size_t j = 0; j < frames; ++j) {
-            const uint32_t a = static_cast<uint32_t>(position);
-            const uint32_t b = a + 1 < c->frames ? a + 1 : (v->loop ? 0 : a);
-            const float fraction = static_cast<float>(position - a);
-            const float *x = c->samples + static_cast<size_t>(a) * c->channels;
-            const float *y = c->samples + static_cast<size_t>(b) * c->channels;
-            float left = x[0] + (y[0] - x[0]) * fraction;
-            float right = x[right_channel] + (y[right_channel] - x[right_channel]) * fraction;
-            if (point_stereo)
-                left = right = (left + right) * 0.5f;
-            stereo[2*j]+=left*(left_gain*gain);stereo[2*j+1]+=right*(right_gain*gain);
-            if(remaining&&!--remaining){left_gain=v->left;right_gain=v->right;}
-            else if(remaining){left_gain+=left_step;right_gain+=right_step;}
-            position += v->step;
-            if (position >= c->frames) {
-                if (!v->loop) {
-                    finish_voice(v);
-                    break;
-                }
-                position = fmod(position, c->frames);
-            }
-        }
-        v->position = position;
-        v->ramp_remaining=remaining;v->current_left=left_gain;v->current_right=right_gain;
+        const float gain=bus.gain*bus.scale*m->master_gain;
+        const bool silent=gain==0||(!v->ramp_remaining&&v->current_left==0&&v->current_right==0);
+        if(silent)mix_voice<false>(v,c,gain,stereo,frames);
+        else mix_voice<true>(v,c,gain,stereo,frames);
     }
     m->mix_stats.mixed_frames+=frames;
     for (size_t i = 0; i < frames * 2; ++i) {
