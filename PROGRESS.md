@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V213 — matched aligned native buffer ownership (27.12.2026). Ранее записанные
+Текущий проверенный срез: V214 — trusted native validator failure containment (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -26,6 +26,62 @@
 - Последний verified build: 99/99 CPU, 99/99 ASan/UBSan с actual .NET;
   16/16 Veinbash transport tests (TCP/TLS, 8/16/32 seats),
   3/3 реальный SDL/Mesa GL. Видеокарта владельца и текущий бинарник не затронуты.
+
+### 27 декабря — V214: исключения нативных валидаторов
+
+- Воспроизведён конкретный дефект исходной V213: контролируемый trusted
+  native callback throws during aligned zero-default validation. Before:
+  escaped=1, released=0, outstanding=1 (fixture explicitly cleans it).
+  V214: false return, escaped=0, released=1, outstanding=0.
+  Весь Schema::validate проходит одну exception-contained native invocation,
+  включая descriptor initial, tag/default, value/full/selected wire
+  validation. Примитивы и alignment проверяются как раньше, временный
+  aligned buffer освобождается. False/exception используют existing rejection
+  contracts, API/function types and wire layouts unchanged.
+- ECS reserve/spawn initial validation: общая preflight процедура вместо
+  двух повторённых explicit/required loops, false/exception до table/sparse
+  capacity reservation и entity publication. Existing requirement traversal
+  may prepare scratch; callback remains pure and must not reenter/mutate.
+  Not arbitrary native-code isolation or rollback of callback side effects.
+- Actual Release targeted 3/3 tests: aligned zero scratch freed once on
+  false/throw via native allocator wrappers, explicit/tag/opaque initial,
+  invalid alignment skips callback, full/selected wire sentinel unchanged,
+  registry failure leaves ECS world unchanged and retry works. Actual ECSDB
+  draft prior bytes and failed spawn output preserved; repaired retry spawns.
+  Direct ECS reserve/spawn explicit and required+sparse cases false and
+  throw preserve existing stats, available slots, output sentinel;
+  successful retry verifies actual component values.
+- Measured compiler/code-layout alternatives (9 paired single-core
+  processes each, 100000 actual records, full/selected canonical bytes):
+  initial inline EH variant medians full2.263→2.504ms, selected2.806→3.233ms;
+  noinline whole schema wrapper full2.204→2.540, selected2.834→2.839.
+  Final isolated indirect invocation with inline absent-callback fast path
+  full p50/p95 2.168/2.551→2.257/2.447ms, selected2.778/3.029→2.832/2.916.
+  Full/selected checksums 1411264780/937417100, registry bytes96 unchanged.
+  Retained compiler noinline mark for the measured small exception boundary,
+  not a speedup claim; residual median cost about 4%/2%, tail variable.
+- Nine paired real 100k dense/25k sparse growth processes:
+  identical 13257820 tracked bytes and checksum8749900000.
+  ECS-only process peak RSS rises ~1.1MiB because C++ exception runtime
+  now actually links (readelf/ldd: old libc only; new libstdc++/libgcc_s/
+  libm). No STL API/containers or per-entity allocations added; full
+  Veinbash already links this runtime. Controlled comparison with the
+  same runtime mapped in baseline: growth median 7.622→7.693ms,
+  verify .854→.835ms, destroy .346→.323ms, RSS15312/15312KiB.
+  No material memory change in equal-runtime fixture.
+  Werror CPU 99/99 (21.85s), ASan/UBSan 99/99 (32.00s), actual
+  .NET/Jolt as before; LSan standalone both exit1 Cloud ptrace limitation,
+  while native scratch exact release verified with allocation wrappers.
+  Full installed SDK9/9, minimal4/4, CPU SDK7/7 both aggregate profiles,
+  independent external project and standalone ECS2/2. Local transport
+  16/16 (46.41s); SDL/Mesa GL3/3 (0.28s), 11 skin RGBA exact vs V213,
+  menu4/614400 and game59/1024000 differing RGB pixels. Actual 9 timber/
+  27.70s cap60, 121 starts min554.530ms software GL, dedicated60 ticks
+  2405 entities/dropped0.
+- [Schema failure contract](docs/schema.md#native-validator-failure-contract)
+  and [ECS](docs/ecs.md). Native exceptions only; no owner binary/GPU,
+  Win/macOS/WAN claims. Next: renderer LOD hysteresis with zero default
+  preserving existing content, to avoid geometry churn at camera thresholds.
 
 ### 27 декабря — V213: единая пара для выровненной нативной памяти
 

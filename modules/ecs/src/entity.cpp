@@ -2,6 +2,24 @@
 
 namespace veingine::ecs {
 
+// One preflight for explicit and resolved required values. This runs before
+// any table/sparse reservation or entity publication; a callback exception
+// means the proposed composition is invalid, just like a false return.
+static bool initial_values_valid(const EcsWorld *w,EcsTypes types,const void *const *values,
+                                 uint32_t resolved,EcsInitialCheck check,void *context) noexcept{
+    if(!check)return true;
+    try{
+        if(resolved){
+            for(uint32_t i=0;i<resolved;++i){
+                const auto &r=w->require_queue[i];
+                if(!check(r.type,r.value,context))return false;
+            }
+        }else for(uint32_t i=0;i<types.count;++i)
+            if(!check(types.ids[i],values?values[i]:nullptr,context))return false;
+    }catch(...){return false;}
+    return true;
+}
+
 EcsStatus ecs_reserve_values(EcsWorld *w,EcsTypes types,const void *const *values,uint32_t capacity,EcsInitialCheck check,void *context) {
     if (!w || !valid_types(w, types))
         return ECS_INVALID;
@@ -10,17 +28,17 @@ EcsStatus ecs_reserve_values(EcsWorld *w,EcsTypes types,const void *const *value
     bool changed{};
     uint32_t index{}, n{};
     EcsStatus status = ECS_OK;
-    if (expands(w, types)) {
-        if (!collect_requirements(w,types,nullptr,&n,values))
-            return ECS_MEMORY;
-        if(check)for(uint32_t i=0;i<n;++i)if(!check(w->require_queue[i].type,w->require_queue[i].value,context))return ECS_INVALID;
+    const bool expanded=expands(w,types);
+    if(expanded&&!collect_requirements(w,types,nullptr,&n,values))return ECS_MEMORY;
+    if(!initial_values_valid(w,types,values,n,check,context))return ECS_INVALID;
+    if(expanded){
         types = required_table(w);
         for (uint32_t i = 0; i < n && status == ECS_OK; ++i) {
             const auto id = w->require_queue[i].type;
             if (w->components[id].desc.storage == ECS_SPARSE)
                 status = prepare_sparse(w, id, capacity, {}, 0, changed);
         }
-    }else if(check)for(uint32_t i=0;i<types.count;++i)if(!check(types.ids[i],values?values[i]:nullptr,context))return ECS_INVALID;
+    }
     if (status == ECS_OK)
         status = ensure_table(w, types, 0, capacity, &index, &changed);
     if (changed)
@@ -99,10 +117,10 @@ EcsStatus ecs_spawn_many_values(EcsWorld *w,EcsTypes types,const void *const *va
     uint32_t index{}, n{};
     bool changed{};
     EcsStatus status = ECS_OK;
-    if (expands(w, types)) {
-        if (!collect_requirements(w,types,nullptr,&n,values))
-            return ECS_MEMORY;
-        if(check)for(uint32_t i=0;i<n;++i)if(!check(w->require_queue[i].type,w->require_queue[i].value,context))return ECS_INVALID;
+    const bool expanded=expands(w,types);
+    if(expanded&&!collect_requirements(w,types,nullptr,&n,values))return ECS_MEMORY;
+    if(!initial_values_valid(w,types,values,n,check,context))return ECS_INVALID;
+    if(expanded){
         types = required_table(w);
         for (uint32_t i = 0; i < n && status == ECS_OK; ++i) {
             const auto id = w->require_queue[i].type;
@@ -110,7 +128,7 @@ EcsStatus ecs_spawn_many_values(EcsWorld *w,EcsTypes types,const void *const *va
             if (c.desc.storage == ECS_SPARSE)
                 status = prepare_sparse(w, id, c.sparse.dense.count + count, {}, count, changed);
         }
-    }else if(check)for(uint32_t i=0;i<types.count;++i)if(!check(types.ids[i],values?values[i]:nullptr,context))return ECS_INVALID;
+    }
     if (status == ECS_OK)
         status = ensure_table(w, types, count, 0, &index, &changed);
     if (status != ECS_OK) {

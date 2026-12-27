@@ -20,6 +20,21 @@ end
 - Untrusted file input is limited to 1 MiB and aggregate calculated default storage to 16 MiB. Layout arithmetic is checked; duplicate keys, overlapping native fields, malformed UTF-8 and non-regular files (including FIFOs) are rejected. Entire file must validate before publication.
 - The example in `editor/assets/project.schema` is authored project data. Types, keys and defaults can be changed without recompiling the engine/editor.
 
+### Native validator failure contract
+
+Native `Schema::validate` callbacks are trusted, pure invariants. A C++
+exception is now treated the same as a false validation result in the common
+descriptor, default and native-value validation path. Aligned temporary zero
+defaults are released on rejection even when the callback throws. Canonical
+full/selected-field encoding rejects before writing wire bytes; registry and
+ECSDB callers receive their existing invalid result and retain their normal
+transaction/rollback semantics. The callback type and wire formats are unchanged.
+
+Validation catches ordinary C++ exceptions only. It does not sandbox native
+code, repair bad pointers, or reverse side effects of a callback that violates
+the purity contract. Primitive and alignment checks still precede native
+value validation.
+
 ### Asset-backed custom ECS components
 A ready schema asset can be pinned with `asset_pin_ready` (an additional
 reference which blocks reload until `asset_unpin`). `schema_bundle_pin`

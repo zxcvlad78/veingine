@@ -15,7 +15,8 @@ EcsStatus ecs_spawn_many(EcsWorld *world, EcsTypes types, uint32_t count, EcsEnt
 // or extra initialization pass; value buffers must not alias ECS storage.
 // Optional trusted, pure preflight checks actual resolved initial values once
 // per component, including implicit requirements; null means zero default.
-// It must not reenter/mutate the world. Failure publishes no entities.
+// It must not reenter/mutate the world. False or a C++ exception rejects
+// the preflight before table/sparse reservation or entity publication.
 using EcsInitialCheck=bool (*)(EcsComponent,const void *,void *);
 // Identical composition/initial validation to spawn, but only reserves the
 // native table and sparse capacity. No entity, generation or initial bytes

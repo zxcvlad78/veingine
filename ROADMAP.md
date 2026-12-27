@@ -70,6 +70,9 @@
 - [x] Portable aligned buffers: one native allocation/free pair, explicit
   ownership across seven modules, over-aligned typed scratch and failure
   tests on Linux; Windows/macOS native verification still open.
+- [x] Native validator failure containment: shared Schema callback boundary
+  and ECS resolved/explicit initial preflight; reject without scratch leaks,
+  partial entity publication or wire/output changes in tested cases.
 - [ ] ECS: уменьшение cache miss/памяти, профилирование реальных запросов,
   безопасные structural phases, typed system access, scheduler/jobs и
   нагрузочные тесты без fake work.

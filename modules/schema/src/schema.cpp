@@ -203,13 +203,30 @@ bool valid_initial(const Property &p, const void *value) {
         return true;
     }
 }
+// A trusted native callback may fail by throwing instead of returning false.
+// Contain that failure at the shared validation boundary. This does not
+// make arbitrary native code safe, or undo callback side effects.
+// Preserve the small exception boundary separately from the hot primitive
+// codec. Prevent compilers from cloning EH landing pads into every encoder.
+#if defined(__GNUC__) || defined(__clang__)
+[[gnu::noinline]]
+#elif defined(_MSC_VER)
+__declspec(noinline)
+#endif
+bool invoke_validator(bool (*validate)(const void *),const void *value) noexcept{
+    try{return validate(value);}
+    catch(...){return false;}
+}
+inline bool checked_validator(const Schema &s,const void *value) noexcept{
+    return !s.validate||invoke_validator(s.validate,value);
+}
 bool valid_default(const Schema &s){
     if(!s.validate)return true;
-    if(s.initial)return s.validate(s.initial);
-    if(!s.storage.size)return s.validate(nullptr);
+    if(s.initial)return checked_validator(s,s.initial);
+    if(!s.storage.size)return checked_validator(s,nullptr);
     void *zero=memory::allocate_aligned(s.storage.size,s.storage.alignment);
     if(!zero)return false;
-    memset(zero,0,s.storage.size);const bool valid=s.validate(zero);memory::free_aligned(zero);return valid;
+    memset(zero,0,s.storage.size);const bool valid=checked_validator(s,zero);memory::free_aligned(zero);return valid;
 }
 } // namespace
 
@@ -223,7 +240,7 @@ bool schema_valid(const Schema &s) {
         size_t(s.property_count) > SIZE_MAX / sizeof(const Property *))
         return false;
     if (!s.property_count)
-        return !s.initial || !s.validate || s.validate(s.initial);
+        return !s.initial || checked_validator(s,s.initial);
     auto **indices =
         static_cast<const Property **>(malloc(size_t(s.property_count) * sizeof(const Property *)));
     if (!indices)
@@ -257,7 +274,7 @@ bool schema_valid(const Schema &s) {
             }
     }
     free(indices);
-    return ok && (!s.initial || !s.validate || s.validate(s.initial));
+    return ok && (!s.initial || checked_validator(s,s.initial));
 }
 
 bool schema_default_valid(const Schema &s){return valid_default(s);}
@@ -266,7 +283,7 @@ bool schema_value_valid(const Schema &s,const void *value){
     // Reject invalid caller alignment before exposing bytes to that callback.
     if(!power2(s.storage.alignment)||(s.storage.size&&(!value||(uintptr_t(value)&(s.storage.alignment-1)))))return false;
     for(uint32_t i=0;i<s.property_count;++i)if(!valid_initial(s.properties[i],value))return false;
-    return !s.validate||s.validate(value);
+    return checked_validator(s,value);
 }
 namespace {
 void signature_byte(uint64_t &h,uint8_t v){h=(h^v)*UINT64_C(1099511628211);}

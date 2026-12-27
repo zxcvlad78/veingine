@@ -1,4 +1,6 @@
 #include "veingine/schema/schema.hpp"
+#include "veingine/schema/registry.hpp"
+#include "veingine/ecs/world.hpp"
 #include <fcntl.h>
 #include <float.h>
 #include <math.h>
@@ -8,6 +10,28 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#if defined(VEINGINE_TEST_WRAP_SCHEMA_ALLOC)
+static volatile bool track_aligned{};
+static void *volatile outstanding_aligned{};
+static volatile unsigned aligned_allocations{},aligned_releases{};
+extern "C" int __real_posix_memalign(void **,size_t,size_t);
+extern "C" int __wrap_posix_memalign(void **out,size_t alignment,size_t bytes){
+    const int result=__real_posix_memalign(out,alignment,bytes);
+    if(track_aligned&&!result){
+        outstanding_aligned=*out;
+        aligned_allocations=aligned_allocations+1;
+    }
+    return result;
+}
+extern "C" void __real_free(void *);
+extern "C" void __wrap_free(void *p){
+    if(track_aligned&&p&&p==outstanding_aligned){
+        aligned_releases=aligned_releases+1;
+        outstanding_aligned=nullptr;
+    }
+    __real_free(p);
+}
+#endif
 using namespace veingine::schema;
 namespace ecs = veingine::ecs;
 namespace {
@@ -157,6 +181,82 @@ void native_alignment_tests(){
     check(schema_valid(native)&&schema_value_valid(native,&initial)&&
           !schema_value_valid(native,storage+1),"reject misaligned native storage before domain validator");
 }
+enum class ValidationMode { accept,reject,exception };
+static ValidationMode validation_mode{};
+static unsigned validation_calls{};
+static bool fault_validator(const void *p){
+    ++validation_calls;
+    if(!p||uintptr_t(p)%alignof(AlignedDefault))return false;
+    if(validation_mode==ValidationMode::exception)throw 7;
+    return validation_mode==ValidationMode::accept;
+}
+static bool fault_tag(const void *p){
+    if(p)return false;
+    throw 8;
+}
+void native_validator_failure_tests(){
+    const Property field{"value","Value",PropertyType::u64,offsetof(AlignedDefault,value),0};
+    const AlignedDefault initial{17};
+    Schema desc{"fault","Native fault fixture",&field,nullptr,
+        {sizeof(AlignedDefault),alignof(AlignedDefault),ecs::ECS_SPARSE},1,false,fault_validator};
+    check(schema_valid(desc),"structurally valid descriptor without explicit initial");
+    const ValidationMode rejected[]{ValidationMode::reject,ValidationMode::exception};
+    for(auto mode:rejected){
+        validation_mode=mode;
+        validation_calls=0;
+#if defined(VEINGINE_TEST_WRAP_SCHEMA_ALLOC)
+        outstanding_aligned=nullptr;aligned_allocations=0;aligned_releases=0;track_aligned=true;
+#endif
+        const bool valid=schema_default_valid(desc);
+#if defined(VEINGINE_TEST_WRAP_SCHEMA_ALLOC)
+        track_aligned=false;
+        check(aligned_allocations==1&&aligned_releases==1&&!outstanding_aligned,
+              "native rejected/throwing zero default scratch released exactly once");
+#endif
+        check(!valid&&validation_calls==1,"native default rejection/exception contained");
+    }
+    Schema explicit_value=desc;explicit_value.initial=&initial;
+    check(!schema_valid(explicit_value)&&!schema_default_valid(explicit_value)&&
+          !schema_value_valid(explicit_value,&initial),"throwing explicit validator returns invalid");
+    Schema opaque=explicit_value;opaque.property_count=0;opaque.properties=nullptr;
+    check(!schema_valid(opaque),"opaque native validator exception contained");
+    const Schema tag{"fault.tag","Throwing tag",nullptr,nullptr,{0,1,ecs::ECS_ARCHETYPE},0,false,fault_tag};
+    check(schema_valid(tag)&&!schema_default_valid(tag)&&!schema_value_valid(tag,nullptr),
+          "tag callback exception contained");
+    alignas(128) uint8_t unaligned[sizeof(AlignedDefault)+1]{};
+    validation_calls=0;
+    check(!schema_value_valid(desc,unaligned+1)&&validation_calls==0,"invalid alignment never calls validator");
+
+    uint8_t wire[8],sentinel[8];memset(wire,0xa5,sizeof(wire));memcpy(sentinel,wire,sizeof(wire));
+    check(!schema_wire_encode(desc,&initial,wire,sizeof(wire))&&!memcmp(wire,sentinel,sizeof(wire)),
+          "throwing native validator leaves canonical wire unchanged");
+    validation_mode=ValidationMode::accept;
+    const Schema *schemas[]{&desc};
+    auto *registry=registry_catalog(schemas,1,4096);check(registry,"valid native registry");
+    const auto *entry=registry_entry(registry,0);check(entry,"registry entry");
+    const uint32_t selected=0;
+    validation_mode=ValidationMode::exception;
+    check(!registry_wire_encode(*entry,&initial,wire,sizeof(wire))&&!memcmp(wire,sentinel,sizeof(wire))&&
+          !registry_wire_selected_encode(*entry,&selected,1,&initial,wire,sizeof(wire))&&
+          !memcmp(wire,sentinel,sizeof(wire)),"registry full and selected encoders preserve output");
+    validation_mode=ValidationMode::accept;
+    check(registry_wire_encode(*entry,&initial,wire,sizeof(wire))&&wire[0]==17,"valid retry after native rejection");
+    registry_destroy(registry);
+
+    auto *world=ecs::ecs_create({4,8,8});check(world,"registry rollback world");
+    const auto before=ecs::ecs_stats(world);
+    Schema first=desc;first.key="first";first.validate=nullptr;
+    const ComponentSpec specs[]{{&first,nullptr,0},{&explicit_value,nullptr,0}};
+    validation_mode=ValidationMode::exception;
+    check(!registry_register(world,specs,2,4096),"throwing registration refused");
+    const auto after=ecs::ecs_stats(world);
+    check(after.components==before.components&&after.entities==before.entities&&after.archetypes==before.archetypes&&
+          after.allocated_bytes==before.allocated_bytes,"failed registry registration preserves world");
+    validation_mode=ValidationMode::accept;
+    auto *registered=registry_register(world,specs,2,4096);
+    check(registered&&ecs::ecs_stats(world).components==2,"registry registration retry");
+    registry_destroy(registered);ecs::ecs_destroy(world);
+}
 void asset_reference_tests(){
     struct Ref { char path[64]; };
     const Property plain{"path","Path",PropertyType::text,0,sizeof(Ref::path)};
@@ -266,6 +366,7 @@ void file_tests() {
 int main() {
     property_tests();
     native_alignment_tests();
+    native_validator_failure_tests();
     asset_reference_tests();
     file_tests();
     puts("Editor schema: validation, exact scalar roundtrip, transactional rejection and external defaults "

@@ -72,7 +72,15 @@ edge registration order. Duplicate direct edges return ECS_EXISTS, cycles
 (including self edges) return ECS_INVALID, and late registration returns
 ECS_LIMIT. No recursion. This is insertion-time behavior: removing a requester
 does not remove dependencies, and explicitly removing a dependency is legal.
-No arbitrary constructor callbacks or destructor ownership are implied.
+No arbitrary constructor callbacks or destructor ownership are implied. The optional
+`EcsInitialCheck` used by `ecs_reserve_values` and `ecs_spawn_many_values`
+runs once for each explicit/resolved initial value before table/sparse
+reservation and publication. A false result or C++ exception returns
+`ECS_INVALID` without publishing an entity or changing the caller's output
+handles. Initial requirement traversal may prepare internal scratch; the
+native callback itself must be pure and must not reenter/mutate the world.
+The exception boundary uses the C++ runtime, not STL containers or a new
+per-entity resource.
 
 All missing components are prepared before publication; one final archetype
 migration (not one per dependency), sparse membership committed after preflight.

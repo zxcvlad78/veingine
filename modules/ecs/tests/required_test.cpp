@@ -185,6 +185,55 @@ static void aligned_requirement_defaults(){
           "typed validator receives aligned bundle defaults in archetype and sparse storage");
     ecs_destroy(w);
 }
+struct PreflightFailure {EcsComponent denied;bool throws;unsigned calls;};
+static bool initial_failure(EcsComponent id,const void *,void *opaque){
+    auto &f=*static_cast<PreflightFailure *>(opaque);
+    ++f.calls;
+    if(id!=f.denied)return true;
+    if(f.throws)throw 3;
+    return false;
+}
+static void initial_callback_failures(){
+    auto *w=ecs_create({8,8,8});check(w,"native preflight world");
+    const auto a=reg(w,ECS_ARCHETYPE),b=reg(w,ECS_ARCHETYPE),root=reg(w,ECS_ARCHETYPE,true),sparse=reg(w,ECS_SPARSE);
+    const int value=29,sparse_default=41;
+    check(ecs_require(w,root,a,&value)==ECS_OK&&ecs_require(w,root,b,&value)==ECS_OK&&
+          ecs_require(w,root,sparse,&sparse_default)==ECS_OK,"required preflight closure");
+    const EcsComponent plain[]{a,b};
+    // Exercise both direct dense-only and required/sparse closure paths.
+    const EcsTypes cases[]{{plain,2},{&root,1}};
+    const void *values[]{&value,&value};
+    const bool throws[]{false,true};
+    for(unsigned path=0;path<2;++path){
+        const auto before=ecs_stats(w);
+        const auto available=ecs_available_entities(w);
+        for(bool exception:throws){
+            PreflightFailure state{path? sparse:b,exception,0};
+            EcsEntity output[2]{{0x1234,0x5678},{0x4321,0x8765}};
+            const auto *initial=path?nullptr:values;
+            check(ecs_reserve_values(w,cases[path],initial,4,initial_failure,&state)==ECS_INVALID&&
+                  state.calls>0&&stats_equal(before,ecs_stats(w))&&ecs_available_entities(w)==available,
+                  "reserve rejects false or exception before table/sparse reservation");
+            state.calls=0;
+            check(ecs_spawn_many_values(w,cases[path],initial,2,output,initial_failure,&state)==ECS_INVALID&&
+                  state.calls>0&&output[0].index==0x1234&&output[0].generation==0x5678&&
+                  output[1].index==0x4321&&output[1].generation==0x8765&&
+                  stats_equal(before,ecs_stats(w))&&ecs_available_entities(w)==available,
+                  "spawn rejection preserves output, ECS stats and free handles");
+        }
+        PreflightFailure allow{UINT32_MAX,false,0};EcsEntity output[2]{};
+        const auto *initial=path?nullptr:values;
+        check(ecs_reserve_values(w,cases[path],initial,2,initial_failure,&allow)==ECS_OK&&
+              ecs_spawn_many_values(w,cases[path],initial,2,output,initial_failure,&allow)==ECS_OK,
+              "successful retry of both reserve and spawn");
+        for(const auto entity:output){
+            check(read(w,entity,a)==value&&read(w,entity,b)==value&&(!path||read(w,entity,sparse)==sparse_default),
+                  "committed explicit/required values after retry");
+            check(ecs_despawn(w,entity)==ECS_OK,"remove retry fixture");
+        }
+    }
+    ecs_destroy(w);
+}
 static void failures() {
     auto *w = ecs_create({4, 8, 1}); // empty archetype only
     auto a = reg(w, ECS_SPARSE), b = reg(w, ECS_ARCHETYPE);
@@ -402,6 +451,7 @@ int main() {
     atomic_exchange();
     registration_bundle();reserve_exchange_contract();
     aligned_requirement_defaults();
+    initial_callback_failures();
     failures();
 #if defined(VEINGINE_TEST_WRAP_ECS_ALLOC)
     bundle_allocation_failures();

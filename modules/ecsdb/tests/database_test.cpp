@@ -128,11 +128,40 @@ static void bulk_bench(){
     printf("ECSDB synthetic 100k actual bulk ECS entities: %.3f ms, %zu ECS allocated bytes, no increase after reserve\n",elapsed,before);
     free(entities);d::draft_destroy(draft);d::database_destroy(db);e::ecs_destroy(w);
 }
+static bool throwing_motion(const void *p){
+    const auto &v=*static_cast<const MotionA *>(p);
+    if(v.speed==99.f)throw 9;
+    return v.speed>=0.f;
+}
+static void native_validator_retry(){
+    auto *w=e::ecs_create({8,8,8});
+    auto authored=motion_a;authored.validate=throwing_motion;
+    const d::ComponentSpec spec{&authored,nullptr,0};
+    auto *db=d::database_register(w,&spec,1,4096);
+    auto *draft=d::draft_create(db);
+    check(w&&db&&draft,"native validator retry fixture");
+    MotionA chosen{5.5f,true,44,"prior"};
+    check(d::draft_set_native(draft,0,&chosen),"initial authored native value");
+    auto rejected=chosen;rejected.speed=99.f;
+    check(!d::draft_set_native(draft,0,&rejected),"throwing native authored value rejected");
+    const auto *prior=static_cast<const MotionA *>(d::draft_value(draft,uint32_t(0)));
+    check(prior&&prior->speed==5.5f&&prior->serial==44&&!strcmp(prior->label,"prior"),"draft value unchanged");
+    check(d::draft_property(draft,"motion","speed","99"),"scalar authoring stages value before full validation");
+    e::EcsEntity out{91,92};
+    const auto before=e::ecs_stats(w);
+    check(d::draft_spawn(draft,&out)==e::ECS_INVALID&&out.index==91&&out.generation==92&&
+          e::ecs_stats(w).entities==before.entities,"throwing validator cannot publish staged composition");
+    check(d::draft_set_native(draft,0,&chosen)&&d::draft_spawn(draft,&out)==e::ECS_OK,"repaired draft spawns");
+    const auto *live=static_cast<const MotionA *>(e::ecs_get_const(w,out,d::database_binding(db,0)->component));
+    check(live&&live->speed==chosen.speed&&live->serial==chosen.serial,"actual ECS value after retry");
+    d::draft_destroy(draft);d::database_destroy(db);e::ecs_destroy(w);
+}
 int main(int argc,char **argv){
     if(argc==2&&!strcmp(argv[1],"--bench")){bulk_bench();return 0;}
     register_bundle();
     dependency_validation();
     aligned_dependency_validation();
+    native_validator_retry();
     auto *a=e::ecs_create({20,20,20}),*b=e::ecs_create({20,20,20});
     e::EcsComponent ma{},mb{},ta{},tb{},dummy{},dependency{},native_only{};
     check(a&&b&&e::ecs_register(a,motion_a.storage,&ma)==e::ECS_OK&&e::ecs_register(a,tag.storage,&ta)==e::ECS_OK&&

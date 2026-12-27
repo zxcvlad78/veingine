@@ -27,6 +27,7 @@ struct Schema {
     uint32_t property_count;
     bool required; // Structural authored component: cannot be removed.
     // Optional native invariant, shared by every external consumer. Pure, trusted.
+    // A C++ exception is treated as invalid. No callback side effects are rolled back.
     bool (*validate)(const void *){};
     uint32_t version{1}; // increment for incompatible semantic changes
 };
