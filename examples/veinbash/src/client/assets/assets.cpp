@@ -864,7 +864,7 @@ bool client_bind_regions(ClientAssets &a,const World &world){
     return true;
 }
 void client_assets_destroy(ClientAssets *a) {
-    if (!a)
+    if (!a || (a->server && !assets::asset_server_can_mutate(a->server)))
         return;
     console_assets_destroy(a->console,a->server);
     if(a->schemas.bundle&&!assets::asset_stats(a->server).pending){

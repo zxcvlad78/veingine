@@ -53,7 +53,7 @@ MatchSaveStatus session_save(const MatchSession &s,const Options &o){
     return match_save_file(*s.match,o.save_on_stop,s.authority_fingerprint,o.save_limits,!o.replace_save);
 }
 void session_close(MatchSession *s){
-    if(!s)return;
+    if(!s||(s->assets&&!assets::asset_server_can_mutate(s->assets)))return;
     match_destroy(s->match);s->match=nullptr;
     if(s->schemas.bundle&&!assets::asset_stats(s->assets).pending){
         if(s->content_handle.generation)assets::asset_release(s->assets,s->content_handle);

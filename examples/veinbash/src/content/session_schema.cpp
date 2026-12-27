@@ -9,7 +9,7 @@ bool session_schemas_load(SessionSchemas &s,assets::AssetServer *server,assets::
     const char *const *keys,uint32_t count,ContentLimits &limits,uint64_t authority,uint64_t *fingerprint,
     SessionAssetWait wait,void *context){
     using namespace assets;
-    if(!server||!asset_type_matches(server,raw_type,raw_bytes_asset_tag())||!fingerprint||!wait||s.bundle||s.type.index||limits.schema_bundle||
+    if(!server||!asset_server_can_mutate(server)||!asset_type_matches(server,raw_type,raw_bytes_asset_tag())||!fingerprint||!wait||s.bundle||s.type.index||limits.schema_bundle||
        limits.additional_schemas||limits.additional_schema_count||!authority||count>session_schema_file_limit||(count&&!keys))return false;
     if(!count){*fingerprint=authority;return true;}
     for(uint32_t i=0;i<count;++i)if(!keys[i]||!path_valid(keys[i],strlen(keys[i]))||
@@ -46,6 +46,10 @@ bool session_schemas_load(SessionSchemas &s,assets::AssetServer *server,assets::
     printf("Session schema assets: %u files, %u components, %u requirements, exact bytes pinned.\n",count,components,schema::schema_bundle_requirement_count(bundle));
     return true;
 }
-void session_schemas_release(SessionSchemas &s){schema::schema_bundle_destroy(s.bundle);s.bundle=nullptr;}
+assets::AssetStatus session_schemas_release(SessionSchemas &s){
+    const auto status=schema::schema_bundle_destroy(s.bundle);
+    if(status!=assets::ASSET_BUSY)s.bundle=nullptr;
+    return status;
+}
 void session_schemas_discard_after_server_destroy(SessionSchemas &s){schema::schema_bundle_discard_after_server_destroy(s.bundle);s.bundle=nullptr;}
 }

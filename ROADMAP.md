@@ -73,6 +73,9 @@
 - [x] AssetServer: contain native C++ callback exceptions at decode/finalize/destroy,
   precise phase diagnostics, old revision preservation, deterministic worker
   cleanup/cancel/shutdown, one-time resource destruction.
+- [x] Asset-backed mod schema bundles: owner-only pin/destruction, retry-safe
+  foreign/reentrant rejection, immutable pinned graph registration without
+  mutable AssetServer lookups, actual session and concurrent world tests.
 - [ ] AssetServer: custom types/leases, безопасная загрузка и единая
   schema/codec, async/hot reload diagnostics, зависимые asset references,
   portable mounts, packaged mod pipeline and version compatibility.

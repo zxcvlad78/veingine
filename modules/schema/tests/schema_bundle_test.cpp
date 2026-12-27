@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include <pthread.h>
+#include <unistd.h>
 namespace a=veingine::assets;namespace e=veingine::ecs;namespace s=veingine::schema;
 #define CHECK(v) do{if(!(v)){fprintf(stderr,"%d: %s\n",__LINE__,#v);return 1;}}while(0)
 namespace {
@@ -27,9 +29,64 @@ bool wait(a::AssetServer *server,a::AssetHandle h,a::AssetState expected){
     }
     return false;
 }
+struct Foreign {
+    a::AssetServer *server;
+    a::AssetHandle handle;
+    s::SchemaBundle *bundle;
+    bool refused{};
+    a::AssetStatus released{};
+};
+void *foreign_mutation(void *opaque){
+    auto &c=*static_cast<Foreign *>(opaque);a::AssetError error{};
+    c.refused=!s::schema_bundle_pin(c.server,&c.handle,1,8,1024,&error)&&error.status==a::ASSET_BUSY;
+    c.released=s::schema_bundle_destroy(c.bundle);
+    return nullptr;
+}
+a::AssetError scratch_decode(const a::AssetInput &,a::AssetArena *arena,void *,void **out){
+    auto *v=static_cast<uint8_t *>(a::asset_allocate(arena,1,1));
+    if(!v)return {a::asset_allocation_status(arena),0};
+    *v=1;*out=v;return {a::ASSET_OK,0};
+}
+a::AssetError reentrant_finalize(const void *,a::AssetArena *arena,void *opaque,void **out){
+    auto &c=*static_cast<Foreign *>(opaque);foreign_mutation(&c);
+    return scratch_decode({},arena,nullptr,out);
+}
+struct ParallelRead {
+    const s::SchemaBundle *bundle;
+    bool started{},stop{},ok{};
+    uint32_t reads{};
+};
+bool register_independent_world(const s::SchemaBundle *bundle){
+    auto *w=e::ecs_create({8,8,8});if(!w)return false;
+    const s::ComponentSpec native{&native_schema,nullptr,0};
+    auto *db=s::schema_bundle_register_combined(bundle,w,&native,1,nullptr,0,1024,true);
+    bool ok=false;
+    if(db){
+        const auto *tag=s::registry_find(db,"mod.marker"),*skill=s::registry_find(db,"mod.skill"),*stats=s::registry_find(db,"native.stats");
+        e::EcsEntity subject{};
+        if(tag&&skill&&stats&&e::ecs_spawn(w,{&tag->binding.component,1},&subject)==e::ECS_OK){
+            const auto *x=static_cast<const uint32_t *>(e::ecs_get_const(w,subject,stats->binding.component));
+            const auto *y=e::ecs_get_const(w,subject,skill->binding.component);char label[32]{};
+            ok=x&&*x==native_default&&y&&s::property_format(skill->binding.schema->properties[0],y,label,sizeof(label))&&!strcmp(label,"7");
+        }
+        s::registry_destroy(db);
+    }
+    e::ecs_destroy(w);return ok;
+}
+void *parallel_read(void *opaque){
+    auto &c=*static_cast<ParallelRead *>(opaque);
+    __atomic_store_n(&c.started,true,__ATOMIC_RELEASE);
+    c.ok=true;
+    do{
+        if(!register_independent_world(c.bundle)){c.ok=false;break;}
+        ++c.reads;
+    }while((c.reads<32||!__atomic_load_n(&c.stop,__ATOMIC_ACQUIRE))&&c.reads<100000);
+    return nullptr;
+}
+
 }
 int main(){
-    auto *server=a::asset_server_create({nullptr,8,2,4,1,128,4096,1<<20,1024});
+    auto *server=a::asset_server_create({nullptr,8,3,4,1,128,4096,1<<20,1024});
     a::AssetTypeId schema_type{},raw_type{};s::SchemaFileLimits file_limits{};file_limits.max_requirements=8;
     char diagnostic[128]{};auto one=file_limits;one.max_requirements=1;
     CHECK(!s::schema_file_decode(marker2,sizeof(marker2)-1,{},diagnostic,sizeof(diagnostic))); // legacy consumer rejects graph
@@ -57,7 +114,21 @@ int main(){
     CHECK(n==2&&!strcmp(schemas[0]->key,"mod.marker")&&!strcmp(schemas[1]->key,"mod.skill"));
     const auto *resident=static_cast<const s::SchemaFile *>(a::asset_get(server,h[0],schema_type));uint32_t count{};
     CHECK(s::schema_file_data(resident,&count)==schemas[1]&&count==1); // no duplicate graph
-    CHECK(a::asset_release(server,h[0])==a::ASSET_OK&&a::asset_release(server,h[1])==a::ASSET_OK);
+    Foreign foreign{server,h[0],bundle};pthread_t thread{};
+    CHECK(pthread_create(&thread,nullptr,foreign_mutation,&foreign)==0&&pthread_join(thread,nullptr)==0);
+    CHECK(foreign.refused&&foreign.released==a::ASSET_BUSY&&a::asset_info(server,h[0],&info)==a::ASSET_OK&&info.references==2&&
+          a::asset_info(server,h[1],&info)==a::ASSET_OK&&info.references==2);
+    // Also refuse pin/destroy while a native owner finalizer is executing.
+    foreign.refused=false;foreign.released=a::ASSET_OK;
+    a::AssetTypeId callback_type{};a::AssetHandle probe{};
+    CHECK(a::asset_register(server,{scratch_decode,reentrant_finalize,nullptr,&foreign},&callback_type)==a::ASSET_OK&&
+          a::asset_request_memory(server,callback_type,"mod/reentrant",0,nullptr,0,&probe)==a::ASSET_OK&&wait(server,probe,a::ASSET_READY));
+    CHECK(foreign.refused&&foreign.released==a::ASSET_BUSY&&a::asset_release(server,probe)==a::ASSET_OK&&
+          a::asset_info(server,h[0],&info)==a::ASSET_OK&&info.references==2&&
+          a::asset_info(server,h[1],&info)==a::ASSET_OK&&info.references==2);
+    // Retain one ordinary reference to prove reload can resume after the
+    // owner finally destroys the exact bundle; the other is pin-only.
+    CHECK(a::asset_release(server,h[1])==a::ASSET_OK);
     CHECK(a::asset_reload_memory(server,h[0],skill,sizeof(skill)-1)==a::ASSET_BUSY);
     auto *w=e::ecs_create({8,8,8});CHECK(w);
     const s::BundleRequirement cycle[]{{"mod.marker","mod.skill"},{"mod.skill","mod.marker"}},duplicate[]{{"mod.marker","mod.skill"},{"mod.marker","mod.skill"}},
@@ -73,8 +144,12 @@ int main(){
     const auto *value=e::ecs_get_const(w,subject,skill_entry->binding.component);char label[64]{};
     CHECK(value&&s::property_format(schemas[1]->properties[0],value,label,sizeof(label))&&!strcmp(label,"7"));
     CHECK(s::property_format(schemas[1]->properties[1],value,label,sizeof(label))&&!strcmp(label,"Novice"));
-    s::registry_destroy(db);e::ecs_destroy(w);s::schema_bundle_destroy(bundle);
-    CHECK(a::asset_info(server,h[0],&info)==a::ASSET_STALE&&a::asset_info(server,h[1],&info)==a::ASSET_STALE);
+    s::registry_destroy(db);e::ecs_destroy(w);CHECK(s::schema_bundle_destroy(bundle)==a::ASSET_OK);
+    CHECK(a::asset_info(server,h[0],&info)==a::ASSET_OK&&info.references==1&&info.revision==1&&
+          a::asset_info(server,h[1],&info)==a::ASSET_STALE);
+    CHECK(a::asset_reload_memory(server,h[0],skill,sizeof(skill)-1)==a::ASSET_OK&&wait(server,h[0],a::ASSET_READY)&&
+          a::asset_info(server,h[0],&info)==a::ASSET_OK&&info.revision==2&&a::asset_release(server,h[0])==a::ASSET_OK);
+    CHECK(a::asset_info(server,h[0],&info)==a::ASSET_STALE);
     // Genuine file-authored v2 requirement edges, including custom-to-native.
     CHECK(a::asset_request_memory(server,schema_type,"mod/skill.schema",0,skill,sizeof(skill)-1,h)==a::ASSET_OK);
     CHECK(a::asset_request_memory(server,schema_type,"mod/marker2.schema",0,marker2,sizeof(marker2)-1,h+1)==a::ASSET_OK);
@@ -95,8 +170,36 @@ int main(){
           e::ecs_has(w,subject,skill_entry->binding.component)&&e::ecs_has(w,subject,native_entry->binding.component));
     const auto *stats=static_cast<const uint32_t *>(e::ecs_get_const(w,subject,native_entry->binding.component));
     CHECK(stats&&*stats==native_default);
-    s::registry_destroy(db);e::ecs_destroy(w);s::schema_bundle_destroy(bundle);
-    a::asset_server_destroy(server);
+    s::registry_destroy(db);e::ecs_destroy(w);
+    // A pinned file graph can supply immutable data to another thread's own
+    // ECS world without reading mutable AssetServer slots/metadata. The owner
+    // churns unrelated assets while the reader repeatedly registers worlds.
+    ParallelRead parallel{bundle};CHECK(pthread_create(&thread,nullptr,parallel_read,&parallel)==0);
+    for(uint32_t i=0;i<50000&&!__atomic_load_n(&parallel.started,__ATOMIC_ACQUIRE);++i)usleep(100);
+    CHECK(__atomic_load_n(&parallel.started,__ATOMIC_ACQUIRE));
+    bool ok=true;
+    for(uint32_t i=0;i<64&&ok;++i){
+        a::AssetHandle churn{};
+        ok=a::asset_request_memory(server,raw_type,"mod/churn",i,skill,sizeof(skill)-1,&churn)==a::ASSET_OK&&
+           wait(server,churn,a::ASSET_READY)&&a::asset_release(server,churn)==a::ASSET_OK;
+    }
+    __atomic_store_n(&parallel.stop,true,__ATOMIC_RELEASE);
+    CHECK(pthread_join(thread,nullptr)==0&&ok&&parallel.ok&&parallel.reads>=32);
+    CHECK(s::schema_bundle_destroy(bundle)==a::ASSET_OK&&a::asset_info(server,h[0],&info)==a::ASSET_STALE&&
+          a::asset_info(server,h[1],&info)==a::ASSET_STALE);
+    // Deliberate native caller contract violation: consuming someone else's
+    // pin is not supported. The owner teardown diagnoses the invalid unpin
+    // but still cleans every independent remaining pin and bundle metadata.
+    CHECK(a::asset_request_memory(server,schema_type,"mod/skill.schema",0,skill,sizeof(skill)-1,h)==a::ASSET_OK);
+    CHECK(a::asset_request_memory(server,schema_type,"mod/marker.schema",0,marker,sizeof(marker)-1,h+1)==a::ASSET_OK);
+    CHECK(wait(server,h[0],a::ASSET_READY)&&wait(server,h[1],a::ASSET_READY));
+    bundle=s::schema_bundle_pin(server,h,2,8,1024,&error);CHECK(bundle);
+    CHECK(a::asset_unpin(server,h[1])==a::ASSET_OK&&s::schema_bundle_destroy(bundle)==a::ASSET_INVALID);
+    CHECK(a::asset_info(server,h[0],&info)==a::ASSET_OK&&info.references==1&&
+          a::asset_info(server,h[1],&info)==a::ASSET_OK&&info.references==1&&
+          a::asset_release(server,h[0])==a::ASSET_OK&&a::asset_release(server,h[1])==a::ASSET_OK);
+    CHECK(s::schema_bundle_destroy(nullptr)==a::ASSET_OK&&a::asset_server_destroy(server)==a::ASSET_OK);
+    printf("Bundle owner admission and immutable parallel registration: %u genuine independent worlds PASS\n",parallel.reads);
     puts("SchemaFile v2: explicit require edges, legacy opt-in rejection, native/custom atomic registration and cycle rollback");
     puts("Schema bundle: typed assets, exact pinned graph, atomic require/default closure, invalid candidate rollback");
     return 0;

@@ -4,9 +4,13 @@
 #include <string.h>
 namespace veingine::schema {
 namespace a=assets;
+struct PinnedSchemaFile {
+    a::AssetHandle handle;
+    const SchemaFile *file; // immutable while this exact pin is held
+};
 struct SchemaBundle {
     a::AssetServer *server;
-    a::AssetHandle *files;
+    PinnedSchemaFile *files;
     uint32_t file_count,component_count,requirement_count;
     const Schema **components;
 };
@@ -18,11 +22,12 @@ SchemaBundle *fail(SchemaBundle *b,a::AssetError *error,a::AssetStatus status,in
 SchemaBundle *schema_bundle_pin(a::AssetServer *server,const a::AssetHandle *files,uint32_t count,
     uint32_t max_components,size_t max_native_bytes,a::AssetError *error){
     if(!server||!files||!count||!max_components||count>max_components||
-       size_t(count)>SIZE_MAX/sizeof(a::AssetHandle)||size_t(max_components)>SIZE_MAX/sizeof(const Schema *))
+       size_t(count)>SIZE_MAX/sizeof(PinnedSchemaFile)||size_t(max_components)>SIZE_MAX/sizeof(const Schema *))
         return fail(nullptr,error,a::ASSET_INVALID);
+    if(!a::asset_server_can_mutate(server))return fail(nullptr,error,a::ASSET_BUSY);
     auto *b=static_cast<SchemaBundle *>(calloc(1,sizeof(SchemaBundle)));
     if(!b)return fail(nullptr,error,a::ASSET_MEMORY);
-    b->server=server;b->files=static_cast<a::AssetHandle *>(malloc(size_t(count)*sizeof(*b->files)));
+    b->server=server;b->files=static_cast<PinnedSchemaFile *>(malloc(size_t(count)*sizeof(*b->files)));
     if(!b->files)return fail(b,error,a::ASSET_MEMORY);
     for(uint32_t i=0;i<count;++i){
         a::AssetInfo info{};
@@ -32,11 +37,12 @@ SchemaBundle *schema_bundle_pin(a::AssetServer *server,const a::AssetHandle *fil
         const void *payload=nullptr;
         const auto pinned=a::asset_pin_ready(server,files[i],info.type,&payload);
         if(pinned!=a::ASSET_OK)return fail(b,error,pinned);
-        b->files[b->file_count++]=files[i];
-        uint32_t n{};if(!schema_file_data(static_cast<const SchemaFile *>(payload),&n)||!n)return fail(b,error,a::ASSET_DECODE);
+        auto *file=static_cast<const SchemaFile *>(payload);
+        b->files[b->file_count++]={files[i],file};
+        uint32_t n{};if(!schema_file_data(file,&n)||!n)return fail(b,error,a::ASSET_DECODE);
         if(n>max_components-b->component_count)return fail(b,error,a::ASSET_LIMIT);
         b->component_count+=n;
-        uint32_t edges{};schema_file_requirements(static_cast<const SchemaFile *>(payload),&edges);
+        uint32_t edges{};schema_file_requirements(file,&edges);
         if(edges>UINT32_MAX-b->requirement_count)return fail(b,error,a::ASSET_LIMIT);
         b->requirement_count+=edges;
     }
@@ -44,9 +50,7 @@ SchemaBundle *schema_bundle_pin(a::AssetServer *server,const a::AssetHandle *fil
     if(!b->components)return fail(b,error,a::ASSET_MEMORY);
     uint32_t at=0;
     for(uint32_t i=0;i<b->file_count;++i){
-        a::AssetInfo info{};if(a::asset_info(server,b->files[i],&info)!=a::ASSET_OK)return fail(b,error,a::ASSET_STALE);
-        const auto *f=static_cast<const SchemaFile *>(a::asset_get(server,b->files[i],info.type));
-        uint32_t n{};const auto *schemas=schema_file_data(f,&n);
+        uint32_t n{};const auto *schemas=schema_file_data(b->files[i].file,&n);
         if(!schemas||n>b->component_count-at)return fail(b,error,a::ASSET_DECODE);
         for(uint32_t j=0;j<n;++j)b->components[at++]=schemas+j;
     }
@@ -63,10 +67,18 @@ SchemaBundle *schema_bundle_pin(a::AssetServer *server,const a::AssetHandle *fil
 namespace {
 void free_bundle_metadata(SchemaBundle *b){if(b){free(b->components);free(b->files);free(b);}}
 }
-void schema_bundle_destroy(SchemaBundle *b){
-    if(!b)return;
-    for(uint32_t i=0;i<b->file_count;++i)a::asset_unpin(b->server,b->files[i]);
+a::AssetStatus schema_bundle_destroy(SchemaBundle *b){
+    if(!b)return a::ASSET_OK;
+    // Once admitted on the owner thread, consume the whole bundle. A
+    // foreign or reentrant caller must not lose the only pin references.
+    if(!a::asset_server_can_mutate(b->server))return a::ASSET_BUSY;
+    a::AssetStatus result=a::ASSET_OK;
+    for(uint32_t i=b->file_count;i;--i){
+        const auto status=a::asset_unpin(b->server,b->files[i-1].handle);
+        if(result==a::ASSET_OK&&status!=a::ASSET_OK)result=status;
+    }
     free_bundle_metadata(b);
+    return result;
 }
 void schema_bundle_discard_after_server_destroy(SchemaBundle *b){free_bundle_metadata(b);}
 const Schema *const *schema_bundle_data(const SchemaBundle *b,uint32_t *count){
@@ -77,11 +89,7 @@ uint32_t schema_bundle_requirement_count(const SchemaBundle *b){return b?b->requ
 namespace {
 template<typename F> bool visit_requirements(const SchemaBundle &b,const BundleRequirement *external,uint32_t count,F visit){
     for(uint32_t i=0;i<b.file_count;++i){
-        a::AssetInfo info{};
-        if(a::asset_info(b.server,b.files[i],&info)!=a::ASSET_OK)return false;
-        const auto *f=static_cast<const SchemaFile *>(a::asset_get(b.server,b.files[i],info.type));
-        if(!f)return false;
-        uint32_t n{};const auto *edges=schema_file_requirements(f,&n);
+        uint32_t n{};const auto *edges=schema_file_requirements(b.files[i].file,&n);
         for(uint32_t j=0;j<n;++j)if(!visit(edges[j]))return false;
     }
     for(uint32_t j=0;j<count;++j)if(!visit(external[j]))return false;

@@ -22,6 +22,26 @@ a::AssetServer *open(const char *root,a::AssetTypeId *raw){
     if(!server||a::asset_register(server,a::raw_bytes_asset_loader(),raw)!=a::ASSET_OK){a::asset_server_destroy(server);return nullptr;}
     return server;
 }
+struct ForeignSession {
+    a::AssetServer *server;
+    a::AssetTypeId raw;
+    const char *const *keys;
+    v::SessionSchemas *state;
+    v::ContentLimits *configured;
+    uint64_t *output;
+    bool loaded{};
+    a::AssetStatus released{};
+};
+void *foreign_session_load(void *opaque){
+    auto &c=*static_cast<ForeignSession *>(opaque);
+    c.loaded=v::session_schemas_load(*c.state,c.server,c.raw,c.keys,2,*c.configured,1234,c.output,wait,nullptr);
+    return nullptr;
+}
+void *foreign_session_release(void *opaque){
+    auto &c=*static_cast<ForeignSession *>(opaque);
+    c.released=v::session_schemas_release(*c.state);
+    return nullptr;
+}
 struct Delayed {const s::SchemaBundle *bundle{};bool started{},destroying{},allow_read{},done{},read{};};
 a::AssetError delayed(const a::AssetInput &,a::AssetArena *arena,void *opaque,void **out){
     auto &d=*static_cast<Delayed *>(opaque);__atomic_store_n(&d.started,true,__ATOMIC_RELEASE);
@@ -61,14 +81,23 @@ int main(){
     }
     {
         a::AssetTypeId raw{};auto *server=open(dir,&raw);CHECK(server);
-        v::SessionSchemas state{};auto configured=limits;uint64_t output{};
+        v::SessionSchemas state{};auto configured=limits;uint64_t output=777;
+        ForeignSession foreign{server,raw,keys,&state,&configured,&output};pthread_t thread{};
+        CHECK(pthread_create(&thread,nullptr,foreign_session_load,&foreign)==0&&pthread_join(thread,nullptr)==0);
+        CHECK(!foreign.loaded&&!state.bundle&&!state.type.index&&!configured.schema_bundle&&output==777&&!a::asset_stats(server).entries);
         CHECK(v::session_schemas_load(state,server,raw,keys,2,configured,1234,&output,wait,nullptr)&&output==expected&&configured.schema_bundle==state.bundle);
         CHECK(a::asset_stats(server).ready==2&&a::asset_stats(server).pending==0);
         a::AssetHandle reused{};
         CHECK(a::asset_request_memory(server,state.type,keys[0],0,first,sizeof(first)-1,&reused)==a::ASSET_OK);
         a::AssetInfo info{};CHECK(a::asset_info(server,reused,&info)==a::ASSET_OK&&info.references==2&&a::asset_release(server,reused)==a::ASSET_OK&&
               a::asset_reload_memory(server,reused,first,sizeof(first)-1)==a::ASSET_BUSY);
-        v::session_schemas_release(state);CHECK(a::asset_info(server,reused,&info)==a::ASSET_STALE&&!a::asset_stats(server).ready);
+        auto *bundle=state.bundle;
+        CHECK(pthread_create(&thread,nullptr,foreign_session_release,&foreign)==0&&pthread_join(thread,nullptr)==0);
+        CHECK(foreign.released==a::ASSET_BUSY&&state.bundle==bundle&&configured.schema_bundle==bundle&&
+              a::asset_info(server,reused,&info)==a::ASSET_OK&&info.references==1&&
+              a::asset_reload_memory(server,reused,first,sizeof(first)-1)==a::ASSET_BUSY);
+        CHECK(v::session_schemas_release(state)==a::ASSET_OK&&!state.bundle&&
+              a::asset_info(server,reused,&info)==a::ASSET_STALE&&!a::asset_stats(server).ready);
         a::asset_server_destroy(server);
     }
     {

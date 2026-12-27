@@ -23,9 +23,26 @@ end
 ### Asset-backed custom ECS components
 A ready schema asset can be pinned with `asset_pin_ready` (an additional
 reference which blocks reload until `asset_unpin`). `schema_bundle_pin`
-pins the selected typed SchemaFile assets, checks the shared canonical registry
-and exposes their existing immutable descriptor graph. Destroy all consumers,
-registries and worlds before releasing the bundle. This is not a second schema
+pins the selected typed SchemaFile assets on the AssetServer owner thread,
+checks the shared canonical registry and exposes their existing immutable
+descriptor graph. It retains each exact pin and the corresponding immutable
+SchemaFile pointer. Registration reads the pinned files directly instead
+of looking up mutable AssetServer slots on each requirement pass. Independent
+caller-owned ECS worlds may register from the same immutable bundle in
+parallel, including while the AssetServer owner uses unrelated resources.
+The caller must keep both the bundle and server alive and must not destroy
+or unpin their dependencies during those reads.
+
+Destroy all consumers, registries and worlds before releasing the bundle.
+A foreign-thread or reentrant `schema_bundle_pin` / `schema_bundle_destroy`
+returns ASSET_BUSY before acquiring or losing any pin. In particular, BUSY
+on destroy leaves the bundle valid for retry on the owner. An admitted
+owner destroy attempts every exact pin and consumes the bundle, reporting
+the first unpin failure (unexpected under the ownership contract); do not
+retry the consumed bundle. A null bundle is a successful no-op. Exceptional
+`schema_bundle_discard_after_server_destroy` is only for the already
+destroyed server, after workers and all consumers are gone. Veinbash session
+release preserves its live bundle on BUSY. This is not a second schema
 database. Ordinary retain alone does **not** prevent reload.
 
 For insertion-time ECS dependencies, authors may opt into format

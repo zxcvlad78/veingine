@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V202 — AssetServer callback failure containment (27.12.2026). Ранее записанные
+Текущий проверенный срез: V203 — immutable schema bundle lifetime (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -26,6 +26,63 @@
 - Последний verified build: 97/97 CPU, 97/97 ASan/UBSan с actual .NET;
   16/16 Veinbash transport tests (TCP/TLS, 8/16/32 seats),
   3/3 реальный SDL/Mesa GL. Видеокарта владельца и текущий бинарник не затронуты.
+
+### 27 декабря — V203: schema bundle pin ownership and immutable registration
+
+- Реальный baseline V202: foreign pthread вызвал schema_bundle_destroy;
+  asset_unpin refused BUSY, metadata freed anyway, one pin permanently
+  retained (556B), reload ASSET_BUSY. Fixture cleaned this lost pin
+  manually after reproducing. Also pin previously read AssetServer info
+  before owner admission. Fixed both before any asset lookup/allocation
+  or bundle free, including reentrant finalizer calls.
+- schema_bundle_destroy now returns AssetStatus; BUSY leaves exact bundle
+  and pins intact for retry on owner. Admitted owner destroy attempts
+  all exact pins once, consumes metadata and reports first unpin failure;
+  deliberately invalid native pin test cleans every remaining pin.
+  Null succeeds. SessionSchemas wrapper does not clear on BUSY, load
+  checks owner before reading asset metadata; client/dedicated teardown
+  guards owner before destroying match/assets. Trusted native lifetime
+  contract remains: destroy all consumers before bundle/server.
+- Each file record holds exact pin + its borrowed immutable SchemaFile
+  pointer (+8B per file, no duplicate descriptor or per-entity memory).
+  Second pass pin no longer performs asset_info/get; each registry
+  requirement pass visits immutable pinned graph directly (4 mutable
+  AssetServer lookups/file removed across two passes). Independent worlds
+  can register in parallel while owner churns unrelated assets, provided
+  bundle/server outlive all readers. No live schema mutation/hot-reload
+  of an active pinned registry; release first, then reload.
+- Actual fixture foreign pin/destroy and owner reentry BUSY preserve
+  refs, owner subsequent release opens reload revision2. Deliberate
+  invalid unpin reports failure but remaining independent pins reclaimed.
+  64 owner asset churns during background independent real ECS world
+  registrations, native/custom require/defaults verified: full Debug
+  20200 worlds, ASan/UBSan 3546, targeted ThreadSanitizer 3301 (exit0).
+  Debug20 and Release20 repeated fixture runs; standalone Werror3/3,
+  complete Werror97/97 (18.04s), ASan/UBSan97/97 (24.33s) real CLR/Jolt.
+  TSan targeted fixture only, not whole-project race-free or LSan claim.
+- Matched Release benchmark actual 64 typed files, 63 transitive
+  required defaults + explicit raw source zero, 16 warmups/256 measured
+  per run, five interleaved two-core runs. Identical checksum651168,
+  references all returned. Median of pin p50s 10.119→9.578µs;
+  register24.345→23.684µs, p95 pin14.317→14.107µs, register42.830→41.939µs
+  (variable tails; not game frame speed claim). Original benchmark
+  expected raw explicit source default instead of zero, failed baseline;
+  corrected fixture, not an engine behavior change.
+- Actual Veinbash session schema + mod runtime 2/2 (20.33s):
+  foreign startup/release owner-safe, exact typed assets (2 files,
+  3 components, 2 required edges), real modded menu, native custom ECS,
+  mutated field restored by MatchSave, local/dedicated save/load and
+  matching remote TCP movement; schema byte mismatch refuses connection
+  and saves, duplicate/missing/cycle/default no HEADLESS_READY.
+  Actual mod/remote screenshots inspected. Network16/16 (46.51s),
+  TLS 8/16/32 local seats; no WAN claim.
+- Real SDL/Mesa GL3/3, 11 skin RGBA byte-identical to V202, menu
+  42/614400 and game1/1024000 differing RGB pixels; actual gather9 timber
+  27.70s, harvest/cargo/skin/fog/audio timing, cap60;121 draw starts
+  min435.740ms software GL. Dedicated60 ticks2405 dropped0 transport
+  disabled. No art improvement/owner GPU performance claim, owner binary
+  unchanged. Next: job/schedule native callback failure and access scope
+  lifecycle, clean reentrancy and measured normal dispatch.
 
 ### 27 декабря — V202: AssetServer native callback exceptions and lifecycle
 

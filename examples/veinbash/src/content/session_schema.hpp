@@ -20,6 +20,6 @@ using SessionAssetWait=bool (*)(assets::AssetServer *,assets::AssetHandle,void *
 bool session_schemas_load(SessionSchemas &,assets::AssetServer *,assets::AssetTypeId raw_type,
     const char *const *keys,uint32_t count,ContentLimits &,uint64_t authority,uint64_t *fingerprint,
     SessionAssetWait,void *context);
-void session_schemas_release(SessionSchemas &); // after Content and World, no pending decoder
+assets::AssetStatus session_schemas_release(SessionSchemas &); // owner after Content and World; BUSY keeps bundle
 void session_schemas_discard_after_server_destroy(SessionSchemas &); // timeout/cancel teardown after actual worker join
 }
