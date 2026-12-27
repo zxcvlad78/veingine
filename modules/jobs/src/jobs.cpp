@@ -22,7 +22,7 @@ struct JobState {
     JobRangeFn fn;
     void *context;
     size_t next, count, remaining;
-    size_t caller_ranges, worker_ranges;
+    size_t caller_ranges, worker_ranges, failed_ranges;
     size_t nested_running; // Synchronous nested calls still hold the target pool alive.
     bool running, stopping;
 };
@@ -31,11 +31,17 @@ static thread_local bool inside_callback = false;
 
 static JobResult result(JobStatus status, int error = 0) { return {status, error}; }
 
-static void execute(JobRangeFn fn, void *context, JobRange range) {
+static bool execute(JobRangeFn fn, void *context, JobRange range) {
     const bool previous = inside_callback;
     inside_callback = true;
-    fn(context, range.begin, range.end);
+    bool ok = true;
+    try {
+        fn(context, range.begin, range.end);
+    } catch (...) {
+        ok = false;
+    }
     inside_callback = previous;
+    return ok;
 }
 
 static void *worker_main(void *opaque) {
@@ -50,9 +56,10 @@ static void *worker_main(void *opaque) {
         JobRangeFn fn = state->fn;
         void *context = state->context;
         pthread_mutex_unlock(&state->mutex);
-        execute(fn, context, range);
+        const bool ok = execute(fn, context, range);
         pthread_mutex_lock(&state->mutex);
         ++state->worker_ranges;
+        if (!ok) ++state->failed_ranges;
         if (--state->remaining == 0)
             pthread_cond_signal(&state->completed);
     }
@@ -216,13 +223,13 @@ JobResult job_parallel_for(JobPool *pool, size_t count, uint64_t cost, JobMode m
         }
         ++state->nested_running;
         pthread_mutex_unlock(&state->mutex);
-        execute(fn, context, {0, count});
+        const bool ok = execute(fn, context, {0, count});
         pthread_mutex_lock(&state->mutex);
         --state->nested_running;
         pthread_mutex_unlock(&state->mutex);
         if (stats)
-            *stats = {false, 1, 1, 0};
-        return result(job_ok);
+            *stats = {false, 1, 1, 0, size_t(!ok)};
+        return result(ok ? job_ok : job_callback_exception);
     }
 
     pthread_mutex_lock(&state->mutex);
@@ -233,13 +240,13 @@ JobResult job_parallel_for(JobPool *pool, size_t count, uint64_t cost, JobMode m
     state->running = true;
     if (ranges == 1) {
         pthread_mutex_unlock(&state->mutex);
-        execute(fn, context, {0, count});
+        const bool ok = execute(fn, context, {0, count});
         pthread_mutex_lock(&state->mutex);
         state->running = false;
         pthread_mutex_unlock(&state->mutex);
         if (stats)
-            *stats = {false, 1, 1, 0};
-        return result(job_ok);
+            *stats = {false, 1, 1, 0, size_t(!ok)};
+        return result(ok ? job_ok : job_callback_exception);
     }
 
     // Balanced, disjoint ranges using quotient/remainder, without multiplication overflow.
@@ -255,26 +262,28 @@ JobResult job_parallel_for(JobPool *pool, size_t count, uint64_t cost, JobMode m
     state->next = 0;
     state->count = ranges;
     state->remaining = ranges;
-    state->caller_ranges = state->worker_ranges = 0;
+    state->caller_ranges = state->worker_ranges = state->failed_ranges = 0;
     pthread_cond_broadcast(&state->available);
 
     while (state->next < state->count) {
         const JobRange range = state->queue[state->next++];
         pthread_mutex_unlock(&state->mutex);
-        execute(fn, context, range);
+        const bool ok = execute(fn, context, range);
         pthread_mutex_lock(&state->mutex);
         ++state->caller_ranges;
+        if (!ok) ++state->failed_ranges;
         --state->remaining;
     }
     while (state->remaining)
         pthread_cond_wait(&state->completed, &state->mutex);
+    const bool ok = state->failed_ranges == 0;
     if (stats)
-        *stats = {true, ranges, state->caller_ranges, state->worker_ranges};
+        *stats = {true, ranges, state->caller_ranges, state->worker_ranges, state->failed_ranges};
     state->fn = nullptr;
     state->context = nullptr;
     state->running = false;
     pthread_mutex_unlock(&state->mutex);
-    return result(job_ok);
+    return result(ok ? job_ok : job_callback_exception);
 }
 
 } // namespace veingine::jobs

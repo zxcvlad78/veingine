@@ -214,7 +214,34 @@ static void access_regressions(EcsWorld *w,JobPool &pool,EcsEntity entity,EcsCom
     }
 }
 #endif
+struct ThrowSystem {bool fail;uint32_t calls;};
+static bool throwing_system(EcsWorld *,const SystemFrame &,void *opaque){
+    auto &c=*static_cast<ThrowSystem *>(opaque);++c.calls;if(c.fail)throw 19;return true;
+}
+static void callback_exception_test(){
+    const LoopTick tick{1,1,1};
+    for(uint32_t lane=0;lane<4;++lane){
+        auto *w=ecs_create({8,8,8});JobPool pool{};
+        if(lane>=2)check(job_pool_open(&pool,{1,8,1,0,0}).status==job_ok,"throw pool");
+        auto *s=schedule_create(w,lane>=2?&pool:nullptr,{3,0,1});
+        ThrowSystem first{true,0},second{false,0},later{false,0};SystemId a{},b{},c{};
+        check(w&&s&&schedule_add(s,{Phase::Fixed,throwing_system,&first,nullptr,0,lane!=0,1},&a)==SCHEDULE_OK,"throw system");
+        if(lane==2)check(schedule_add(s,{Phase::Fixed,throwing_system,&second,nullptr,0,true,1},&b)==SCHEDULE_OK,"parallel peer");
+        check(schedule_add(s,{Phase::Fixed,throwing_system,&later,nullptr,0,false,1},&c)==SCHEDULE_OK&&
+              schedule_before(s,a,c)==SCHEDULE_OK&&schedule_compile(s)==SCHEDULE_OK,"later barrier");
+        check(schedule_run(s,{Phase::Fixed,&tick,nullptr,nullptr})==SCHEDULE_CALLBACK_EXCEPTION&&
+              schedule_stats(s).failed_system==a&&schedule_stats(s).last_parallel_batches==(lane==2?1u:0u)&&
+              first.calls==1&&second.calls==(lane==2?1u:0u)&&!later.calls,
+              "callback exception drains current batch only");
+        EcsEntity added{};check(ecs_spawn(w,{},&added)==ECS_OK&&ecs_lock_structure(w),"access and structure released");
+        ecs_unlock_structure(w);first.fail=false;
+        check(schedule_run(s,{Phase::Fixed,&tick,nullptr,nullptr})==SCHEDULE_OK&&first.calls==2&&later.calls==1,
+              "schedule reusable after exception");
+        schedule_destroy(s);if(lane>=2)check(job_pool_close(&pool).status==job_ok,"pool reusable teardown");ecs_destroy(w);
+    }
+}
 int main() {
+    callback_exception_test();
     auto *w = ecs_create({64, 8, 8});
     check(w, "world");
     EcsComponent a{}, b{};

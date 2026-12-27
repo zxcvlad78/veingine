@@ -48,28 +48,41 @@ System libraries are not necessarily instrumented.
 - Dedicated headless local transport or transport-disabled tests do not
   establish public WAN availability, authentication or attack resistance.
 
-## Latest measured engine snapshot (V203, 27 December 2026)
+## Latest measured engine snapshot (V204, 27 December 2026)
 
 | Check | Result |
 |---|---|
-| CPU aggregate, warnings as errors, Bullet + Box2D + Jolt + real .NET | 97/97 (18.04 s) |
-| Same selection ASan/UBSan | 97/97 (24.33 s); Jolt SDK instrumented, CoreCLR not instrumented; LSan not verified |
+| CPU aggregate, warnings as errors, Bullet + Box2D + Jolt + real .NET | 97/97 (18.30 s) |
+| Same selection ASan/UBSan | 97/97 (24.79 s); Jolt SDK instrumented, CoreCLR not instrumented; LSan not verified |
 | Previous standalone Jolt-only physics / comparison demo (V195) | 9/9 and 29/29 |
 | Standalone RPC (V200) | 2/2 TLS-enabled, 1/1 TLS-disabled |
 | Previous standalone ECSDB (V199) | 8/8 without .NET, 9/9 with .NET; actual scoped Lua ScriptSystem and C# V1/V2/V3 |
 | Actual native/managed demos (V198) | 2/2; 1,000,000 managed ticks = 1,000,000 ECS counter |
 | Previous standalone LuaJIT module (V185) | 3/3 |
-| Actual SDL/Mesa GL (V203) | 3/3; 11 skin RGBA images identical to V202 |
+| Actual SDL/Mesa GL (V204) | 3/3; 11 skin RGBA images identical to V203 |
+| Standalone Jobs/Schedule (V204) | 1/1 each Release Werror, 20 repeats each Debug/Release, targeted TSan both exit0 |
 | Standalone schema (V203) | 3/3 Release Werror, targeted TSan bundle fixture exit0 |
 | Actual Veinbash mod/schema runtime (V203) | 2/2 (20.33 s), real SDL/GL and matching/refused TCP/save |
 | Previous standalone AssetServer (V202) | 12/12 Release Werror, callback failure lifecycle |
 | Actual Veinbash smoke | 9 timber / 27.70 simulated seconds; harvest, cargo, skin, fog, audio timing; cap60 retained |
 | Dedicated server | 60 ticks, 2,405 entities, zero dropped time; transport disabled |
-| Actual Veinbash transport regressions (V203) | 16/16 (46.51 s), local TCP/TLS and 8/16/32 authenticated principals |
+| Actual Veinbash transport regressions (V204) | 16/16 (46.40 s), local TCP/TLS and 8/16/32 authenticated principals |
 
 V197 restored the official SHA-512 verified .NET SDK 10.0.405 / CoreCLR
 10.0.16 and reran real managed tests on the unchanged V196 code. Windows/macOS
 and owner-GPU performance are not validated; no owner binary replaced.
+
+V204 contains ordinary propagating C++ exceptions from native job or
+system callbacks. Worker and caller finish the assigned batch once; serial
+and nested pool counters and the callback guard are restored. Scheduler
+ends checked access scope and structural lock even when a system throws,
+reports the failed system in stable order, and stops later batches. The
+new failure statuses do not imply rollback or containment of untrusted
+native code. Exact V203 subprocess regressions (five paths) and current
+Debug/Release/ASan/UBSan/targeted TSan results are documented in
+[PROGRESS.md](../PROGRESS.md). Matched Release dispatch benchmark found
+variable timings, not a general speedup. Actual GL and local TLS tests
+passed; owner hardware and public WAN were not tested.
 
 V203 reproduced a permanently lost schema pin after foreign-thread
 bundle destruction in V202: bundle metadata freed, one reference retained

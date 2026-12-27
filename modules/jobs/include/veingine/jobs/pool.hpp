@@ -4,7 +4,7 @@
 
 namespace veingine::jobs {
 
-enum JobStatus : uint8_t { job_ok, job_invalid, job_busy, job_system_error };
+enum JobStatus : uint8_t { job_ok, job_invalid, job_busy, job_system_error, job_callback_exception };
 struct JobResult {
     JobStatus status;
     int error;

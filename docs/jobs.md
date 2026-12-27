@@ -111,3 +111,16 @@ actual simultaneous execution, concurrent busy status, and teardown. The
 benchmarks interleave serial and parallel kernels over the same output arrays:
 four warmups, 48 measured samples each, p50/p95. No fixed latency/speedup
 assertions. Tests use at most three additional workers plus caller.
+
+### Native range callback failures
+
+An ordinary C++ exception propagating out of a range callback is contained
+at the job boundary. Every assigned range is attempted at most once and
+the batch is joined; `job_callback_exception` and `JobStats.failed_ranges`
+report the failed ranges. Serial and nested cross-pool dispatches obey the
+same rule. The thread-local nested-dispatch guard and busy counters are
+restored, so the pool can be reused or closed. Side effects already made by
+a failed callback are not undone, nor is a range retried. Callers must
+propagate a failed nested dispatch if their own operation cannot continue.
+This is not containment of signals, noexcept termination, or arbitrary
+native thread exits or memory corruption.

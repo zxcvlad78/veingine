@@ -17,7 +17,7 @@ struct Batch {
     bool parallel_safe;
     uint64_t estimated_cost;
 };
-enum class RunResult:uint8_t { Failed,Ok,AccessViolation };
+enum class RunResult:uint8_t { Failed,Ok,AccessViolation,CallbackException };
 struct Schedule {
     ecs::EcsWorld *world;
     jobs::JobPool *pool;
@@ -234,6 +234,13 @@ struct BatchRun {
     const SystemFrame *frame;
     uint32_t begin;
 };
+static RunResult invoke_system(const SystemDesc &d,ecs::EcsWorld *world,const SystemFrame &frame) {
+    try {
+        return d.run(world,frame,d.user)?RunResult::Ok:RunResult::Failed;
+    } catch (...) {
+        return RunResult::CallbackException;
+    }
+}
 static void run_range(void *opaque, size_t begin, size_t end) {
     const auto &run = *static_cast<const BatchRun *>(opaque);
     auto *s = run.schedule;
@@ -245,12 +252,12 @@ static void run_range(void *opaque, size_t begin, size_t end) {
         if(d.parallel_safe){
             ecs::EcsAccessScope scope{};
             if(!ecs::ecs_access_begin(&scope,s->world,d.access,d.access_count)){result=RunResult::AccessViolation;continue;}
-            const bool ok=d.run(s->world,*run.frame,d.user);
-            result=ecs::ecs_access_end(&scope)?(ok?RunResult::Ok:RunResult::Failed):RunResult::AccessViolation;
+            const auto outcome=invoke_system(d,s->world,*run.frame);
+            result=ecs::ecs_access_end(&scope)?outcome:RunResult::AccessViolation;
             continue;
         }
 #endif
-        result=d.run(s->world,*run.frame,d.user)?RunResult::Ok:RunResult::Failed;
+        result=invoke_system(d,s->world,*run.frame);
     }
 }
 static ScheduleStatus finish(Schedule *s, ScheduleStatus status) {
@@ -313,7 +320,8 @@ ScheduleStatus schedule_run(Schedule *s, const SystemFrame &supplied) {
         for (uint32_t j = b.begin; j < b.end; ++j)
             if (s->result[j]!=RunResult::Ok) {
                 s->stats.failed_system = s->order[j];
-                return finish(s,s->result[j]==RunResult::AccessViolation?SCHEDULE_ACCESS_VIOLATION:SCHEDULE_STOP);
+                return finish(s,s->result[j]==RunResult::AccessViolation?SCHEDULE_ACCESS_VIOLATION:
+                    s->result[j]==RunResult::CallbackException?SCHEDULE_CALLBACK_EXCEPTION:SCHEDULE_STOP);
             }
     }
     return finish(s, SCHEDULE_OK);

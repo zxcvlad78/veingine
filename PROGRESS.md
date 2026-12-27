@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V203 — immutable schema bundle lifetime (27.12.2026). Ранее записанные
+Текущий проверенный срез: V204 — native Jobs/Schedule callback failure (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -26,6 +26,52 @@
 - Последний verified build: 97/97 CPU, 97/97 ASan/UBSan с actual .NET;
   16/16 Veinbash transport tests (TCP/TLS, 8/16/32 seats),
   3/3 реальный SDL/Mesa GL. Видеокарта владельца и текущий бинарник не затронуты.
+
+### 27 декабря — V204: Jobs/Schedule native callback failure
+
+- В точном V203 пять реальных subprocess-проверок воспроизвели ошибки
+  обработки обычных C++ exceptions: исключение на worker завершало
+  процесс; на serial caller и nested cross-pool оставляло pool BUSY;
+  exclusive schedule оставался BUSY; checked serial schedule не снимал
+  ECS structural lock. Исправление проверено на реальных callback.
+- Job boundary возвращает `job_callback_exception` и фактическое число
+  `JobStats.failed_ranges`. Выделенные диапазоны выполняются по одному
+  разу и завершаются до возврата; nested/serial/running counters и
+  thread-local guard восстанавливаются. +8B счётчик на pool, без новых
+  per-range аллокаций. Значения успешных статусов и policy сохранены.
+  Нет скрытого rollback/retry: уже сделанные изменения остаются.
+- Scheduler ловит исключение на границе каждой системы, завершает
+  checked access scope и освобождает structural lock после текущего batch.
+  `SCHEDULE_CALLBACK_EXCEPTION` и failed_system в стабильном порядке;
+  detected access violation имеет приоритет для этой же системы.
+  Остальные независимые системы текущего batch выполняются, следующие
+  batch не запускаются. Обычные false/STOP и checked access policies
+  сохранены. Native callback остаётся trusted, не sandbox.
+- Регрессии: worker+caller бросают одновременно в разных диапазонах,
+  serial/nested cross-pool cleanup, повторное выполнение с точным coverage
+  и close; exclusive/checked serial без pool/реальный parallel/serial pool
+  schedule, точная остановка и повторный spawn/lock/run. 20 повторов
+  Debug и Release каждого теста, standalone Release Werror jobs1/1,
+  schedule1/1, targeted TSan обеих программ exit0. Полный Debug Werror
+  97/97 (18.30s) + ASan/UBSan97/97 (24.79s), Jolt/Bullet/Box2D и
+  реальный .NET. Не заявляется полное отсутствие гонок или LSan.
+- Release A/B exact V203 vs candidate, 5 interleaved runs pinned 4 CPU,
+  actual kernel проверяет совпадение всех результатов, 4 warmups/48
+  measurements per mode. Median per-run p50/p95 (µs):
+  64 items serial .170/.211→.170/.441, forced parallel .211/23.514→.221/20.659;
+  16384 items serial 1754.687/2116.464→1731.342/1882.907,
+  parallel 654.096/845.985→663.393/776.364. Variable tails and small
+  forced-parallel scheduler startup variation; no general speedup claim.
+  Auto policy stays serial for small, parallel for large.
+- Actual local transport16/16 (46.40s), SDL/Mesa GL3/3, 11 skin RGBA
+  identical to V203, menu identical, game25/1024000 differing RGB pixels.
+  Actual 9 timber/27.70 simulated seconds, harvest, cargo, tool/skin,
+  fog, particles, audio timing. Cap60 preserved, 121 starts min468.498ms
+  software GL. Dedicated60 ticks2405 dropped0. Owner binary/GPU unchanged,
+  Windows/macOS/WAN and full 100k RTS not validated. No art improvement.
+- Contracts: [jobs](docs/jobs.md#native-range-callback-failures),
+  [schedule](docs/schedule.md#native-system-callback-failures).
+  Next: continue core audit and profile actual hot paths; editor deferred.
 
 ### 27 декабря — V203: schema bundle pin ownership and immutable registration
 

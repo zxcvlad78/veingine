@@ -338,7 +338,44 @@ static void measured_policy_test() {
     CHECK(job_choose_mode({UINT64_MAX, UINT64_MAX, UINT64_MAX / 2, UINT64_MAX / 2, 1}, 10) == job_auto);
     CHECK(job_choose_mode({UINT64_MAX, UINT64_MAX, UINT64_MAX - 1, UINT64_MAX - 1, 1}, 10) == job_serial);
 }
+struct ThrowContext {pthread_t owner;bool worker_entered{};uint32_t visits[2]{};};
+static void throw_both(void *opaque,size_t begin,size_t end){
+    auto &c=*static_cast<ThrowContext *>(opaque);
+    for(size_t i=begin;i<end;++i)++c.visits[i];
+    if(!pthread_equal(pthread_self(),c.owner))__atomic_store_n(&c.worker_entered,true,__ATOMIC_RELEASE);
+    else {const auto deadline=ns()+5000000000ull;while(!__atomic_load_n(&c.worker_entered,__ATOMIC_ACQUIRE)&&ns()<deadline)usleep(50);CHECK(__atomic_load_n(&c.worker_entered,__ATOMIC_ACQUIRE));}
+    throw 17;
+}
+static void throw_one(void *,size_t,size_t){throw 18;}
+static void count_failure_range(void *opaque,size_t begin,size_t end){
+    auto *v=static_cast<uint32_t *>(opaque);for(size_t i=begin;i<end;++i)++v[i];
+}
+struct NestedThrow {JobPool *pool;bool caught{};};
+static void nested_throw(void *opaque,size_t,size_t){
+    auto &c=*static_cast<NestedThrow *>(opaque);JobStats stats{};
+    c.caught=job_parallel_for(c.pool,4,1,job_parallel,throw_one,nullptr,&stats).status==job_callback_exception&&
+        !stats.parallel&&stats.ranges==1&&stats.failed_ranges==1;
+}
+static void callback_exception_test(){
+    JobPool pool{},other{};
+    CHECK(job_pool_open(&pool,{1,8,1,0,0}).status==job_ok&&job_pool_open(&other,{1,8,1,0,0}).status==job_ok);
+    JobStats stats{};ThrowContext context{pthread_self()};
+    CHECK(job_parallel_for(&pool,2,1,job_parallel,throw_both,&context,&stats).status==job_callback_exception&&
+        stats.parallel&&stats.ranges==2&&stats.worker_ranges==1&&stats.caller_ranges==1&&stats.failed_ranges==2&&
+        context.visits[0]==1&&context.visits[1]==1);
+    CHECK(job_parallel_for(&pool,1,1,job_serial,throw_one,nullptr,&stats).status==job_callback_exception&&
+          !stats.parallel&&stats.failed_ranges==1);
+    NestedThrow nested{&other};
+    CHECK(job_parallel_for(&pool,1,1,job_serial,nested_throw,&nested,&stats).status==job_ok&&nested.caught&&!stats.failed_ranges);
+    CHECK(job_pool_close(&other).status==job_ok);
+    uint32_t values[8]{};
+    CHECK(job_would_parallel(&pool,8,1,job_parallel)&&
+          job_parallel_for(&pool,8,1,job_parallel,count_failure_range,values,&stats).status==job_ok&&stats.parallel&&!stats.failed_ranges);
+    for(auto count:values)CHECK(count==1);
+    CHECK(job_pool_close(&pool).status==job_ok);
+}
 int main() {
+    callback_exception_test();
     config_prediction_test();
     measured_policy_test();
     ranges_test();

@@ -47,3 +47,15 @@ See examples/loop_jobs for actual calibrated per-table computations executed
 through this schedule. Unit test covers parallel independent writes, barriers,
 reversed explicit order, structural lock, phase order, cycle rejection and
 callback failure.
+
+### Native system callback failures
+
+A native C++ exception from a system is reported as
+`SCHEDULE_CALLBACK_EXCEPTION` with the first failed system in stable batch
+order. Checked ECS access scope is ended even after a throw, and the
+structural lock is released after the current batch drains. A detected
+access violation takes precedence in the checked build. Later batches do
+not execute. Effects already committed by a callback are not rolled back
+or retried; the caller decides how to recover from failed simulation work.
+The schedule and job pool can be reused after the failure. Native
+callbacks remain trusted, including honoring all access-scope lifetimes.

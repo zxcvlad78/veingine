@@ -76,6 +76,9 @@
 - [x] Asset-backed mod schema bundles: owner-only pin/destruction, retry-safe
   foreign/reentrant rejection, immutable pinned graph registration without
   mutable AssetServer lookups, actual session and concurrent world tests.
+- [x] Jobs/Schedule: native C++ callback containment, drain ranges/batch,
+  recover pool and checked access/structural lock, explicit failure status,
+  actual serial/nested/worker and standalone Debug/Release/TSan tests.
 - [ ] AssetServer: custom types/leases, безопасная загрузка и единая
   schema/codec, async/hot reload diagnostics, зависимые asset references,
   portable mounts, packaged mod pipeline and version compatibility.

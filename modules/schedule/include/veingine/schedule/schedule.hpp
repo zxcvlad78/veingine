@@ -14,7 +14,8 @@ enum ScheduleStatus {
     SCHEDULE_BUSY,
     SCHEDULE_STOP,
     SCHEDULE_JOB_ERROR,
-    SCHEDULE_ACCESS_VIOLATION // checked build: rejected undeclared access or barrier violation
+    SCHEDULE_ACCESS_VIOLATION, // checked build: rejected undeclared access or barrier violation
+    SCHEDULE_CALLBACK_EXCEPTION
 };
 struct ScheduleStats {
     uint32_t systems, batches;
@@ -31,6 +32,8 @@ ScheduleStatus schedule_add(Schedule *, SystemDesc, SystemId *);
 ScheduleStatus schedule_before(Schedule *, SystemId before, SystemId after);
 // Stable topological order, adjacent conflict-free batches. No frame allocations.
 ScheduleStatus schedule_compile(Schedule *);
+// A native callback exception ends its access scope and reports the failed
+// system. Current batch drains, later batches do not run; no rollback/retry.
 ScheduleStatus schedule_run(Schedule *, const SystemFrame &);
 ScheduleStats schedule_stats(const Schedule *);
 ScheduleStatus schedule_last_status(const Schedule *);
