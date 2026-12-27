@@ -1,7 +1,7 @@
 # AssetServer
 
 Independent, headless CMake module `modules/assets`, target
-`veingine::assets`, namespace `veingine::assets`. POSIX threads; Linux 5.6+ and procfs for confined disk I/O.
+`veingine::assets`, namespace `veingine::assets`. Uses the shared native threading module; Linux 5.6+ and procfs for confined disk I/O.
 Typed resources are shared service data; ECS entities hold handles, never own a
 second scene registry. No extension list or hardcoded content. Every type is
 registered with its own decode/finalize/destroy functions.
@@ -12,6 +12,7 @@ registered with its own decode/finalize/destroy functions.
 - [Threading and memory](#threading-and-memory)
 - [Custom types](#custom-types)
 - [Mesh and file catalog](#mesh-and-file-catalog)
+- [Native file metadata comparisons](#native-file-metadata-comparisons)
 - [Atomic chosen-path writer (V266)](#atomic-chosen-path-writer-v266)
 - [Build and verification](#build-and-verification)
   - [Raw-byte sources](#raw-byte-sources)
@@ -211,6 +212,26 @@ symlinks. Both APIs work in a headless CMake build.
 In an isolated 1000-triangle CPU fixture, direct OBJ decode used 116,641 B
 peak vs 224,401 B for explicit export+decode; both retained 108,329 B. This
 is AssetServer payload accounting, not allocator RSS or GPU memory.
+
+## Native file metadata comparisons
+
+`assets/file_metadata.hpp` centralizes native stat comparison, with three
+separate policies:
+
+- `file_same_identity`: device and inode only; callers still verify
+  the required native type and own the descriptor.
+- `file_same_size_and_times`: size and nanosecond-resolution modification
+  and change times, for two observations of the same live descriptor.
+- `file_same_snapshot`: identity plus size and timestamps. An additional
+  mode comparison belongs to callers that previously required it.
+
+AssetServer worker I/O, native PCM, vngpck, catalogs, schema, Level,
+MatchSave and the existing editor/server metadata checks use these
+functions without altering their original policy or error mapping. The
+inline comparisons do not open, close or read any file, perform no
+allocation or extra syscall, and are not byte-content equality or
+filesystem transactions. Native Linux stat fields are centralized;
+native macOS/Windows file I/O remains unimplemented/unverified.
 
 ## Atomic chosen-path writer (V266)
 

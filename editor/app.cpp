@@ -1,3 +1,4 @@
+#include "veingine/assets/file_metadata.hpp"
 #include "veingine/renderer3d/components.hpp"
 #include "app.hpp"
 #include "veingine/graphics/device.hpp"
@@ -209,10 +210,7 @@ static bool confirm_discard(App &a, ActionKind kind) {
     return false;
 }
 static bool same_target(const struct stat &a,const struct stat &b){
-    return a.st_dev==b.st_dev&&a.st_ino==b.st_ino&&a.st_size==b.st_size&&
-           a.st_mtim.tv_sec==b.st_mtim.tv_sec&&a.st_mtim.tv_nsec==b.st_mtim.tv_nsec&&
-           a.st_ctim.tv_sec==b.st_ctim.tv_sec&&a.st_ctim.tv_nsec==b.st_ctim.tv_nsec&&
-           a.st_mode==b.st_mode;
+    return assets::file_same_snapshot(a,b)&&a.st_mode==b.st_mode;
 }
 static void save_scene(App &a,ActionKind action){
     const bool save_as=action==ActionKind::save_as||!a.document_path[0];

@@ -1,3 +1,4 @@
+#include "veingine/assets/file_metadata.hpp"
 #include "veingine/algorithm/utf8.hpp"
 #include "veingine/schema/schema.hpp"
 #include "veingine/memory/aligned.hpp"
@@ -659,11 +660,7 @@ bool read_source(const char *path, char **source) {
         pos += size_t(got);
     }
     if (ok)
-        ok = fstat(fd, &after) == 0 && before.st_size == after.st_size &&
-             before.st_mtim.tv_sec == after.st_mtim.tv_sec &&
-             before.st_mtim.tv_nsec == after.st_mtim.tv_nsec &&
-             before.st_ctim.tv_sec == after.st_ctim.tv_sec &&
-             before.st_ctim.tv_nsec == after.st_ctim.tv_nsec && !memchr(buf, 0, n);
+        ok = fstat(fd, &after) == 0 && assets::file_same_size_and_times(before, after) && !memchr(buf, 0, n);
     close(fd);
     if (!ok) {
         free(buf);

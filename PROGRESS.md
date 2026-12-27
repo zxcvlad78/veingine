@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V267 — shared strict UTF-8 scalar decoding (27.12.2026). Ранее записанные
+Текущий проверенный срез: V268 — shared native file metadata comparisons (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -31,6 +31,50 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 28 декабря — V268: единые native file metadata comparisons
+
+- Eight size/mtime/ctime comparisons and two identity checks were
+  repeated in AssetServer worker/PCM/pack, catalog and regular reopen,
+  Schema/Level/MatchSave and existing editor/server file checks.
+  `assets/file_metadata.hpp` now owns three small inline operations:
+  identity only (dev/inode), file size + mtime/ctime sec/nsec, or their
+  composition. Caller-specific regular type and editor mode checks,
+  exact existing I/O status, admission and save-confirmation behavior
+  remain unchanged. No new allocations, syscalls, file opens, or
+  format changes. Native Linux stat fields centralized; no native
+  macOS/Windows implementation or content-equality/CAS guarantee.
+- Native metadata test uses private regular-file descriptors, duplicate
+  handle, distinct same-size file, ordinary read, actual same-second
+  mtime nanoseconds and truncation. Independent field checks verify
+  dev/inode/size, both seconds and both nanoseconds, ignored access
+  time/mode fields and symmetry.
+- Cloud GCC Release CPU1 three paired AB/BA runs:
+  real 100,000 packed reads of 64 bytes per sample (5 timed samples)
+  p50 52.314→51.704ms, p95 53.350→53.110;
+  exact digest e874611c63d68825 and 227 B pack metadata.
+  Actual 4096 schema /100k Level loads (3 timed samples)
+  p50 270.542→244.772ms, p95 275.520→268.034;
+  exact file 38,450,024 B, digest6f0b5779b88f43d6, world
+  56,805,196 B. Timing variation, not a general speedup claim.
+  Pack compiled .text binary-identical to V267.
+  Recompiled V267 exact source objects with actual Release flags:
+  all .text sections identical for PCM, pack, schema, Level, MatchSave
+  and editor app (6/10). Other four object code layouts changed,
+  total .text sizes unchanged except worker +3 bytes. Timing differences
+  are not attributed to the metadata comparisons themselves.
+- Root Werror Release actual optional Bullet/Jolt5.7.0/Box2D3.1.1,
+  SDL/Mesa render/audio/TLS/examples/client ON, editor ON solely to
+  compile and verify the existing consumer (no editor feature work):
+  255/255 CPU (46.36s), relocated SDK12/12 inner native checks;
+  standalone Debug ASan/UBSan assets14/14, schema3/3, Level4/4
+  (21/21; LSan disabled). Actual SDL/Mesa GL9/9 (138.41s), including
+  inventory, Scarred Roads native combat/MatchSave reload, client
+  and existing editor viewport + three theme smokes. Owner GPU and
+  installed binaries not tested or modified.
+- [Native metadata contract](docs/assets.md#native-file-metadata-comparisons).
+  Next: unify exact native descriptor read/positioned read/write loops
+  preserving caller-specific bounds and failure mapping.
 
 ### 27 декабря — V267: единый строгий UTF-8 scalar decoder
 

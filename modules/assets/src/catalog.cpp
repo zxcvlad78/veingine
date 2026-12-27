@@ -1,3 +1,4 @@
+#include "veingine/assets/file_metadata.hpp"
 #include "veingine/assets/catalog.hpp"
 #include "internal.hpp"
 
@@ -168,7 +169,7 @@ bool enumerate(AssetCatalog *catalog, DIR *root, Directory *stack, char *path, u
         struct stat actual{};
         const int rc = fstat(fd, &actual);
         if (rc < 0 || (directory ? !S_ISDIR(actual.st_mode) : !S_ISREG(actual.st_mode)) ||
-            actual.st_dev != expected.st_dev || actual.st_ino != expected.st_ino) {
+            !file_same_identity(actual, expected)) {
             const int saved = rc < 0 ? errno : EAGAIN;
             close(fd);
             message(error, capacity, "asset entry changed during enumeration", saved);

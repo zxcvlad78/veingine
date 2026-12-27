@@ -1,3 +1,4 @@
+#include "veingine/assets/file_metadata.hpp"
 #include "veingine/assets/pack.hpp"
 #include "veingine/assets/file.hpp"
 #include "veingine/assets/binary.hpp"
@@ -58,12 +59,7 @@ bool limits_valid(const PackLimits &l){
     return l.max_entries&&l.max_table_bytes>=record_size+2&&l.max_path_bytes>=2&&l.max_file_bytes&&
            l.max_package_bytes>=header_size&&l.max_package_bytes<=uint64_t(INT64_MAX);
 }
-bool same(const struct stat &a,const struct stat &b){
-    return a.st_dev==b.st_dev&&a.st_ino==b.st_ino&&a.st_size==b.st_size&&
-           a.st_mtim.tv_sec==b.st_mtim.tv_sec&&a.st_mtim.tv_nsec==b.st_mtim.tv_nsec&&
-           a.st_ctim.tv_sec==b.st_ctim.tv_sec&&a.st_ctim.tv_nsec==b.st_ctim.tv_nsec;
-}
-bool snapshot(int fd,const struct stat &saved){struct stat now{};return fstat(fd,&now)==0&&same(saved,now);}
+bool snapshot(int fd,const struct stat &saved){struct stat now{};return fstat(fd,&now)==0&&file_same_snapshot(saved,now);}
 bool read_at(int fd,uint64_t pos,void *out,size_t size){
     auto *p=static_cast<uint8_t *>(out);
     while(size){const size_t n=size>size_t(SSIZE_MAX)?size_t(SSIZE_MAX):size;const ssize_t got=pread(fd,p,n,off_t(pos));

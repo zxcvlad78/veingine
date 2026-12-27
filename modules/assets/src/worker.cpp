@@ -1,3 +1,4 @@
+#include "veingine/assets/file_metadata.hpp"
 #include "internal.hpp"
 #include <errno.h>
 #include <fcntl.h>
@@ -82,9 +83,7 @@ static AssetError read_file(AssetServer *s, Work &work, const char *path) {
     close(fd);
     if (rc < 0)
         return {ASSET_IO, error};
-    if (before.st_size != after.st_size || before.st_mtim.tv_sec != after.st_mtim.tv_sec ||
-        before.st_mtim.tv_nsec != after.st_mtim.tv_nsec || before.st_ctim.tv_sec != after.st_ctim.tv_sec ||
-        before.st_ctim.tv_nsec != after.st_ctim.tv_nsec)
+    if (!file_same_size_and_times(before, after))
         return {ASSET_IO, EAGAIN};
     return {ASSET_OK, 0};
 }

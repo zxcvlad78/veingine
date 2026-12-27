@@ -1,3 +1,4 @@
+#include "veingine/assets/file_metadata.hpp"
 #include "simulation/actors/mobility.hpp"
 #include "simulation/match/match_save.hpp"
 #include "simulation/match/match_world_checkpoint.hpp"
@@ -232,7 +233,6 @@ bool restore(MatchRuntime &m,const Slice (&v)[SECTION_COUNT],Scratch &s,uint64_t
 }
 bool limits_valid(MatchSaveLimits l){return l.file_bytes>=header_size&&l.scratch_bytes&&l.rows;}
 bool write_buffer(FILE *f,void *opaque){const auto &b=*static_cast<const Buffer *>(opaque);return fwrite(b.data,1,b.size,f)==b.size;}
-bool same_stat(const struct stat &a,const struct stat &b){return a.st_dev==b.st_dev&&a.st_ino==b.st_ino&&a.st_size==b.st_size&&a.st_mtim.tv_sec==b.st_mtim.tv_sec&&a.st_mtim.tv_nsec==b.st_mtim.tv_nsec&&a.st_ctim.tv_sec==b.st_ctim.tv_sec&&a.st_ctim.tv_nsec==b.st_ctim.tv_nsec;}
 MatchSaveStatus read_buffer(const char *path,Buffer &b,MatchSaveLimits l){
     const int fd=assets::open_regular_readonly(path);if(fd<0)return MATCH_SAVE_IO;
     struct stat before{},after{};MatchSaveStatus status=MATCH_SAVE_IO;
@@ -243,7 +243,7 @@ MatchSaveStatus read_buffer(const char *path,Buffer &b,MatchSaveLimits l){
             b.size=b.capacity=size_t(before.st_size);b.data=static_cast<uint8_t *>(malloc(b.size));
             if(!b.data)status=MATCH_SAVE_LIMIT;
             else{size_t read_bytes=0;while(read_bytes<b.size){const ssize_t got=read(fd,b.data+read_bytes,b.size-read_bytes);if(got<0&&errno==EINTR)continue;if(got<=0)break;read_bytes+=size_t(got);}
-                if(read_bytes==b.size&&fstat(fd,&after)==0&&same_stat(before,after))status=MATCH_SAVE_OK;}
+                if(read_bytes==b.size&&fstat(fd,&after)==0&&assets::file_same_snapshot(before,after))status=MATCH_SAVE_OK;}
         }
     }
     close(fd);return status;

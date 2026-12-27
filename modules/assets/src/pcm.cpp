@@ -1,3 +1,4 @@
+#include "veingine/assets/file_metadata.hpp"
 #include "veingine/assets/pcm.hpp"
 #include "veingine/assets/file.hpp"
 #include "internal.hpp"
@@ -294,9 +295,7 @@ AssetError pcm_read_wav_file(const char *path, size_t max_pcm_bytes, PcmData *ou
     close(fd);
     // Reject detectable concurrent truncation/rewrite; the descriptor keeps
     // path replacement from swapping the source mid-read.
-    if (restat || status.st_size != after.st_size || status.st_mtim.tv_sec != after.st_mtim.tv_sec ||
-        status.st_mtim.tv_nsec != after.st_mtim.tv_nsec || status.st_ctim.tv_sec != after.st_ctim.tv_sec ||
-        status.st_ctim.tv_nsec != after.st_ctim.tv_nsec) {
+    if (restat || !file_same_size_and_times(status, after)) {
         free(samples);
         return {ASSET_IO, stat_error ? stat_error : EAGAIN};
     }

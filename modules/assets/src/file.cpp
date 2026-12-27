@@ -1,3 +1,4 @@
+#include "veingine/assets/file_metadata.hpp"
 #include "veingine/assets/file.hpp"
 #include "internal.hpp"
 #include <errno.h>
@@ -61,8 +62,7 @@ int reopen_regular(int pinned) {
     const int stat_result = fstat(fd, &actual);
     const int error = errno;
     close(pinned);
-    if (stat_result < 0 || !S_ISREG(actual.st_mode) || actual.st_dev != expected.st_dev ||
-        actual.st_ino != expected.st_ino) {
+    if (stat_result < 0 || !S_ISREG(actual.st_mode) || !file_same_identity(actual, expected)) {
         close(fd);
         errno = stat_result < 0 ? error : EAGAIN;
         return -1;

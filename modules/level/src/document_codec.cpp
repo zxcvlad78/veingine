@@ -1,3 +1,4 @@
+#include "veingine/assets/file_metadata.hpp"
 #include "document_detail.hpp"
 #include "veingine/memory/aligned.hpp"
 #include "veingine/algorithm/sorted_insert.hpp"
@@ -487,9 +488,7 @@ bool document_load(Document *d, const char *path) {
     }
     if (ok) {
         struct stat after{};
-        ok = fgetc(file) == EOF && !ferror(file) && fstat(fd, &after) == 0 && info.st_size == after.st_size &&
-             info.st_mtim.tv_sec == after.st_mtim.tv_sec && info.st_mtim.tv_nsec == after.st_mtim.tv_nsec &&
-             info.st_ctim.tv_sec == after.st_ctim.tv_sec && info.st_ctim.tv_nsec == after.st_ctim.tv_nsec;
+        ok = fgetc(file) == EOF && !ferror(file) && fstat(fd, &after) == 0 && assets::file_same_size_and_times(info, after);
     }
     if (fclose(file) != 0)
         ok = false;

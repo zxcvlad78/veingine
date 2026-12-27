@@ -1,3 +1,4 @@
+#include "veingine/assets/file_metadata.hpp"
 #include "admission.hpp"
 #include "security_config.hpp"
 #include "veingine/net/tls.hpp"
@@ -33,9 +34,7 @@ bool read_exact(int fd,void *data,size_t bytes){
     net::net_secure_clear(&extra,sizeof(extra));return n==0;
 }
 bool file_unchanged(int fd,const struct stat &initial){
-    struct stat current{};return fstat(fd,&current)==0&&initial.st_size==current.st_size&&
-        initial.st_mtim.tv_sec==current.st_mtim.tv_sec&&initial.st_mtim.tv_nsec==current.st_mtim.tv_nsec&&
-        initial.st_ctim.tv_sec==current.st_ctim.tv_sec&&initial.st_ctim.tv_nsec==current.st_ctim.tv_nsec;
+    struct stat current{};return fstat(fd,&current)==0&&assets::file_same_size_and_times(initial,current);
 }
 }
 struct AdmissionTable {Entry *entries;uint32_t count,capacity;};

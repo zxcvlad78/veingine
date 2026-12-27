@@ -153,15 +153,19 @@
 - [x] Shared strict UTF-8 scalar decoding with distinct asset path,
   schema text and UI recovery policies; differential native checks,
   lexical path/I/O separation, no platform portability claim.
-- [ ] Consolidate native file snapshot comparisons and high-resolution
+- [x] Consolidate native file snapshot comparisons and high-resolution
   metadata handling; preserve the distinct chosen/confined file contracts.
+  All production timestamp comparisons share one native helper; 10
+  consumers built, native nanoseconds, exact field and GPU smoke checks.
+- [ ] Consolidate exact native descriptor read/positioned read/write
+  loops; preserve partial progress, EINTR, bounded spans and error mapping.
 - [x] Level V3 load/staging: bounded actual decoded custom ordinals,
   shared native insertion, dense and legacy/history fallback, atomic
   replacement and stable parents. Actual 100k authored/4096 custom
   2236.119→232.819ms, exact roundtrip and world bytes.
-- [ ] Atomic file writer: verify callback failure containment and cleanup,
-  preserve existing target and create-only semantics; then continue
-  native filesystem portability without weaker chosen-path/confined guarantees.
+- [ ] Continue native filesystem portability without weaker chosen-path/
+  confined guarantees. Atomic callback failure containment completed
+  above; native Windows/macOS file backends remain open.
 - [ ] ECS: уменьшение cache miss/памяти, профилирование реальных запросов,
   безопасные structural phases, typed system access, scheduler/jobs и
   нагрузочные тесты без fake work.
