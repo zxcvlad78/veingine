@@ -140,8 +140,22 @@ installed SDK use exactly the same discovery helper; headless builds neither
 install it nor link its target. Set `SDL3_DIR`/ `CMAKE_PREFIX_PATH` for a
 specific compatible SDL3 config installation, or
 `-DCMAKE_DISABLE_FIND_PACKAGE_SDL3=TRUE` to explicitly use pkg-config.
-LuaJIT still requires pkg-config; this improvement does not establish
-Windows/macOS native build or runtime compatibility.
+LuaJIT likewise uses one `LuaJIT::VeingineDependency` target for the script
+module and SDK. By default it uses the native `luajit.pc` metadata when
+available; otherwise CMake searches for `luajit.h` and a compatible native
+LuaJIT library. An explicit `LuaJIT_ROOT` or
+`LuaJIT_INCLUDE_DIR`/`LuaJIT_LIBRARY` pair takes precedence. The configure
+probe compiles and links the Lua 5.1/LuaJIT API used by Veingine; it never
+executes a target binary at configure time. An unusable explicit pair is
+rejected rather than silently switching to another library. Prefer
+compatible headers and library from the same installation. Clear cached
+`LuaJIT_INCLUDE_DIR` and `LuaJIT_LIBRARY` when switching installations.
+
+Fontconfig for the two UI demos and editor uses CMake's native
+`Fontconfig::Fontconfig` target. With compatible dependencies installed,
+`-DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=TRUE` is a supported native discovery
+configuration. This does not establish Windows/macOS native build or
+runtime compatibility.
 
 The installed static-target graph rediscovers the dependencies of **all**
 enabled modules, even when the consuming program only links a subset.

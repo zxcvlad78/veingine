@@ -150,6 +150,9 @@
 - [x] SDL3: common config-first/fallback CMake discovery for independent
   platform/audio modules and relocated SDK, actual both producer/consumer
   modes, headless exclusion and Linux GL/audio/runtime tests.
+- [x] LuaJIT portable dependency discovery and native Fontconfig targets;
+  actual no-pkgconfig full 269/269, native/static LuaJIT, cross SDK,
+  headless optional physics/.NET and sanitizer verified on Linux.
 - [ ] Versioned public release docs, dependency graph/header checks, CI,
   Windows/macOS actual build/runtime,
   fuzzing, TSan/LSan where supported and reproducible performance checks.

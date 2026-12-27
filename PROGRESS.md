@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V225 — SDL3 CMake discovery (27.12.2026). Ранее записанные
+Текущий проверенный срез: V226 — portable LuaJIT/Fontconfig (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -23,11 +23,34 @@
   измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний full verified build V224: Werror SDL/Mesa main suite
-  266/266 + separate SDK/audio3/3 (269/269), actual graphics and local TLS
-  multiplayer included; targeted ASan/UBSan43/43. Optional physics/.NET
-  aggregate99/99 Release and99/99 ASan/UBSan with non-profiling official
-  Jolt SDK. Видеокарта владельца и текущий бинарник не затронуты.
+- Последний full verified build V226: Werror SDL/Mesa main suite
+  266/266 + separate SDK/audio3/3 (269/269) with PkgConfig disabled,
+  actual graphics and local TLS multiplayer included; targeted ASan/UBSan19/19.
+  Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
+  pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
+  текущий бинарник не затронуты.
+
+### 27 декабря — V226: portable LuaJIT/Fontconfig
+
+- One LuaJIT link interface for script and deployed SDK: package metadata
+  preferred, native installed header/library search fallback or explicit
+  root/paths. Actual Lua 5.1/LuaJIT symbol compile/link preflight, no
+  configure-time execution, no generic Lua substitution, invalid pair
+  rejects before publishing target. UI demos/editor use CMake Fontconfig.
+- Standalone Werror LuaJIT native direct3/3, pkg3/3, explicit static
+  archive3/3, real shared library identity and static symbols verified.
+  Explicit wrong native library and missing paths rejected. Main Werror
+  full build with PkgConfig disabled succeeded; relocated SDK direct
+  1/1 incl missing LuaJIT rejection. Full no-pkgconfig Werror main
+  266/266 (617.49s) + SDK/audio3/3 (7.30s) = 269/269. Default pkgconfig
+  producer Werror build + regression23/23 (9.94s); cross-discovery
+  direct→pkg SDK6/6 and pkg→direct SDK6/6 (0.51s each).
+- No-pkgconfig ASan/UBSan19/19 (1.36s), actual 196-asset verified packed
+  SDL/Mesa game 9 timber/27.70s, 9 events/99 particles, 121 draw starts
+  min658.759ms cap60, 1280×800 RGB frame exact V224. Optional no-pkgconfig
+  physics/.NET 99/99 Release (23.50s) and 99/99 ASan/UBSan (37.86s),
+  real native and managed tests. No owner GPU, Windows/macOS/WAN,
+  LSan or whole-game FPS claim; stable binary untouched.
 
 ### 27 декабря — V225: SDL3 CMake discovery
 

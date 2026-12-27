@@ -563,3 +563,30 @@ target or helper installed. Actual packed client smoke1/1 (80.27s);
 targeted ASan/UBSan platform/audio/GL5/5 (1.10s). Build restored to
 config-first discovery policy. Native Windows/macOS, owner GPU, LSan
 and general FPS not claimed.
+
+## V226 native dependency discovery without pkg-config
+
+Standalone script Werror: direct native shared LuaJIT (PkgConfig disabled)
+3/3, distribution pkg-config route3/3, explicit official installed static
+archive3/3. Actual ldd/readelf/nm confirm the same native shared library for
+both shared modes and real static LuaJIT symbols without a LuaJIT shared
+dependency in the archive case. An explicit wrong library (actual SDL3)
+and missing header/library paths reject with the compatible-LuaJIT diagnostic.
+Compile/link probe checks Lua 5.1 and used LuaJIT symbols without running a
+target binary. Static script tests do not establish native external Lua
+module loading or native Windows/macOS support.
+
+Full main Werror build with PkgConfig disabled (official SDL config, native
+LuaJIT path, Fontconfig imported target) 266/266 tests (617.49s), plus
+SDK/audio3/3 separately without dummy environment (7.30s), total269/269
+including actual SDL/Mesa, game and local 32-player TLS fixture. Relocated
+SDK rejects an explicitly unusable LuaJIT without publishing target.
+Default pkg-config producer also builds, targeted23/23 (9.94s).
+Cross-discovery direct producer→pkg-config consumer6/6 (0.51s) and
+pkg-config producer→direct consumer6/6 (0.51s); same stable exported target.
+No-pkgconfig ASan/UBSan19/19 (1.36s); verified 196-asset packed sanitizer
+game 9 timber/27.70 simulated seconds, 9 events/99 particles, 121 draw starts,
+minimum658.759ms cap60; inspected final 1280×800 RGB frame exact V224.
+Optional physics/.NET no-pkgconfig aggregate99/99 Release (23.50s) and
+99/99 ASan/UBSan (37.86s), actual managed runtime and Jolt/Bullet/Box2D.
+No owner GPU, native Windows/macOS, LSan or whole-game performance claim.
