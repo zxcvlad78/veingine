@@ -27,7 +27,7 @@ void destroy(void *opaque){
         b2DestroyWorld(c->world);
         threading::require_sync(threading::mutex_unlock(&registry_mutex),"Box2D3 world registry");
     }
-    free(c->sensor_hits);free(c->sensor_slots);free(c->bodies);free(c);
+    free(c->contact_hits);free(c->contact_slots);free(c->sensor_hits);free(c->sensor_slots);free(c->bodies);free(c);
 }
 void *create(const PhysicsConfig2D &cfg){
     const auto version=b2GetVersion();
@@ -44,7 +44,7 @@ void *create(const PhysicsConfig2D &cfg){
        double(cfg.limits.max_position)+2*double(cfg.limits.max_extent)>=huge)return nullptr;
     auto *c=static_cast<Context *>(calloc(1,sizeof(Context)));
     if(!c)return nullptr;
-    c->capacity=cfg.max_bodies;c->substeps=cfg.native_substeps;
+    c->capacity=cfg.max_bodies;c->substeps=cfg.native_substeps;c->contact_tracking=cfg.max_contact_pairs!=0;
     c->bodies=static_cast<b2BodyId *>(calloc(c->capacity,sizeof(b2BodyId)));
     if(!c->bodies){destroy(c);return nullptr;}
     def.gravity=native(cfg.gravity);
@@ -77,7 +77,7 @@ void wake_near(Context &c,b2BodyId body){
 }
 bool remove(void *opaque,uint32_t slot){
     auto &c=*static_cast<Context *>(opaque);
-    if(!live(c,slot)||!remove_sensor(c,slot))return false;
+    if(!live(c,slot)||!remove_sensor(c,slot)||!remove_contact(c,slot))return false;
     wake_near(c,c.bodies[slot]);
     b2DestroyBody(c.bodies[slot]);c.bodies[slot]={};
     return true;
@@ -107,12 +107,14 @@ bool add(void *opaque,uint32_t slot,const RigidBody2D &b,const Collider2D &s,con
         const auto actual=box?b2ComputePolygonMass(&rectangle,shape_def.density):b2ComputeCircleMass(&circle,shape_def.density);
         if(!usable_mass(actual)||fabsf(actual.mass-b.mass)>b.mass*1e-4f)return false;
     }
-    if(sensor&&!reserve_sensor(c))return false;
+    const bool track_solid=c.contact_tracking&&dynamic&&!sensor;
+    if((sensor&&!reserve_sensor(c))||(track_solid&&!reserve_contact(c)))return false;
     shape_def.isSensor=sensor;
     // 3.1.1 requires events enabled on BOTH the sensing shape and its
     // visitor. A later sensor can observe an already admitted solid.
     shape_def.enableSensorEvents=true;
     if(sensor)shape_def.userData=reinterpret_cast<void *>(uintptr_t(c.sensor_count)+1);
+    else if(track_solid)shape_def.userData=reinterpret_cast<void *>(uintptr_t(c.contact_count)+1);
     shape_def.material.friction=b.friction;shape_def.material.restitution=b.restitution;
     shape_def.filter.categoryBits=b.group;shape_def.filter.maskBits=b.mask;
     auto body_def=b2DefaultBodyDef();
@@ -132,6 +134,7 @@ bool add(void *opaque,uint32_t slot,const RigidBody2D &b,const Collider2D &s,con
     }
     c.bodies[slot]=body;
     if(sensor)c.sensor_slots[c.sensor_count++]=slot;
+    else if(track_solid)c.contact_slots[c.contact_count++]=slot;
     wake_near(c,body);
     return true;
 }
@@ -192,10 +195,10 @@ bool configure_ccd(void *opaque,uint32_t slot,bool enabled){
 Backend2D box2d3_backend(){
     Backend2D b{};
     b.version=physics_backend2d_abi;b.size=sizeof(b);
-    b.capabilities=physics2d_substep_solver|physics2d_rays|physics2d_loads|physics2d_ccd|physics2d_sweeps|physics2d_volume_queries|physics2d_sensors;
+    b.capabilities=physics2d_substep_solver|physics2d_rays|physics2d_loads|physics2d_ccd|physics2d_sweeps|physics2d_volume_queries|physics2d_sensors|physics2d_contacts;
     b.create=create;b.destroy=destroy;b.add=add;b.remove=remove;b.write=write;b.read=read;b.step=step;
     b.raycast=box2d3_detail::raycast;b.apply_load=apply;b.configure_ccd=configure_ccd;
-    b.overlaps=box2d3_detail::overlaps;
+    b.overlaps=box2d3_detail::overlaps;b.contacts=box2d3_detail::contacts;
     b.sweep=box2d3_detail::sweep;b.query_overlap=box2d3_detail::query_overlap;
     return b;
 }

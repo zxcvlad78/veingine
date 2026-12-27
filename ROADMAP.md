@@ -62,8 +62,11 @@
   generation-qualified ECS history, native static/static and sensor/sensor
   eligibility, three query modes, bounded adaptive sensor index and scratch.
   Actual 64 native differential snapshots and 100k-sensor workload.
-- [ ] Box2D3: public contact/manifold/impulse semantics, constraints,
-  edges/compound/polygon/chain body fixtures.
+- [x] Box2D3: native final solid manifold witnesses matched to exact stored
+  native solver feature IDs; nonpositive final separation, stored normal
+  impulse, canonical ECS contact pair history. Real primitive oracle and
+  100k contact-history workload; no fake first-CCD-frame event.
+- [ ] Box2D3: constraints, edges/compound/polygon/chain body fixtures.
   Validate shared job budget and active-world scale; no fabricated manifolds
   or compatibility fallback. Stable60Hz is still unproven.
 - [ ] Jolt: расширять заявленные capabilities только реальными операциями

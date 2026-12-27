@@ -3,16 +3,6 @@
 
 namespace veingine::physics::box2d3_detail {
 namespace {
-template<class T> bool reserve(T *&data,uint32_t &capacity,uint32_t required,uint32_t limit){
-    if(required>limit)return false;
-    if(required<=capacity)return true;
-    uint32_t next=capacity>limit/2?limit:capacity*2;
-    if(next<required)next=required;
-    if(uint64_t(next)*sizeof(T)>SIZE_MAX)return false;
-    auto *memory=static_cast<T *>(realloc(data,size_t(next)*sizeof(T)));
-    if(!memory)return false;
-    data=memory;capacity=next;return true;
-}
 bool indexed_sensor(const Context &c,b2ShapeId shape,uint32_t slot,uint32_t index){
     return b2Shape_IsValid(shape)&&b2Shape_IsSensor(shape)&&body_slot(c,b2Shape_GetBody(shape))==slot&&
         reinterpret_cast<uintptr_t>(b2Shape_GetUserData(shape))==uintptr_t(index)+1;
@@ -34,7 +24,7 @@ bool read_hits(Context &c,b2ShapeId sensor,int *written){
     // Keep at most one extra detection slot before geometric growth. This
     // removes the redundant capacity read for stable one-hit sensors.
     const auto needed=required<limit?required+1:required;
-    if(!reserve(c.sensor_hits,c.sensor_hit_capacity,needed,limit))return false;
+    if(!reserve_buffer(c.sensor_hits,c.sensor_hit_capacity,needed,limit))return false;
     if(count>cached&&b2Shape_GetSensorOverlaps(sensor,c.sensor_hits,count)!=count)return false;
     *written=count;
     return true;
@@ -42,7 +32,7 @@ bool read_hits(Context &c,b2ShapeId sensor,int *written){
 
 }
 bool reserve_sensor(Context &c){
-    return reserve(c.sensor_slots,c.sensor_capacity,c.sensor_count+1,c.capacity);
+    return reserve_buffer(c.sensor_slots,c.sensor_capacity,c.sensor_count+1,c.capacity);
 }
 bool remove_sensor(Context &c,uint32_t slot){
     if(!c.sensor_count)return true;

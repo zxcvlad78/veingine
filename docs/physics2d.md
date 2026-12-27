@@ -56,7 +56,8 @@ Implemented capabilities: native box/circle static, kinematic and dynamic
 bodies; exact body mass/inertia, authored velocity, loads, ray queries,
 fixed-orientation convex shape casts and fixed-pose volume queries (V250),
 native non-response sensors with final-pose overlaps and shared ECS pair
-history (V251), native continuous collision (static default and dynamic
+history (V251), native solid final-pose contact witnesses matched to
+stored solver features and shared solid history (V252), native continuous collision (static default and dynamic
 bullet opt-in).
 The solver runs on one caller worker, without a second worker pool. World
 creation/destruction synchronizes the process-wide native registry; distinct
@@ -69,10 +70,10 @@ not replace the SDK allocator or recovery policy for native allocation failures.
 Native 3.1.1 bullet behavior is not identical to 2.4, e.g. continuous impact
 can stop a body before the next discrete impulse solve.
 
-Solid contact manifolds/history, constraints, edges, compound, polygon
-body fixtures and chains are not yet exposed by this backend. Requested unsupported capabilities fail before native ECS body
+Constraints, edges, compound, polygon body fixtures and chains are not
+yet exposed by this backend. Requested unsupported capabilities fail before native ECS body
 sync. The shared primitive demo verifies actual final transforms and native
-surface rays to each sphere and its floor, not fictitious contact counts.
+solid contact witnesses, not fictitious contact counts.
 See [validation](validation.md) for measured results. Full game scale and
 stable 60Hz are not established.
 
@@ -89,7 +90,7 @@ result rejection use the common engine path. The current native body has
 one shape, so there is no per-body query deduplication array; compound
 support will need to deduplicate actual native shape hits.
 The global visitor stop is tracked across the SDK's three body-type trees.
-No fabricated AABB-only verdict or contact manifolds.
+No fabricated AABB-only verdict.
 
 V251 exposes actual native `b2ShapeDef.isSensor` fixtures, with
 `enableSensorEvents` enabled on both sensing shapes and visitors.
@@ -116,6 +117,33 @@ The same native sensor filter modes (exclude/include/only) apply to rays,
 sweeps and volumes. The engine's history capacity bounds publication,
 not the upstream SDK's internal sensor allocation; a capacity failure
 faults the world without publishing pose/load/history.
+
+V252 uses public `b2Body_GetContactData` for actual solid native solver
+features. The stored manifold's geometry is generated **before** the
+step's integration; a positive speculative separation is possible.
+For each native contact adjacency, re-evaluate the exact native circle/
+box geometry at the committed body transforms using public
+`b2CollideCircles`, `b2CollidePolygonAndCircle` or `b2CollidePolygons`.
+Only nonpositive final separation points whose native feature ID exists
+in the stored solver manifold are published. The point and normal are
+the actual native final geometric witness; `normal_impulse` is the
+stored native **normalImpulse** scalar from the matched solver feature,
+not totalNormalImpulse, a projected impulse vector, or a force inferred
+from penetration. Sleeping bodies may retain a cached solver impulse.
+A new final feature without a native stored solver feature (including
+some first-CCD-frame contacts) is not published until a matching native
+feature exists. No fabricated zero impulse or fake immediate event.
+This is final geometric contact history, not a native hit callback or
+an equivalent v2/v3 event timing promise.
+
+Actual solid dynamic roots are indexed only when a contact history is
+configured or the first raw contact visitor is requested. The latter
+performs a one-time discovery of existing native roots. Dense slot list
+and reusable SDK contact-data scratch are bounded by body capacity in
+this single-shape backend; no contact index in dormant worlds. Native
+contact adjacency is enumerated per dynamic root, with dynamic/dynamic
+pairs visited once. Shared ECS transaction stages and deduplicates
+multipoint pairs; contact and overlap budgets remain independent.
 
 
 

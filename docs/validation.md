@@ -1938,3 +1938,54 @@ root103/103 (16.49s), standalone legacy21/21 (2.71s). The CPU preset
 allowlist includes the new native sensor fixture. Relocated SDK consumer
 passes. Leak detection disabled, no leak-free, owner build/GPU, Windows/
 macOS, stable60Hz, new push or full-game claim.
+
+## V252 — native Box2D3 final-pose solid contact witnesses
+
+Actual separate C17 probe with the pinned SDK demonstrates the stored
+`b2Body_GetContactData` geometry is not final-pose geometry:
+circle/floor max point difference3.966mm and separation7.931mm;
+tilted box/floor max point difference31.438mm and separation56.169mm.
+Positive speculative gaps are reported by native stored data
+(.002m stationary gap:180 stored points, zero actual nonpositive).
+First CCD frame may have final overlap but no stored solver contact.
+Native normalImpulse and totalNormalImpulse are different fields;
+the latter includes substepping/restitution and is not substituted.
+
+Adapter uses public [collision.h](https://github.com/erincatto/box2d/blob/8c661469c9507d3ad6fbd2fea3f1aa71669c2fe3/include/box2d/collision.h)
+native final-pose circle/box manifolds and matches each nonpositive
+point's feature ID to actual stored native contact data. Reports
+native point, A-to-B normal, nonpositive final separation, stored
+normalImpulse scalar, never manufactured zero or force. A new
+feature without solver data cannot report a solved impulse witness.
+This also explicitly changes some first-contact timing versus v2.
+Native cached sleeping impulse is not a new impact event.
+Dense solid dynamic root list allocated when contact history is
+configured or raw visitation first requests contacts. Only actual
+native root adjacency is read, scratch grows with high-water bound,
+dynamic/dynamic emitted once, common ECS pair set handles multipoint.
+
+Independent actual native four-body oracle240 steps:
+712 matching final witnesses (point, normal, separation, exact native
+stored normalImpulse),150 multipoint pairs,76 positive points
+excluded,191 dynamic pairs, max point correction0.011046m.
+Native speculative gap, ECS Begin/Persist/End, stale/reused exact
+generation, sensor toggle, native dynamic dense removal/reuse, early
+visitor stop, overlap/contact budget fault atomicity tested.
+
+Actual Linux Release single-worker 100k dynamic circles+316 static
+floors,180 ticks,4 native substeps, actual solid contact history enabled.
+Every final native contact witness and ECS transform verified;
+Begin100,000 / Persist13,600,000 / End0. End-to-end11.704s;
+core tick p50/p95 49.045/91.478ms, native sleeping solver p50
+5.63µs, adapter p50 45.038ms. Core allocated21,903,576B and ECS
+18,864,712B exclude native SDK and backend index/scratch.
+V248 legacy2.4 used the same author fixture but different numerical CCD
+solver and 13.7m persisted snapshots. No identical cross-major semantics,
+stable60Hz or total game scale claim.
+
+Final cloud Linux Release -Werror with TLS76/76 (21.92s), ASan/UBSan
+76/76 (35.56s) with instrumented native 3.1.1 SDK, native demos9/9
+Release and9/9 ASan/UBSan (7.58s). Legacy Bullet/Jolt/Box2D2.4
+root103/103 (14.80s), demos21/21 (2.17s). Relocated SDK consumer
+included, CPU preset selects new fixture. LSan disabled; no owner build,
+GPU, native Windows/macOS or game FPS claim.

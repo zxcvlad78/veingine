@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V251 — native Box2D 3.1.1 non-response sensors (27.12.2026). Ранее записанные
+Текущий проверенный срез: V252 — native Box2D 3.1.1 real solid contacts (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -15,7 +15,7 @@
   CSM, UI и пространственный звук. Editor существует, развитие отложено.
 - Опциональные реальные Bullet 3D и Box2D 2.4 2D с query/contacts/sensors,
   constraints/CCD/compound/asset geometry; Box2D 3.1.1 — самостоятельный
-  opt-in 2D backend (native substeps, primitives, loads, ray/sweeps/volumes, sensors, CCD; остальные
+  opt-in 2D backend (native substeps, primitives, loads, ray/sweeps/volumes, sensors, solid contacts, CCD; остальные
   capabilities ещё не реализованы), Jolt 5.7.0 — opt-in 3D backend, primitive sweeps/volumes/sensors, point/fixed constraints, batched native insertion;
   asset convex hull and explicit static CCW triangle surfaces at zero outward margin;
   actual primitive/zero-margin convex compound roots;
@@ -31,6 +31,34 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V252: реальный native solid contact в Box2D3
+
+- Native probe establishes stored manifold geometry is from before
+  integration (rotated box: max point delta3.144cm, separation delta5.617cm).
+  Positive speculative contacts are real SDK candidates, not penetrations.
+  First CCD frame can have final overlap without a stored solver feature.
+  Native 3.1.1 totalNormalImpulse is distinct from stored normalImpulse.
+- Native actual circle/box final-pose collision manifold, only nonpositive
+  separation points with exact matching stored native feature ID, actual
+  stored normalImpulse scalar; no invented impulse, not a native hit event.
+  Dynamic contact index only on history config or explicit raw visitor;
+  dormant worlds no extra body index. Bounded reusable native adjacency
+  scratch, dynamic/dynamic once, multipoint shared ECS pair history.
+- Native oracle across240 steps: 712 exact matching witnesses, 150
+  multipoint pairs, 76 positive points excluded, 191 dynamic pairs, max
+  actual final point correction11.046mm. Contact begin/persist/end,
+  exact stale and reused generation, sensor switch, speculative positive
+  gap, budget fault atomicity tested.
+- Actual ECS fixed loop: 100k circles+316 floors,180 ticks, all100k
+  final native contact witnesses verified; Begin100k / Persist13.6m / End0.
+  End-to-end11.704s; p50/p95 49.045/91.478ms, native sleeping median p50
+  5.63µs, adapter p50 45.038ms; core21,903,576B excluding native SDK.
+  No stable60Hz or numerically identical comparison to legacy2.4.
+  Final cloud Release Werror/TLS76/76, ASan/UBSan76/76; native demos9/9
+  both, legacy103/103 and21/21. Instrumented SDK; LSan disabled.
+  No owner build/GPU/new push. Next: genuine native constraints, edges,
+  polygon/compound/chain.
 
 ### 27 декабря — V251: настоящие нативные 2D-сенсоры Box2D3
 

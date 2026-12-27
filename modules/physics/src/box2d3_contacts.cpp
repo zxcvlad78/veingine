@@ -1,0 +1,111 @@
+#include "box2d3_internal.hpp"
+
+namespace veingine::physics::box2d3_detail {
+namespace {
+bool dynamic_shape(const Context &c,uint32_t slot,b2ShapeId *out){
+    if(!live(c,slot)||b2Body_GetType(c.bodies[slot])!=b2_dynamicBody)return false;
+    return b2Body_GetShapes(c.bodies[slot],out,1)==1&&!b2Shape_IsSensor(*out);
+}
+bool track_contacts(Context &c){
+    if(c.contact_tracking)return true;
+    // No contact history: keep zero contact index/scratch for ordinary
+    // worlds until a raw visitor explicitly requests native contacts.
+    uint32_t count=0;
+    for(uint32_t s=0;s<c.capacity;++s){b2ShapeId shape{};if(dynamic_shape(c,s,&shape))++count;}
+    if(!reserve_buffer(c.contact_slots,c.contact_capacity,count,c.capacity))return false;
+    for(uint32_t s=0;s<c.capacity;++s){
+        b2ShapeId shape{};
+        if(!dynamic_shape(c,s,&shape))continue;
+        b2Shape_SetUserData(shape,reinterpret_cast<void *>(uintptr_t(c.contact_count)+1));
+        c.contact_slots[c.contact_count++]=s;
+    }
+    c.contact_tracking=true;
+    return c.contact_count==count;
+}
+bool final_manifold(b2ShapeId a,b2ShapeId b,b2BodyId ba,b2BodyId bb,b2Manifold *out){
+    const auto xa=b2Body_GetTransform(ba),xb=b2Body_GetTransform(bb);
+    const auto ta=b2Shape_GetType(a),tb=b2Shape_GetType(b);
+    if(ta==b2_circleShape&&tb==b2_circleShape){
+        const auto x=b2Shape_GetCircle(a),y=b2Shape_GetCircle(b);
+        *out=b2CollideCircles(&x,xa,&y,xb);return true;
+    }
+    if(ta==b2_polygonShape&&tb==b2_polygonShape){
+        const auto x=b2Shape_GetPolygon(a),y=b2Shape_GetPolygon(b);
+        *out=b2CollidePolygons(&x,xa,&y,xb);return true;
+    }
+    // Native 3.1.1 contact registration canonicalizes mixed pairs.
+    if(ta==b2_polygonShape&&tb==b2_circleShape){
+        const auto x=b2Shape_GetPolygon(a);const auto y=b2Shape_GetCircle(b);
+        *out=b2CollidePolygonAndCircle(&x,xa,&y,xb);return true;
+    }
+    return false;
+}
+}
+bool reserve_contact(Context &c){
+    return reserve_buffer(c.contact_slots,c.contact_capacity,c.contact_count+1,c.capacity);
+}
+bool remove_contact(Context &c,uint32_t slot){
+    if(!c.contact_tracking||!c.contact_count)return true;
+    if(!live(c,slot))return false;
+    if(b2Body_GetType(c.bodies[slot])!=b2_dynamicBody)return true;
+    b2ShapeId shape{};
+    if(b2Body_GetShapes(c.bodies[slot],&shape,1)!=1)return false;
+    if(b2Shape_IsSensor(shape))return true;
+    const auto key=reinterpret_cast<uintptr_t>(b2Shape_GetUserData(shape));
+    if(!key||key>c.contact_count||c.contact_slots[key-1]!=slot)return false;
+    const auto index=uint32_t(key-1),last=c.contact_count-1,moved=c.contact_slots[last];
+    if(index!=last){
+        b2ShapeId other{};
+        if(!dynamic_shape(c,moved,&other)||reinterpret_cast<uintptr_t>(b2Shape_GetUserData(other))!=uintptr_t(last)+1)return false;
+        b2Shape_SetUserData(other,reinterpret_cast<void *>(key));c.contact_slots[index]=moved;
+    }
+    --c.contact_count;return true;
+}
+bool contacts(void *opaque,BackendContactVisitor2D visitor,void *user){
+    auto &c=*static_cast<Context *>(opaque);
+    if(!visitor||!track_contacts(c))return false;
+    for(uint32_t i=0;i<c.contact_count;++i){
+        const uint32_t slot=c.contact_slots[i];
+        if(!live(c,slot))return false;
+        const auto body=c.bodies[slot];
+        const int cap=b2Body_GetContactCapacity(body);
+        if(cap<0||uint32_t(cap)>=c.capacity)return false;
+        if(!cap)continue;
+        if(!reserve_buffer(c.contact_hits,c.contact_hit_capacity,uint32_t(cap),c.capacity-1))return false;
+        const int count=b2Body_GetContactData(body,c.contact_hits,cap);
+        if(count<0||count>cap)return false;
+        for(int j=0;j<count;++j){
+            const auto &native=c.contact_hits[j];
+            if(!b2Shape_IsValid(native.shapeIdA)||!b2Shape_IsValid(native.shapeIdB)||
+               b2Shape_IsSensor(native.shapeIdA)||b2Shape_IsSensor(native.shapeIdB))return false;
+            const auto body_a=b2Shape_GetBody(native.shapeIdA),body_b=b2Shape_GetBody(native.shapeIdB);
+            const auto a=body_slot(c,body_a),b=body_slot(c,body_b);
+            if(a==UINT32_MAX||b==UINT32_MAX||a==b||(a!=slot&&b!=slot))return false;
+            const auto other=a==slot?b:a;
+            if(other<slot&&b2Body_GetType(c.bodies[other])==b2_dynamicBody)continue;
+            // Native stored manifold is generated before integration and
+            // can be separated/speculative. Re-evaluate the exact native
+            // primitives at final poses, and publish only solved feature IDs.
+            b2Manifold final{};
+            if(!final_manifold(native.shapeIdA,native.shapeIdB,body_a,body_b,&final))return false;
+            const auto &stored=native.manifold;
+            if(final.pointCount<0||final.pointCount>2||stored.pointCount<0||stored.pointCount>2)return false;
+            for(int k=0;k<final.pointCount;++k){
+                const auto &point=final.points[k];
+                if(point.separation>0)continue;
+                for(int m=0;m<stored.pointCount;++m){
+                    const auto &impulse=stored.points[m];
+                    if(impulse.id!=point.id)continue;
+                    // The native normalImpulse field is the stored solver
+                    // impulse, not totalNormalImpulse or an inferred force.
+                    // A newly appearing unsolved feature has no impulse
+                    // witness; do not fabricate one.
+                    if(!visitor(user,{a,b,engine(point.point),engine(final.normal),point.separation,impulse.normalImpulse}))return true;
+                    break;
+                }
+            }
+        }
+    }
+    return true;
+}
+} // namespace veingine::physics::box2d3_detail

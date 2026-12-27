@@ -1,0 +1,153 @@
+#include "fixture2d.hpp"
+#include "veingine/physics/box2d3.hpp"
+#include "../src/box2d3_internal.hpp"
+
+namespace p=veingine::physics;
+namespace d=veingine::physics::box2d3_detail;
+namespace e=veingine::ecs;
+using namespace veingine::physics::test;
+namespace {
+constexpr uint32_t roots=4;
+uint32_t slot(const d::Context &context,b2BodyId body){
+    for(uint32_t i=0;i<roots;++i)if(B2_ID_EQUALS(context.bodies[i],body))return i;
+    check(false,"actual native body belongs to fixture");return UINT32_MAX;
+}
+b2Manifold actual_final(b2ShapeId a,b2ShapeId b){
+    const auto xa=b2Body_GetTransform(b2Shape_GetBody(a)),xb=b2Body_GetTransform(b2Shape_GetBody(b));
+    const auto ta=b2Shape_GetType(a),tb=b2Shape_GetType(b);
+    if(ta==b2_circleShape&&tb==b2_circleShape){const auto x=b2Shape_GetCircle(a),y=b2Shape_GetCircle(b);return b2CollideCircles(&x,xa,&y,xb);}
+    if(ta==b2_polygonShape&&tb==b2_polygonShape){const auto x=b2Shape_GetPolygon(a),y=b2Shape_GetPolygon(b);return b2CollidePolygons(&x,xa,&y,xb);}
+    check(ta==b2_polygonShape&&tb==b2_circleShape,"native canonical mixed pair");
+    const auto x=b2Shape_GetPolygon(a);const auto y=b2Shape_GetCircle(b);
+    return b2CollidePolygonAndCircle(&x,xa,&y,xb);
+}
+struct Witnesses {
+    p::BackendContact2D points[24]{};
+    bool seen[24]{};
+    uint32_t count{},matched{};
+};
+bool matches(const p::BackendContact2D &a,const p::BackendContact2D &b){
+    return a.a==b.a&&a.b==b.b&&a.point.x==b.point.x&&a.point.y==b.point.y&&a.normal_a_to_b.x==b.normal_a_to_b.x&&
+        a.normal_a_to_b.y==b.normal_a_to_b.y&&a.separation==b.separation&&a.normal_impulse==b.normal_impulse;
+}
+bool compare(void *opaque,const p::BackendContact2D &actual){
+    auto &w=*static_cast<Witnesses *>(opaque);
+    for(uint32_t i=0;i<w.count;++i)if(!w.seen[i]&&matches(w.points[i],actual)){
+        w.seen[i]=true;++w.matched;return true;
+    }
+    check(false,"native final witness and exact stored feature impulse");return false;
+}
+bool stop(void *opaque,const p::BackendContact2D &){++*static_cast<uint32_t *>(opaque);return false;}
+void actual_native_oracle(){
+    auto cfg=config2_v3(roots);
+    const auto backend=p::box2d3_backend();auto *opaque=backend.create(cfg);check(opaque,"native contact fixture");
+    auto &context=*static_cast<d::Context *>(opaque);
+    check(backend.add(opaque,0,body(p::Motion2D::static_body),rectangle({5,.5f}),{{{0,-.5f},0},{}},false)&&
+        backend.add(opaque,1,body(p::Motion2D::dynamic_body),circle(.5f),{{{-2,3},0},{}},false)&&
+        backend.add(opaque,2,body(p::Motion2D::dynamic_body),rectangle({.5f,.5f}),{{{2,3},.28f},{}},false)&&
+        backend.add(opaque,3,body(p::Motion2D::dynamic_body),circle(.5f),{{{-2,4.2f},0},{}},false),"actual primitive bodies");
+    check(!context.contact_tracking&&!context.contact_slots&&!context.contact_hits,"no contact index in dormant world");
+    uint32_t total=0,multiple=0,positive=0,dynamic_pairs=0;float point_delta=0;
+    for(uint32_t tick=0;tick<240;++tick){
+        check(backend.step(opaque,1.f/60.f),"actual native step");
+        Witnesses expected{};
+        // Independent scan of each actual native dynamic contact adjacency,
+        // deduplicated by native shape identity, not adapter dense index.
+        for(uint32_t s=1;s<roots;++s){
+            b2ContactData data[roots]{};
+            const int count=b2Body_GetContactData(context.bodies[s],data,roots);
+            check(count>=0&&count<int(roots),"native adjacency count");
+            for(int i=0;i<count;++i){
+                const auto &native=data[i];
+                const uint32_t a=slot(context,b2Shape_GetBody(native.shapeIdA)),b=slot(context,b2Shape_GetBody(native.shapeIdB));
+                if(a&&b&&s!=(a<b?a:b))continue;
+                const auto final=actual_final(native.shapeIdA,native.shapeIdB);
+                uint32_t emitted=0;
+                for(int j=0;j<final.pointCount;++j){
+                    const auto &point=final.points[j];if(point.separation>0){++positive;continue;}
+                    for(int k=0;k<native.manifold.pointCount;++k){
+                        const auto &solved=native.manifold.points[k];if(solved.id!=point.id)continue;
+                        point_delta=fmaxf(point_delta,hypotf(point.point.x-solved.point.x,point.point.y-solved.point.y));
+                        check(expected.count<24,"native expected bound");
+                        expected.points[expected.count++]={a,b,{point.point.x,point.point.y},{final.normal.x,final.normal.y},
+                            point.separation,solved.normalImpulse};
+                        ++emitted;break;
+                    }
+                }
+                if(emitted>1)++multiple;
+                if(emitted&&a&&b)++dynamic_pairs;
+            }
+        }
+        check(backend.contacts(opaque,compare,&expected)&&expected.matched==expected.count,"all native contact feature witnesses exactly matched");
+        total+=expected.count;
+    }
+    check(context.contact_tracking&&context.contact_count==3&&context.contact_capacity==3&&
+        context.contact_hit_capacity<roots&&total&&multiple&&positive&&dynamic_pairs&&point_delta>.001f,
+        "real multi-point/positive/dynamic contact coverage and current pose correction");
+    uint32_t visits=0;check(backend.contacts(opaque,stop,&visits)&&visits==1,"native early stop");
+    check(backend.remove(opaque,2)&&context.contact_count==2&&context.contact_slots[1]==3,"dense dynamic middle remove");
+    check(backend.add(opaque,2,body(p::Motion2D::dynamic_body),circle(.4f),{{{3,2},0},{}},false)&&
+        context.contact_count==3&&context.contact_slots[2]==2,"dynamic index slot reuse");
+    printf("Box2D3 contact oracle: actual %u witnesses, %u multi-point pairs, %u positive excluded, %u dynamic pairs, max point correction %.6fm\n",
+        total,multiple,positive,dynamic_pairs,double(point_delta));
+    backend.destroy(opaque);
+}
+struct Seen {p::PhysicsContact2D contacts[16]{};uint32_t count{};};
+bool record_contact(void *opaque,const p::PhysicsContact2D &point){
+    auto &s=*static_cast<Seen *>(opaque);
+    check(s.count<16&&point.separation<=0&&point.normal_impulse>=0,"actual finite nonpositive manifold");
+    s.contacts[s.count++]=point;return true;
+}
+Seen raw(p::PhysicsWorld2D *w){Seen s{};check(p::physics2d_visit_contacts(w,record_contact,&s).status==p::PhysicsStatus::ok,"raw contacts");return s;}
+struct Events {p::PhysicsContactEvent2D values[16]{};uint32_t count{},begin{},persist{},end{};};
+bool record_event(void *opaque,const p::PhysicsContactEvent2D &ev){
+    auto &s=*static_cast<Events *>(opaque);check(s.count<16,"event capacity");s.values[s.count++]=ev;
+    switch(ev.phase){case p::ContactPhase::begin:++s.begin;break;case p::ContactPhase::persist:++s.persist;break;case p::ContactPhase::end:++s.end;break;}
+    return true;
+}
+Events events(p::PhysicsWorld2D *w){Events s{};check(p::physics2d_visit_contact_events(w,record_event,&s).status==p::PhysicsStatus::ok,"history");return s;}
+bool pair(const p::PhysicsContactEvent2D &x,e::EcsEntity a,e::EcsEntity b){return (x.a==a&&x.b==b)||(x.a==b&&x.b==a);}
+void actual_ecs_contacts(){
+    auto f=fixture();auto cfg=config2_v3(3);cfg.max_contact_pairs=3;
+    const auto floor=spawn2(f,body(p::Motion2D::static_body),rectangle({5,.5f}),{0,-.5f});
+    auto ball=spawn2(f,body(p::Motion2D::dynamic_body),circle(.5f),{0,.45f});
+    const auto gap=spawn2(f,body(p::Motion2D::static_body),circle(.2f),{8,0});
+    auto *w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,p::box2d3_backend());check(w,"actual ECS solid contact world");
+    check(!raw(w).count&&!events(w).count,"no pre-step contact");
+    steps2(w,1);auto ev=events(w);
+    check(raw(w).count==1&&ev.begin==1&&pair(ev.values[0],floor,ball),"native solved final contact begin");
+    steps2(w,180);auto s=raw(w);ev=events(w);
+    check(s.count==1&&ev.persist==1&&pair(ev.values[0],floor,ball)&&s.contacts[0].normal_impulse>0&&fabsf(s.contacts[0].point.y)<.01f,"resting actual cached impulse");
+    const auto old=ball;check(e::ecs_despawn(f.ecs,ball)==e::ECS_OK,"old contacting entity removed");
+    Seen stale{};const auto r=p::physics2d_visit_contacts(w,record_contact,&stale);
+    check(r.status==p::PhysicsStatus::stale&&r.entity==old&&!stale.count,"stale native contact rejected");
+    ball=spawn2(f,body(p::Motion2D::dynamic_body),circle(.5f),{0,.45f});
+    check(ball.index==old.index&&ball.generation!=old.generation,"recycled ECS index");
+    steps2(w,1);ev=events(w);
+    check(ev.count==2&&ev.begin==1&&ev.end==1&&raw(w).count==1,"new exact contact generation and historical end");
+    for(uint32_t i=0;i<ev.count;++i)check(pair(ev.values[i],floor,ev.values[i].phase==p::ContactPhase::end?old:ball),"exact generation event");
+    check(e::ecs_add(f.ecs,floor,f.ids.sensor2d,nullptr)==e::ECS_OK,"actual floor sensor toggle");steps2(w,1);
+    check(!raw(w).count&&events(w).end==1&&e::ecs_alive(f.ecs,gap),"no fabricated contact for sensor");
+    p::physics2d_destroy(w);e::ecs_destroy(f.ecs);
+}
+void speculative_and_capacity(){
+    auto f=fixture();auto cfg=config2_v3(2);cfg.gravity={};cfg.max_contact_pairs=1;
+    spawn2(f,body(p::Motion2D::static_body),rectangle({4,.5f}),{0,-.5f});
+    spawn2(f,body(p::Motion2D::dynamic_body),circle(.5f),{0,.502f});
+    auto *w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,p::box2d3_backend());check(w,"speculative positive gap");
+    steps2(w,1);check(!raw(w).count&&!events(w).count,"positive speculative point not a solved penetration");
+    p::physics2d_destroy(w);e::ecs_destroy(f.ecs);
+    f=fixture();cfg=config2_v3(3);cfg.max_contact_pairs=1;
+    spawn2(f,body(p::Motion2D::static_body),rectangle({4,.5f}),{0,-.5f});
+    const auto b=spawn2(f,body(p::Motion2D::dynamic_body),circle(.5f),{-2,.45f});
+    spawn2(f,body(p::Motion2D::dynamic_body),circle(.5f),{2,.45f});
+    p::Load2D load{};load.impulse={.1f,0};check(e::ecs_add(f.ecs,b,f.ids.load2d,&load)==e::ECS_OK,"pending authored load");
+    w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,p::box2d3_backend());check(w,"bounded contact history");
+    const auto before=pose(f,b);const auto result=p::physics2d_step(w);const auto stats=p::physics2d_stats(w);
+    const auto *pending=static_cast<const p::Load2D *>(e::ecs_get_const(f.ecs,b,f.ids.load2d));
+    check(result.status==p::PhysicsStatus::contact_capacity&&stats.faulted&&!stats.contact_step&&!stats.contact_pairs&&
+        pose(f,b).translation.y==before.translation.y&&velocity2(f,b).linear.x==0&&pending&&pending->impulse.x==.1f,"contact history overflow atomic");
+    p::physics2d_destroy(w);e::ecs_destroy(f.ecs);
+}
+}
+int main(){actual_native_oracle();actual_ecs_contacts();speculative_and_capacity();puts("Box2D3 contact feature semantics PASS");}

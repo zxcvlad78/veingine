@@ -70,7 +70,7 @@ void final_pose_and_queries(){
     check(fabsf(after.translation.x+.55f)<.003f&&contains(raw(w),zone,mover)&&raw(w).count==1&&
         ev.begin==1&&ev.count==1&&contains_event(ev,zone,mover,p::ContactPhase::begin),"actual post-step sensor begin");
     check(p::physics2d_stats(w).sensors==1&&p::physics2d_stats(w).overlap_pairs==1&&p::physics2d_stats(w).overlap_step==1&&
-        events(w).begin==1&&p::physics2d_visit_contacts(w,contact,nullptr).status==p::PhysicsStatus::unsupported,"repeatable history, no fabricated contacts");
+        events(w).begin==1&&p::physics2d_visit_contacts(w,contact,nullptr).status==p::PhysicsStatus::ok,"repeatable history, no fabricated contacts");
     p::PhysicsHit2D hit{};
     check(p::physics2d_raycast(w,{{.4f,3},{.4f,-3},1,1},&hit).status==p::PhysicsStatus::ok&&!hit.hit,"default ray excludes trigger");
     constexpr p::SensorRayMode modes[]{p::SensorRayMode::only,p::SensorRayMode::include};
