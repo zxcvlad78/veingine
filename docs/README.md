@@ -15,6 +15,7 @@ available through [history](history.md), not mixed into the active roadmap.
 | `schema` | Typed reflection, registration, validation, canonical fields | [Guide](schema.md) |
 | `ecsdb` | Composition, diagnostics, canonical serialization, language adapters | [Guide](ecsdb.md), [native example](../examples/native_script) |
 | `loop` | Fixed/update/render clocks, pacing and bounded catch-up | [Guide](loop.md) |
+| `threading` | Native thread ownership, identity, exclusive locks and condition variables | [Guide](threading.md) |
 | `jobs` | Bounded worker pool, range dispatch | [Guide](jobs.md), [example](../examples/loop_jobs) |
 | `schedule` | Access-aware ECS system phases | [Guide](schedule.md) |
 | `spatial` | Spatial indexing and bounded queries | [Guide](spatial.md) |

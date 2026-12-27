@@ -1,6 +1,7 @@
 # Veingine jobs
 
-Independent procedural module `veingine::jobs` uses POSIX pthreads. A persistent
+Independent procedural module `veingine::jobs` uses the native [threading](threading.md)
+primitives (POSIX pthreads or Windows CRT/SRW locks). A persistent
 worker pool executes explicitly independent index ranges. It neither discovers
 data dependencies nor automatically parallelizes arbitrary code. It does not
 run rendering/platform callbacks on background threads unless the caller
@@ -13,6 +14,7 @@ explicitly submits thread-safe code.
 ```cpp
 #include "veingine/jobs/pool.hpp"
 #include "veingine/jobs/dispatch.hpp"
+#include <stdlib.h>
 using namespace veingine::jobs;
 
 static void transform(void* context, size_t begin, size_t end) {
@@ -20,15 +22,21 @@ static void transform(void* context, size_t begin, size_t end) {
     for (size_t i = begin; i < end; ++i) data[i] *= 2.0f;
 }
 
-void process(float* data, size_t count) {
+bool process(float* data, size_t count) {
     JobPool pool{};
     // 3 workers + the caller; values are example workload calibration, not defaults.
     const JobConfig config{3, 32, 128, 4096, 32768};
-    if (job_pool_open(&pool, config).status != job_ok) return;
+    if (job_pool_open(&pool, config).status != job_ok) {
+        // If a native join also failed during rollback, retain ownership or
+        // finish shutdown before letting a local owning handle go out of scope.
+        if (job_pool_close(&pool).status != job_ok) abort();
+        return false;
+    }
     JobStats stats{};
     // The operation has no cross-index dependencies. Estimate work per item.
-    job_parallel_for(&pool, count, 1, job_auto, transform, data, &stats);
-    job_pool_close(&pool);
+    const auto result=job_parallel_for(&pool, count, 1, job_auto, transform, data, &stats);
+    if (job_pool_close(&pool).status != job_ok) abort();
+    return result.status==job_ok;
 }
 ```
 
@@ -37,14 +45,17 @@ explicit lifetime in a self-contained function. `worker_count` is the number of
 additional worker threads, so the caller plus 3 workers can use up to 4 cores.
 A configuration with zero workers is supported. Construction allocates state,
 worker handles and a fixed queue of ranges and starts persistent workers;
-submission does not allocate memory or create threads. An unsuccessful
-construction releases any partially initialized resources.
+submission does not allocate memory or create threads. Ordinary construction
+failure releases all partially initialized resources. If a native join also
+fails, a stopped pool retains its allocation for an explicit close retry;
+worker-visible memory is never freed before all started handles are joined.
 
 `job_parallel_for` returns only when every range has finished. The caller also
 takes work from the queue. Ranges partition `[0,count)` without overlap; each
 index belongs to one range, and range sizes differ by at most one. A zero-length
-batch is a no-op. The callback must return normally, must not throw across the
-pthread entry point, and must be safe to run on any participating thread.
+batch is a no-op. The callback must be safe to run on any participating thread.
+Ordinary range callback exceptions are contained at the native job boundary;
+see the failure contract below.
 Its context and all referenced storage must remain valid until completion.
 
 The caller is responsible for data dependencies, synchronization of shared
@@ -60,10 +71,15 @@ callbacks run synchronously on the current thread, even when targeting a
 different pool; they do not consume queue capacity or wait for workers.
 Nested callbacks must not acquire dependencies that can deadlock externally.
 Explicit close returns busy while a top-level batch or nested callback is running, otherwise
-signals workers, joins them, then releases resources. The owning application
+signals workers, joins them, then releases resources. A native join error
+leaves a stopped pool with zero usable workers (`job_system_error`); retry
+close without dispatching or re-opening. Joined handles are consumed, so
+retry joins only the still-active handles. The owning application
 must serialize lifetime operations and keep pools alive until all callers
 (including nested callbacks) have returned; do not race a successful close
-against a new submission or copy an owning pool.
+against a new submission or copy an owning pool. The consuming MatchRuntime
+and example teardown check pool closure before destroying dependent storage;
+if it cannot be closed, they refuse to continue destruction.
 
 ## Performance policy
 
@@ -122,5 +138,12 @@ same rule. The thread-local nested-dispatch guard and busy counters are
 restored, so the pool can be reused or closed. Side effects already made by
 a failed callback are not undone, nor is a range retried. Callers must
 propagate a failed nested dispatch if their own operation cannot continue.
+A failed first native lock before queue admission/idle shutdown returns
+`job_system_error` without a partially admitted batch. After admission,
+loss of a synchronization invariant (lock/unlock/wait/wake/destroy) cannot
+be repaired safely by continuing; the runtime diagnoses it and fails-stop
+instead of mutating an unsynchronized queue or freeing worker-visible state.
+Linux injection tests distinguish these cases, including a separate child
+process for intentional fail-stop.
 This is not containment of signals, noexcept termination, or arbitrary
 native thread exits or memory corruption.

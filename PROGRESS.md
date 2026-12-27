@@ -1,13 +1,13 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V236 — Windows native loop backend (27.12.2026). Ранее записанные
+Текущий проверенный срез: V237 — native threading and jobs ownership (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
 
 ## Состояние ядра
 
-- 26 независимых CMake-модулей, гибридная ECS (archetype/SoA и sparse set),
+- 27 независимых CMake-модулей, гибридная ECS (archetype/SoA и sparse set),
   required components, fixed loop и scheduler/jobs.
 - AssetServer, typed assets, Schema/ECSDB — единая композиция и кодек;
   нативный C ABI v1/v2/v3, C/C++ shared libraries, опциональный .NET и LuaJIT.
@@ -29,6 +29,55 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V237: native threading and jobs ownership
+
+- New independent `veingine::threading` leaf, real POSIX pthreads or native
+  Windows CRT `_beginthreadex`, SRW exclusive lock/condition variables and
+  explicit join/identity. Correct finished-ID reuse semantics (inspect native
+  handle before live self-join), stable callback/context, no detached thread,
+  explicit consumed handle; native-sized storage. Linux Thread16B vs native
+  pthread_t8B: +8B per persistent worker, no per-dispatch allocation.
+- Jobs uses private shared dependency, retains queue/dispatch API and policy.
+  Partial startup/close native join error preserves stopped worker-visible
+  state; retry closes only unjoined handles and refuses dispatch/re-open.
+  First native lock failure before admission returns system error. Broken
+  synchronization invariant after admission is diagnosed and fails-stop,
+  never silently writes a shared queue or frees uncertain worker memory.
+  Linux native fault injection covers initial lock errors, partial startup,
+  retry after later join failure and explicit SIGABRT child negative test.
+  Consuming MatchRuntime/demo teardown refuses to free dependent world
+  if pool close did not succeed.
+- Actual 2-thread contention/predicate/fast lifecycle and self/duplicate join
+  tests; portable jobs harness uses native threading/loop clocks and real
+  atomic probes. Standalone Werror threading1/1 + jobs1/1, TSan2/2
+  (.28/.29s). Both actual Windows x64 MinGW PE tests link Werror, real native
+  SRW/condition/_beginthreadex/wait/close imports, Kernel32/msvcrt only.
+  Native Windows/macOS execution unverified; expanded native CI 3 OS × 3
+  independent modules prepared, not pushed/run.
+- Same driver, seven serial alternating before/after pairs on2 cores,
+  exact output hash in each of14 runs. Median serial p50/p95 then parallel
+  p50/p95 (µs): 64 items .170/.171→.170/.171 and .190/.201→.190/.210;
+  16384 items1911.209/2376.741→1857.559/2479.434 and
+  1020.862/1293.763→1049.015/1262.816; 100k items832.510/1280.037→
+  800.540/1113.125 and689.171/761.166→681.757/727.403. Mixed, no broad
+  speedup or FPS claim; measured synthetic independent kernels only.
+- Linux CPU core Werror69/69 (18.91s), ASan/UBSan69/69 (24.77s), no-pkgconfig,
+  module/procedural/dependency checks, relocated SDK actual threading/jobs,
+  TLS/RPC. Standalone Veinbash54/54 (7.64s), focused ASan5/5 (6.21s), both
+  actual100k fixtures Release/ASan exact fog/movement/stock/health/moved and
+  tracked bytes. No stable dense20Hz or whole-game FPS claim.
+- Actual loop/jobs demo60 frames/ticks with1 worker + caller, 60 serial/60
+  parallel batches, ECS440488B unchanged; dedicated60ticks,2405 entities,
+  dropped0, transport disabled. Actual SDL/Mesa GL renderer2/2 (2.44s),
+  196 packed assets, final game9 timber/27.7s,9 events/99 particles,
+  756 meshes/25 draws,121 starts min576.424ms cap60. Actual1280×800 frame
+  inspected,28/1,024,000 RGB pixels differ over V235; no intentional art
+  change. No owner GPU/build/binary/push; no optional physics/.NET rerun.
+- Next: migrate real AssetServer worker lifecycle and owner identity to shared
+  threading; preserve confined file/asset semantics, fix unsafe join failure
+  handling and validate original allocation/memory/worker tests. Windows/macOS
+  entire AssetServer still blocked by distinct filesystem/atomic work.
 
 ### 27 декабря — V236: Windows native loop backend
 

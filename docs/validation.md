@@ -1124,3 +1124,80 @@ ordinary fallback, no resolution/power policy change, no SDL dependency.
 
 No owner machine build/GPU/thermal settings or stable binary changes.
 Whole native Windows/macOS engine/game still open; see portability audit.
+
+
+## V237 native threading and jobs ownership
+
+New independent `veingine::threading` module uses native POSIX pthreads or
+Windows CRT `_beginthreadex`, exclusive SRW lock and condition variables.
+Stable Thread object, native storage/alignment, no detached worker, no heap
+trampoline argument, explicit consumed join. Finishing Windows thread may
+have its ID reused before join; check signaled handle before live self-join.
+Actual Linux x64 Thread=16B, pthread_t=8B, Mutex40B, Condition48B. Eight bytes
+per persistent worker for explicit ownership, no per-dispatch allocation.
+No busy-wait implementation replacing native synchronization.
+
+Jobs production private dependency, same public pool/range/threshold API.
+Native join failure during partial startup rollback or normal close retains
+stopped state; retry closes only unjoined handles, no usable workers or new
+dispatch/open. First lock error before admission/idle shutdown returns
+`job_system_error`; after admission unrecoverable sync invariant failure is
+diagnosed and fails-stop instead of touching an unowned queue/freeing live
+worker state. Existing Linux native wrappers expanded: EAGAIN creation and
+join/initial lock failures, later join failure after a successful join,
+separate intentional unlock-failure child verifies SIGABRT; normal retry
+and work exact. MatchRuntime and loop/jobs demo consuming teardown check
+pool close success before destroying dependent world storage. Ordinary range callback exceptions still contained/drained.
+Native actual thread test 20 rounds of two workers and exact synchronized
+increments, 100 fast-return reuse cases, explicit invalid/duplicate/self
+join. Jobs test harness uses shared native thread/clock, test-only atomic
+probes on consistent native storage (GCC atomics or Windows Interlocked),
+real simultaneous ranges, nested/busy boundaries. Linux fault injection
+remains test-only and not in the Windows build.
+
+Independent native driver linked against exact V236 original jobs archive
+and final V237, same code/clock, two cores and one additional worker, seven
+alternating pairs per fixture. Each mode 4 warmups +48 samples. Exact output
+arrays and digests eb60859feeccff28 / 8b5d33251db7eb7b / 9e44c3b9d84f7645.
+Median microseconds over seven runs:
+
+| Items / work rounds | Serial p50/p95 before → after | Parallel p50/p95 before → after |
+| --- | ---: | ---: |
+| 64 / 2 | .170/.171 → .170/.171 | .190/.201 → .190/.210 |
+| 16,384 / 64 | 1911.209/2376.741 → 1857.559/2479.434 | 1020.862/1293.763 → 1049.015/1262.816 |
+| 100,000 / 8 | 832.510/1280.037 → 800.540/1113.125 | 689.171/761.166 → 681.757/727.403 |
+
+Mixed timing, no broad performance gain or whole-game FPS claim. Actual
+native kernel benchmark, not full MatchRuntime. Full game-state check below.
+
+- Werror standalone native threading1/1 and jobs1/1, TSan2/2 actual
+  (.28/.29s). Fresh aggregate Linux CPU-only Werror, no-pkgconfig69/69
+  (18.91s), ASan/UBSan69/69 (24.77s; LSan disabled). Relocated SDK separately
+  runs public threading/jobs test sources linked against exported targets.
+  Public header/namespace check caught missing namespace on new native type
+  header, fixed genuine alias ownership; full final module/dependency/style
+  checks passed. Actual local TLS/RPC included.
+- Both Win32 x64 MinGW PE test executables build Werror using signed isolated
+  GCC14 toolchain (V236), verified native imports including SRW locks,
+  condition wait, `_beginthreadex`, handle wait/close, Kernel32/msvcrt only.
+  No native runtime claim; Wine control failure V236 not repeated. Scoped
+  native CI matrix expands to loop/threading/jobs on Ubuntu24.04,
+  Windows2025, macOS15; YAML validated, GitHub not pushed/run.
+- Standalone Veinbash Werror54/54 (7.64s), actual100k simple/dense under
+  Release and ASan/UBSan, focused ASan5/5 (6.21s). Exact simple moved1986024,
+  dense1905792, fog/movement hashes f3a44f497f6312e8/8445c45a9c9a042c and
+  b87acbab1d0aadb6/8bcbb2879a4797a7; stock0+3+0=3, health81, 20 gather and
+  combat ticks, exact respective tracked memory. Still not full dense20Hz.
+- Actual loop/jobs demo 60 frames/fixed ticks, one additional worker,
+  60 serial/60 parallel batches,235 worker ranges, ECS bytes440488 unchanged.
+  Dedicated actual60 ticks2405 entities/dropped_ns0, transport disabled.
+  Actual SDL/Mesa GL renderer2/2 (2.44s),196 pack assets verified,
+  final game9 timber/27.7s,9 events/99 particles,756 meshes/25 draw calls,
+  121 starts min576.424ms cap60. Actual1280×800 RGB frame inspected,
+  28/1,024,000 pixels differ from V235; no intentional art change. Final
+  consuming app teardown exercised by real demo, dedicated and packed game.
+
+No owner machine build/GPU/thermal settings or stable binary changes;
+no push, no Windows/macOS native engine runtime, no LSan, optional physics
+or .NET rerun. Next migrate AssetServer's native worker and owner lifecycle;
+filesystem/atomic port separate.

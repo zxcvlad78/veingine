@@ -240,7 +240,11 @@ void match_checkpoint_refresh_observation(MatchRuntime &m){
 }
 void match_destroy(MatchRuntime *m){
     if(!m)return;
-    if(m->jobs.state)jobs::job_pool_close(&m->jobs);
+    // Match teardown consumes the owning pointer. Never release simulation
+    // storage if a native worker close could not be completed.
+    if(m->jobs.state&&jobs::job_pool_close(&m->jobs).status!=jobs::job_ok){
+        fprintf(stderr,"MatchRuntime: job pool close failed; refusing simulation destruction\n");abort();
+    }
     orders_destroy(m->orders);combat_destroy(m->combat);stain_runtime_destroy(m->stains);recruitment_destroy(m->recruitment);construction_destroy(m->construction);
     logistics_destroy(m->logistics);actors_destroy(m->actors);fog_destroy(m->fog);world_destroy(&m->world);economy_definitions_destroy(&m->economy);
     free(m->dead_bodies);free(m->players);free(m->owner_index);free(m->initial_entities);free(m->frames);free(m->frame_index);free(m);

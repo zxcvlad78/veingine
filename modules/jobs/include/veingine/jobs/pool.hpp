@@ -26,6 +26,9 @@ struct JobPool {
     JobState *state{};
 };
 
+// A native join failure leaves a stopped state owned by the pool; close may
+// be retried, including after a partially failed open. Never free live workers.
+// Such a pool accepts no dispatch or new open, and has no usable workers.
 bool job_config_valid(const JobConfig &);
 JobResult job_pool_open(JobPool *pool, JobConfig config);
 JobResult job_pool_close(JobPool *pool);

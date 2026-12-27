@@ -191,7 +191,8 @@ Windows selects QPC and relative waitable timers; POSIX selects absolute
 `clock_nanosleep` when available and otherwise its rechecked relative
 sleep. The Linux tests and actual Windows x64 MinGW cross-build passed.
 Cross-compilation does not verify execution. The native three-platform
-loop CI workflow is prepared but not run as of V236; full Windows/macOS
+CI workflow now also covers standalone `threading` and `jobs` (V237).
+The workflow is prepared but not run on GitHub; full Windows/macOS
 engine and game build/runtime remain open.
 
 ```sh

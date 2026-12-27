@@ -50,13 +50,14 @@ clients submit commands, not arbitrary ECS property writes.
 
 ## Module dependencies
 
-All 26 independent targets use `veingine::<name>`. Direct engine dependencies
+All 27 independent targets use `veingine::<name>`. Direct engine dependencies
 below follow their CMake declarations (including private link dependencies);
 external dependencies are described in [build](build.md).
 
 | Module | Direct engine dependencies |
 |---|---|
-| algorithm, memory, assets, jobs, loop, spatial, platform | none |
+| algorithm, memory, assets, threading, loop, spatial, platform | none |
+| jobs | threading |
 | ecs | memory |
 | schema | ecs, assets, memory |
 | animation | assets, ecs, schema |

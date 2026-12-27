@@ -160,6 +160,10 @@
   integer conversion, real POSIX regressions and native MinGW PE cross-build.
   Scoped Linux/Windows/macOS CI workflow prepared; native Windows/macOS
   execution pending (Wine startup unavailable); full engine port not claimed.
+- [x] Threading: independent native POSIX/Windows primitives and jobs
+  integration, explicit join retry and fail-stop synchronization invariants,
+  native Linux tests and actual Windows PE cross-build; SDK and native CI
+  matrix prepared. Other engine POSIX threading/atomic consumers remain open.
 - [ ] Versioned public release docs, dependency graph/header checks, CI,
   Windows/macOS actual build/runtime,
   fuzzing, TSan/LSan where supported and reproducible performance checks.

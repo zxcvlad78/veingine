@@ -1,8 +1,10 @@
 #include "veingine/jobs/pool.hpp"
 #include "veingine/jobs/dispatch.hpp"
 #include "veingine/jobs/policy.hpp"
+#include "veingine/threading/thread.hpp"
+#include "veingine/threading/sync.hpp"
 #include <errno.h>
-#include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
 
 namespace veingine::jobs {
@@ -14,10 +16,10 @@ struct JobRange {
 
 struct JobState {
     JobConfig config;
-    pthread_mutex_t mutex;
-    pthread_cond_t available;
-    pthread_cond_t completed;
-    pthread_t *workers;
+    threading::Mutex mutex;
+    threading::Condition available;
+    threading::Condition completed;
+    threading::Thread *workers;
     JobRange *queue;
     JobRangeFn fn;
     void *context;
@@ -30,6 +32,13 @@ struct JobState {
 static thread_local bool inside_callback = false;
 
 static JobResult result(JobStatus status, int error = 0) { return {status, error}; }
+
+// Resource creation and join errors have explicit recovery. A broken native
+// synchronization invariant after admission cannot safely continue mutating a
+// shared queue or release storage that may still have waiters.
+static void sync_or_abort(int error){
+    if(error){fprintf(stderr,"veingine jobs: native synchronization invariant failed (%d)\n",error);abort();}
+}
 
 static bool execute(JobRangeFn fn, void *context, JobRange range) {
     const bool previous = inside_callback;
@@ -46,24 +55,24 @@ static bool execute(JobRangeFn fn, void *context, JobRange range) {
 
 static void *worker_main(void *opaque) {
     auto *state = static_cast<JobState *>(opaque);
-    pthread_mutex_lock(&state->mutex);
+    sync_or_abort(threading::mutex_lock(&state->mutex));
     for (;;) {
         while (!state->stopping && state->next == state->count)
-            pthread_cond_wait(&state->available, &state->mutex);
+            sync_or_abort(threading::condition_wait(&state->available, &state->mutex));
         if (state->stopping)
             break;
         const JobRange range = state->queue[state->next++];
         JobRangeFn fn = state->fn;
         void *context = state->context;
-        pthread_mutex_unlock(&state->mutex);
+        sync_or_abort(threading::mutex_unlock(&state->mutex));
         const bool ok = execute(fn, context, range);
-        pthread_mutex_lock(&state->mutex);
+        sync_or_abort(threading::mutex_lock(&state->mutex));
         ++state->worker_ranges;
         if (!ok) ++state->failed_ranges;
         if (--state->remaining == 0)
-            pthread_cond_signal(&state->completed);
+            sync_or_abort(threading::condition_signal(&state->completed));
     }
-    pthread_mutex_unlock(&state->mutex);
+    sync_or_abort(threading::mutex_unlock(&state->mutex));
     return nullptr;
 }
 
@@ -75,7 +84,7 @@ static void free_state(JobState *state) {
 
 bool job_config_valid(const JobConfig &config){
     return config.queue_capacity&&config.grain&&config.queue_capacity<=SIZE_MAX/sizeof(JobRange)&&
-           (!config.worker_count||sizeof(pthread_t)<=SIZE_MAX/config.worker_count);
+           (!config.worker_count||sizeof(threading::Thread)<=SIZE_MAX/config.worker_count);
 }
 
 JobResult job_pool_open(JobPool *pool, JobConfig config) {
@@ -87,47 +96,51 @@ JobResult job_pool_open(JobPool *pool, JobConfig config) {
     state->config = config;
     state->queue = static_cast<JobRange *>(malloc(config.queue_capacity * sizeof(JobRange)));
     if (config.worker_count)
-        state->workers = static_cast<pthread_t *>(malloc(config.worker_count * sizeof(pthread_t)));
+        state->workers = static_cast<threading::Thread *>(calloc(config.worker_count,sizeof(threading::Thread)));
     if (!state->queue || (config.worker_count && !state->workers)) {
         free_state(state);
         return result(job_system_error, ENOMEM);
     }
 
-    int error = pthread_mutex_init(&state->mutex, nullptr);
+    int error = threading::mutex_init(&state->mutex);
     if (error) {
         free_state(state);
         return result(job_system_error, error);
     }
-    error = pthread_cond_init(&state->available, nullptr);
+    error = threading::condition_init(&state->available);
     if (error) {
-        pthread_mutex_destroy(&state->mutex);
+        sync_or_abort(threading::mutex_destroy(&state->mutex));
         free_state(state);
         return result(job_system_error, error);
     }
-    error = pthread_cond_init(&state->completed, nullptr);
+    error = threading::condition_init(&state->completed);
     if (error) {
-        pthread_cond_destroy(&state->available);
-        pthread_mutex_destroy(&state->mutex);
+        sync_or_abort(threading::condition_destroy(&state->available));
+        sync_or_abort(threading::mutex_destroy(&state->mutex));
         free_state(state);
         return result(job_system_error, error);
     }
 
     uint32_t started = 0;
     for (; started < config.worker_count; ++started) {
-        error = pthread_create(&state->workers[started], nullptr, worker_main, state);
+        error = threading::thread_start(&state->workers[started],worker_main,state);
         if (error)
             break;
     }
     if (started != config.worker_count) {
-        pthread_mutex_lock(&state->mutex);
+        sync_or_abort(threading::mutex_lock(&state->mutex));
         state->stopping = true;
-        pthread_cond_broadcast(&state->available);
-        pthread_mutex_unlock(&state->mutex);
-        for (uint32_t i = 0; i < started; ++i)
-            pthread_join(state->workers[i], nullptr);
-        pthread_cond_destroy(&state->completed);
-        pthread_cond_destroy(&state->available);
-        pthread_mutex_destroy(&state->mutex);
+        sync_or_abort(threading::condition_broadcast(&state->available));
+        sync_or_abort(threading::mutex_unlock(&state->mutex));
+        // Preserve the stopped state if a native join unexpectedly fails:
+        // never free worker-visible memory until every started handle joins.
+        for (uint32_t i=0;i<started;++i)if(state->workers[i].active){
+            const int join_error=threading::thread_join(&state->workers[i]);
+            if(join_error){state->config.worker_count=started;pool->state=state;return result(job_system_error,join_error);}
+        }
+        sync_or_abort(threading::condition_destroy(&state->completed));
+        sync_or_abort(threading::condition_destroy(&state->available));
+        sync_or_abort(threading::mutex_destroy(&state->mutex));
         free_state(state);
         return result(job_system_error, error);
     }
@@ -141,26 +154,28 @@ JobResult job_pool_close(JobPool *pool) {
     JobState *state = pool->state;
     if (!state)
         return result(job_ok);
-    pthread_mutex_lock(&state->mutex);
+    if(const int error=threading::mutex_lock(&state->mutex))return result(job_system_error,error);
     if (state->running || state->nested_running) {
-        pthread_mutex_unlock(&state->mutex);
+        sync_or_abort(threading::mutex_unlock(&state->mutex));
         return result(job_busy);
     }
     state->stopping = true;
-    pthread_cond_broadcast(&state->available);
-    pthread_mutex_unlock(&state->mutex);
-    for (uint32_t i = 0; i < state->config.worker_count; ++i)
-        pthread_join(state->workers[i], nullptr);
-    pthread_cond_destroy(&state->completed);
-    pthread_cond_destroy(&state->available);
-    pthread_mutex_destroy(&state->mutex);
+    sync_or_abort(threading::condition_broadcast(&state->available));
+    sync_or_abort(threading::mutex_unlock(&state->mutex));
+    for (uint32_t i=0;i<state->config.worker_count;++i)if(state->workers[i].active){
+        const int error=threading::thread_join(&state->workers[i]);
+        if(error)return result(job_system_error,error); // stopped, retry close
+    }
+    sync_or_abort(threading::condition_destroy(&state->completed));
+    sync_or_abort(threading::condition_destroy(&state->available));
+    sync_or_abort(threading::mutex_destroy(&state->mutex));
     free_state(state);
     pool->state = nullptr;
     return result(job_ok);
 }
 
 uint32_t job_worker_count(const JobPool *pool) {
-    return pool && pool->state ? pool->state->config.worker_count : 0;
+    return pool&&pool->state&&!pool->state->stopping?pool->state->config.worker_count:0;
 }
 
 static bool measured_faster(uint64_t serial, uint64_t parallel, uint32_t gain) {
@@ -200,7 +215,7 @@ bool job_config_would_parallel(const JobConfig &config,size_t count,uint64_t cos
     return count&&job_config_valid(config)&&mode<=job_parallel&&parallel_ranges(config,count,cost,mode)>1;
 }
 bool job_would_parallel(const JobPool *pool, size_t count, uint64_t cost, JobMode mode) {
-    return pool&&pool->state&&count&&mode<=job_parallel&&parallel_ranges(pool->state->config,count,cost,mode)>1;
+    return pool&&pool->state&&!pool->state->stopping&&count&&mode<=job_parallel&&parallel_ranges(pool->state->config,count,cost,mode)>1;
 }
 JobResult job_parallel_for(JobPool *pool, size_t count, uint64_t cost, JobMode mode, JobRangeFn fn,
                            void *context, JobStats *stats) {
@@ -217,33 +232,33 @@ JobResult job_parallel_for(JobPool *pool, size_t count, uint64_t cost, JobMode m
         // No queue use or waiting on another batch; just protect the target
         // lifetime so close cannot free an otherwise idle cross-pool target
         // while a nested callback is running.
-        pthread_mutex_lock(&state->mutex);
+        if(const int error=threading::mutex_lock(&state->mutex))return result(job_system_error,error);
         if(state->stopping||state->nested_running==SIZE_MAX){
-            pthread_mutex_unlock(&state->mutex);return result(job_busy);
+            sync_or_abort(threading::mutex_unlock(&state->mutex));return result(job_busy);
         }
         ++state->nested_running;
-        pthread_mutex_unlock(&state->mutex);
+        sync_or_abort(threading::mutex_unlock(&state->mutex));
         const bool ok = execute(fn, context, {0, count});
-        pthread_mutex_lock(&state->mutex);
+        sync_or_abort(threading::mutex_lock(&state->mutex));
         --state->nested_running;
-        pthread_mutex_unlock(&state->mutex);
+        sync_or_abort(threading::mutex_unlock(&state->mutex));
         if (stats)
             *stats = {false, 1, 1, 0, size_t(!ok)};
         return result(ok ? job_ok : job_callback_exception);
     }
 
-    pthread_mutex_lock(&state->mutex);
+    if(const int error=threading::mutex_lock(&state->mutex))return result(job_system_error,error);
     if (state->running || state->stopping) {
-        pthread_mutex_unlock(&state->mutex);
+        sync_or_abort(threading::mutex_unlock(&state->mutex));
         return result(job_busy);
     }
     state->running = true;
     if (ranges == 1) {
-        pthread_mutex_unlock(&state->mutex);
+        sync_or_abort(threading::mutex_unlock(&state->mutex));
         const bool ok = execute(fn, context, {0, count});
-        pthread_mutex_lock(&state->mutex);
+        sync_or_abort(threading::mutex_lock(&state->mutex));
         state->running = false;
-        pthread_mutex_unlock(&state->mutex);
+        sync_or_abort(threading::mutex_unlock(&state->mutex));
         if (stats)
             *stats = {false, 1, 1, 0, size_t(!ok)};
         return result(ok ? job_ok : job_callback_exception);
@@ -263,26 +278,26 @@ JobResult job_parallel_for(JobPool *pool, size_t count, uint64_t cost, JobMode m
     state->count = ranges;
     state->remaining = ranges;
     state->caller_ranges = state->worker_ranges = state->failed_ranges = 0;
-    pthread_cond_broadcast(&state->available);
+    sync_or_abort(threading::condition_broadcast(&state->available));
 
     while (state->next < state->count) {
         const JobRange range = state->queue[state->next++];
-        pthread_mutex_unlock(&state->mutex);
+        sync_or_abort(threading::mutex_unlock(&state->mutex));
         const bool ok = execute(fn, context, range);
-        pthread_mutex_lock(&state->mutex);
+        sync_or_abort(threading::mutex_lock(&state->mutex));
         ++state->caller_ranges;
         if (!ok) ++state->failed_ranges;
         --state->remaining;
     }
     while (state->remaining)
-        pthread_cond_wait(&state->completed, &state->mutex);
+        sync_or_abort(threading::condition_wait(&state->completed, &state->mutex));
     const bool ok = state->failed_ranges == 0;
     if (stats)
         *stats = {true, ranges, state->caller_ranges, state->worker_ranges, state->failed_ranges};
     state->fn = nullptr;
     state->context = nullptr;
     state->running = false;
-    pthread_mutex_unlock(&state->mutex);
+    sync_or_abort(threading::mutex_unlock(&state->mutex));
     return result(ok ? job_ok : job_callback_exception);
 }
 

@@ -331,9 +331,10 @@ int main(int argc, char **argv) {
                bytes);
         ok = true;
     } while (false);
+    if(d.pool.state&&job_pool_close(&d.pool).status!=job_ok){
+        fprintf(stderr,"Loop/jobs example: job pool close failed; refusing world destruction\n");abort();
+    }
     schedule_destroy(d.schedule);
-    if (d.pool.state)
-        job_pool_close(&d.pool);
     ecs_destroy(d.world);
     free(entities);
     if (!ok)

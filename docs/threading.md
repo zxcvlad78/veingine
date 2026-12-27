@@ -1,0 +1,57 @@
+# Native threading primitives
+
+`veingine::threading` is an independent low-level C++20 module, without ECS,
+SDL or the job scheduler. It owns native thread creation, identity, join,
+exclusive non-recursive mutexes and condition variables. Jobs uses it while
+retaining its own queue, dispatch and worker policy. Other pthread consumers
+are migrated separately; this is not a full Windows engine port.
+
+## Ownership
+
+- See [`thread.hpp`](../modules/threading/include/veingine/threading/thread.hpp)
+  for `Thread`, `ThreadFn`, `thread_start`, `thread_join`, `current_thread`,
+  `same_thread`, `yield`. Initialize a Thread with `{}`; keep the object,
+  callback and context at stable addresses until a successful join. Never
+  copy, move or detach an active Thread. Entry function returns without
+  throwing across the native thread boundary; its opaque return value is
+  ignored. Handle operations require external synchronization. Duplicate
+  start, invalid join and live self-join fail. A successful join consumes
+  the handle; a native join error retains it for retry. Thread identity is
+  meant for live threads, not persistent identity after a thread exits.
+- See [`sync.hpp`](../modules/threading/include/veingine/threading/sync.hpp)
+  for Mutex and Condition. Initialize before use, acquire/release from the
+  owning thread, hold the associated non-recursive mutex during a wait,
+  and always recheck the caller-owned predicate after a wake. Destroy only
+  when no users or waiters remain. There is no recursive, timed or shared-
+  ownership lock API in this stage. Null input is rejected; caller misuse
+  of native uninitialized/destroyed objects is not recoverable validation.
+- [`native.hpp`](../modules/threading/include/veingine/threading/native.hpp)
+  defines real platform storage types. No guessed buffer size/alignment,
+  heap wrapper per mutex or per-dispatch allocation. Status is errno-style
+  (POSIX code where available, mapped Windows operation errors otherwise).
+
+Windows uses CRT [`_beginthreadex`](https://learn.microsoft.com/cpp/c-runtime-library/reference/beginthread-beginthreadex)
+so thread return performs CRT cleanup; the owner explicitly waits and
+closes the native handle. Windows can reuse a finished thread ID before a
+handle is joined, so join first checks the handle's signaled state before
+applying the live self-join check. Callback/context remain in the native
+Thread object during creation; no heap-allocated trampoline argument.
+[`SleepConditionVariableSRW`](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-sleepconditionvariablesrw)
+uses the exclusive SRW lock and permits spurious wakes, hence the predicate
+loop contract. POSIX uses actual native pthread operations; no custom spin
+lock or duplicated scheduler. Linux x64 Thread is 16 bytes vs 8 bytes for
+the native pthread handle, an 8-byte ownership cost per persistent worker.
+
+## Test and use
+
+```sh
+cmake -S modules/threading -B build-thread -DCMAKE_BUILD_TYPE=Release -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+cmake --build build-thread --config Release --parallel 2
+ctest --test-dir build-thread -C Release --output-on-failure
+```
+
+Link `veingine::threading` from the independent project or installed SDK.
+Test covers actual simultaneous workers, predicate waits, exact increments,
+readiness/completion, fast-exit/reused handles, invalid/duplicate/self join.
+Linux real runtime and Windows x64 MinGW cross compile are verified; native
+Windows/macOS runtime still pending GitHub CI, not inferred from linking.

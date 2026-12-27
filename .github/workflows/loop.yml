@@ -1,14 +1,18 @@
-name: Native fixed loop
+name: Native loop and threading
 
 on:
   push:
     paths:
       - 'modules/loop/**'
+      - 'modules/threading/**'
+      - 'modules/jobs/**'
       - 'cmake/VeingineWarnings.cmake'
       - '.github/workflows/loop.yml'
   pull_request:
     paths:
       - 'modules/loop/**'
+      - 'modules/threading/**'
+      - 'modules/jobs/**'
       - 'cmake/VeingineWarnings.cmake'
       - '.github/workflows/loop.yml'
   workflow_dispatch:
@@ -17,20 +21,21 @@ permissions:
   contents: read
 
 jobs:
-  loop:
+  native:
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2025, macos-15]
+        module: [loop, threading, jobs]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Configure independent loop module
-        run: cmake -S modules/loop -B build-loop -DCMAKE_BUILD_TYPE=Release -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+      - name: Configure independent module
+        run: cmake -S modules/${{ matrix.module }} -B build-native -DCMAKE_BUILD_TYPE=Release -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
       - name: Build native tests
-        run: cmake --build build-loop --config Release --parallel 2
-      - name: Run native clock and loop regressions
-        run: ctest --test-dir build-loop -C Release --output-on-failure
+        run: cmake --build build-native --config Release --parallel 2
+      - name: Run native regression tests
+        run: ctest --test-dir build-native -C Release --output-on-failure
