@@ -192,7 +192,7 @@ int main(int argc,char **argv) {
     m.mesh = mesh; // no authored override: cull using native resource bounds
     auto left = spawn(world, scene, ids3.mesh, &m, {-.7f, 0, 0});
     auto right = spawn(world, scene, ids3.mesh, &m, {.7f, 0, 0});
-    spawn(world, scene, ids3.mesh, &m, {100, 0, 0});
+    const auto distant=spawn(world, scene, ids3.mesh, &m, {100, 0, 0});
     check(hierarchy_update(hierarchy, world, scene) == HIERARCHY_OK, "transform scene");
     target_bind(&target);
     glEnable(GL_DEPTH_TEST);
@@ -320,6 +320,136 @@ int main(int argc,char **argv) {
     left_material->material = right_material->material = {};
     right_material->team_color[0] = 1;
     check(assets::asset_release(server, shared) == assets::ASSET_OK, "release shared material");
+    // Actual source-over in a linear target with exact emissive colors.
+    // Two objects are intentionally supplied near-first and far-first.
+    auto *blend_bytes=static_cast<uint8_t *>(malloc(material_size));
+    check(blend_bytes,"blend descriptor allocation");
+    renderer3d::PbrMaterialAsset blend{};blend.alpha_blend=true;blend.double_sided=true;
+    blend.alpha_cutoff=.5f;check(!renderer3d::pbr_material_asset_encode(blend_bytes,material_size,blend),"blend and cutout exclusive");
+    blend.alpha_cutoff=0;blend.encode_srgb=true;check(!renderer3d::pbr_material_asset_encode(blend_bytes,material_size,blend),"blend requires linear output");
+    blend.encode_srgb=false;
+    assets::AssetHandle red_glass{},blue_glass{},green_solid{};
+    blend.emissive[0]=1;
+    check(renderer3d::pbr_material_asset_encode(blend_bytes,material_size,blend)&&blend_bytes[0]==7&&
+          assets::asset_request_memory(server,material_type,"test/red-glass",0,blend_bytes,material_size,&red_glass)==assets::ASSET_OK,"red glass descriptor");
+    ready(server,red_glass);
+    assets::AssetInfo red_info{};
+    check(assets::asset_info(server,red_glass,&red_info)==assets::ASSET_OK,"glass revision");
+    const uint8_t bad_headers[][2]{{6,3},{7,4},{8,3}};
+    for(const auto &header:bad_headers){
+        blend_bytes[0]=header[0];blend_bytes[8]=header[1];
+        check(assets::asset_reload_memory(server,red_glass,blend_bytes,material_size)==assets::ASSET_OK,"queue malformed coverage descriptor");
+        ready(server,red_glass);assets::AssetInfo rejected{};
+        check(assets::asset_info(server,red_glass,&rejected)==assets::ASSET_OK&&rejected.error.status==assets::ASSET_DECODE&&
+              rejected.revision==red_info.revision,"invalid version/flag combinations preserve resident material");
+    }
+    const auto *glass=static_cast<const renderer3d::PbrMaterialAsset *>(assets::asset_get(server,red_glass,material_type));
+    check(glass&&glass->alpha_blend&&glass->double_sided&&!glass->alpha_cutoff,"blend descriptor round-trip");
+    blend.emissive[0]=0;blend.emissive[2]=1;
+    check(renderer3d::pbr_material_asset_encode(blend_bytes,material_size,blend)&&
+          assets::asset_request_memory(server,material_type,"test/blue-glass",0,blend_bytes,material_size,&blue_glass)==assets::ASSET_OK,"blue glass descriptor");
+    ready(server,blue_glass);
+    blend.alpha_blend=false;blend.emissive[2]=0;blend.emissive[1]=1;
+    check(renderer3d::pbr_material_asset_encode(blend_bytes,material_size,blend)&&blend_bytes[0]==6&&
+          assets::asset_request_memory(server,material_type,"test/green-solid",0,blend_bytes,material_size,&green_solid)==assets::ASSET_OK,"existing version-six descriptor");
+    ready(server,green_solid);free(blend_bytes);
+    const auto *solid=static_cast<const renderer3d::PbrMaterialAsset *>(assets::asset_get(server,green_solid,material_type));
+    check(solid&&!solid->alpha_blend,"legacy v6 remains unblended");
+    const auto set_position=[&](EcsEntity e,Vec3 pos){auto *t=static_cast<Transform *>(ecs_get(world,e,scene.local));check(t,"position");t->translation=pos;};
+    set_position(left,{0,0,.25f});set_position(right,{0,0,-.25f});
+    left_material->material=red_glass;right_material->material=blue_glass;
+    left_material->tint[3]=right_material->tint[3]=.5f;
+    auto *distant_mesh=static_cast<renderer3d::MeshRenderer *>(ecs_get(world,distant,ids3.mesh));
+    check(distant_mesh,"opaque fixture");distant_mesh->material=green_solid;
+    set_position(distant,{0,0,0});
+    check(hierarchy_update(hierarchy,world,scene)==HIERARCHY_OK,"glass transform update");
+    renderer3d::DirectionalLightParams dark{{0,0,1},{0,0,0},{0,0,0}};
+    renderer3d::View3D glass_view{{0,0,3},{0,0,0},{0,1,0},1,1,.1f,50};
+    renderer3d::RenderItem glass_items[]{{left,{}},{right,{}},{distant,{}}};
+    glDisable(GL_BLEND);glEnable(GL_DEPTH_TEST);glDepthMask(GL_TRUE);
+    glBlendEquationSeparate(GL_FUNC_REVERSE_SUBTRACT,GL_MAX);
+    glBlendFuncSeparate(GL_ONE,GL_ZERO,GL_ZERO,GL_ONE);
+    GLint gl_major{},gl_minor{};glGetIntegerv(GL_MAJOR_VERSION,&gl_major);glGetIntegerv(GL_MINOR_VERSION,&gl_minor);
+    const bool core_indexed=gl_major>=4;
+    const bool indexed=core_indexed||glewGetExtension("GL_ARB_draw_buffers_blend");
+    printf("Alpha blend context %d.%d (%s factors)\n",gl_major,gl_minor,core_indexed?"core indexed":indexed?"ARB indexed":"shared");
+    if(indexed){
+        if(core_indexed){glBlendEquationSeparatei(1,GL_MAX,GL_MIN);glBlendFuncSeparatei(1,GL_ZERO,GL_ONE,GL_ONE,GL_ZERO);}
+        else{glBlendEquationSeparateiARB(1,GL_MAX,GL_MIN);glBlendFuncSeparateiARB(1,GL_ZERO,GL_ONE,GL_ONE,GL_ZERO);}
+        glEnablei(GL_BLEND,1);
+    }
+    glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    check(renderer3d::render_draw_entities(render3,world,ids3,glass_items,2,glass_view,dark,lit,&error)&&renderer3d::render_stats(render3).draw_calls==2,"two sorted glass draws");
+    pixel(32,31,128,0,64);capture_stage("blend-front");
+    float transparent_depth{};glReadPixels(32,31,1,1,GL_DEPTH_COMPONENT,GL_FLOAT,&transparent_depth);
+    GLint blend_eq{},blend_src{},alpha_src{};GLboolean depth_write{};
+    glGetIntegerv(GL_BLEND_EQUATION_RGB,&blend_eq);glGetIntegerv(GL_BLEND_SRC_RGB,&blend_src);
+    glGetIntegerv(GL_BLEND_SRC_ALPHA,&alpha_src);glGetBooleanv(GL_DEPTH_WRITEMASK,&depth_write);
+    check(transparent_depth==1&&depth_write&&glIsEnabled(GL_DEPTH_TEST)&&!glIsEnabledi(GL_BLEND,0)&&
+          blend_eq==GL_FUNC_REVERSE_SUBTRACT&&blend_src==GL_ONE&&alpha_src==GL_ZERO,"blend restores state and never writes depth");
+    if(indexed){
+        GLint eq1{},src1{};glGetIntegeri_v(GL_BLEND_EQUATION_RGB,1,&eq1);glGetIntegeri_v(GL_BLEND_SRC_RGB,1,&src1);
+        check(eq1==GL_MAX&&src1==GL_ZERO&&glIsEnabledi(GL_BLEND,1),"other draw buffer blend state preserved");
+        glDisablei(GL_BLEND,1);
+    }
+    // Real draw error after alpha state has been set: an incomplete target
+    // must return the original blend/depth state and permit a normal retry.
+    GLuint incomplete{};glGenFramebuffers(1,&incomplete);glBindFramebuffer(GL_DRAW_FRAMEBUFFER,incomplete);
+    check(!renderer3d::render_draw_entities(render3,world,ids3,glass_items,2,glass_view,dark,lit,&error),"incomplete render target rejected");
+    glGetIntegerv(GL_BLEND_EQUATION_RGB,&blend_eq);glGetIntegerv(GL_BLEND_SRC_RGB,&blend_src);glGetBooleanv(GL_DEPTH_WRITEMASK,&depth_write);
+    check(depth_write&&!glIsEnabledi(GL_BLEND,0)&&glIsEnabled(GL_DEPTH_TEST)&&blend_eq==GL_FUNC_REVERSE_SUBTRACT&&blend_src==GL_ONE&&glGetError()==GL_NO_ERROR,"restore blend after actual GL draw error");
+    target_bind(&target);glDeleteFramebuffers(1,&incomplete);
+    glass_items[0].entity=right;glass_items[1].entity=left;
+    glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    check(renderer3d::render_draw_entities(render3,world,ids3,glass_items,2,glass_view,dark,lit,&error),"reversed input order");
+    pixel(32,31,128,0,64);
+    glass_view.eye.z=-3;
+    glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    check(renderer3d::render_draw_entities(render3,world,ids3,glass_items,2,glass_view,dark,lit,&error),"reverse viewing direction");
+    pixel(32,31,64,0,128);capture_stage("blend-back");
+    glass_view.eye.z=3;
+    glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    check(renderer3d::render_draw_entities(render3,world,ids3,glass_items,3,glass_view,dark,lit,&error),"opaque first and occludes far glass");
+    pixel(32,31,128,128,0);capture_stage("blend-occluded");
+    // Equal sort depths use explicit extraction order even on the same mesh.
+    set_position(left,{0,0,0});set_position(right,{0,0,0});
+    check(hierarchy_update(hierarchy,world,scene)==HIERARCHY_OK,"equal depth glass");
+    glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    check(renderer3d::render_draw_entities(render3,world,ids3,glass_items,2,glass_view,dark,lit,&error),"blue first equal depth");
+    pixel(32,31,128,0,64);
+    glass_items[0].entity=left;glass_items[1].entity=right;
+    glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    check(renderer3d::render_draw_entities(render3,world,ids3,glass_items,2,glass_view,dark,lit,&error),"red first equal depth");
+    pixel(32,31,64,0,128);
+    set_position(left,{0,0,.25f});set_position(right,{0,0,-.25f});
+    check(hierarchy_update(hierarchy,world,scene)==HIERARCHY_OK,"restore distinct depths");
+    auto *tight=renderer3d::render_create(3,server,mesh_type,texture_type,material_type);
+    auto *too_small=renderer3d::render_create(2,server,mesh_type,texture_type,material_type);
+    check(tight&&too_small,"mixed scratch fixtures");
+    glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    check(renderer3d::render_draw_entities(tight,world,ids3,glass_items,3,glass_view,dark,lit,&error)&&
+          renderer3d::render_stats(tight).submitted==3,"front and tail meet at exact capacity");
+    pixel(32,31,128,128,0);
+    glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    check(!renderer3d::render_draw(too_small,world,ids3,camera3,sun,lit,nullptr,&error)&&
+          renderer3d::render_stats(too_small).submitted==0,"mixed collection overflow before submission");
+    pixel(32,31,0,0,0);
+    renderer3d::render_destroy(tight);renderer3d::render_destroy(too_small);
+    const renderer3d::DirectionalLight no_light{{0,0,0},{0,0,0}};
+    check(ecs_set(world,sun,ids3.light,&no_light)==ECS_OK,"disable scene light");
+    glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    check(renderer3d::render_draw(render3,world,ids3,camera3,sun,lit,nullptr,&error)&&
+          renderer3d::render_stats(render3).draw_calls==3,"full ECS draw sorts glass against opaque");
+    pixel(32,31,128,128,0);
+    check(ecs_set(world,sun,ids3.light,&light)==ECS_OK,"restore scene light");
+    // Restore pre-fixture draw data and caller defaults used by other tests.
+    glBlendEquationSeparate(GL_FUNC_ADD,GL_FUNC_ADD);glBlendFuncSeparate(GL_ONE,GL_ZERO,GL_ONE,GL_ZERO);
+    set_position(left,{-.7f,0,0});set_position(right,{.7f,0,0});set_position(distant,{100,0,0});
+    left_material->material=right_material->material=distant_mesh->material={};
+    left_material->tint[3]=right_material->tint[3]=1;
+    check(hierarchy_update(hierarchy,world,scene)==HIERARCHY_OK&&
+          assets::asset_release(server,red_glass)==assets::ASSET_OK&&assets::asset_release(server,blue_glass)==assets::ASSET_OK&&
+          assets::asset_release(server,green_solid)==assets::ASSET_OK,"glass fixture teardown");
     // Bad mesh payload must not replace the live GPU mesh or the ECS handle.
     mesh_wire[12] = 2;
     check(assets::asset_reload_memory(server, mesh, mesh_wire, sizeof(mesh_wire)) == assets::ASSET_OK,
@@ -441,6 +571,38 @@ int main(int argc,char **argv) {
               assets::asset_release(server, masked_material) == assets::ASSET_OK &&
               assets::asset_release(server, srgb_texture) == assets::ASSET_OK,
           "release shared material and texture dependencies");
+    // Actual texture alpha multiplies the entity tint alpha. Use known
+    // emissive output so RGB and source-over coverage are independently exact.
+    const uint8_t alpha_tex_wire[]{1,0,0,0,1,0,0,0,255,255,255,128};
+    assets::AssetHandle alpha_tex{},alpha_mat{};
+    check(assets::asset_request_memory(server,srgb_type,"test/half-alpha",0,alpha_tex_wire,sizeof(alpha_tex_wire),&alpha_tex)==assets::ASSET_OK,"half alpha texture");
+    ready(server,alpha_tex);
+    renderer3d::PbrMaterialAsset alpha_asset{};alpha_asset.alpha_blend=true;alpha_asset.albedo=alpha_tex;alpha_asset.emissive[0]=1;
+    material_bytes=static_cast<uint8_t *>(malloc(material_size));
+    check(material_bytes&&renderer3d::pbr_material_asset_encode(material_bytes,material_size,alpha_asset)&&
+          assets::asset_request_memory(server,material_type,"test/textured-glass",0,material_bytes,material_size,&alpha_mat)==assets::ASSET_OK,"textured blend descriptor");
+    free(material_bytes);ready(server,alpha_mat);
+    const auto *native_alpha=static_cast<const renderer3d::PbrMaterialAsset *>(assets::asset_get(server,alpha_mat,material_type));
+    renderer3d::Material3D direct{};
+    check(native_alpha&&renderer3d::render_material_resolve(server,*native_alpha,&direct),"resolve direct blend material");
+    direct.tint[0]=direct.tint[1]=direct.tint[2]=1;direct.tint[3]=.5f;
+    const auto *native_mesh=static_cast<const renderer3d::Mesh3D *>(assets::asset_get(server,textured_mesh,mesh_type));
+    renderer3d::Matrix4 direct_vp{};Matrix4 direct_model{};transform_matrix(Transform{},&direct_model);
+    const float direct_eye[]{0,0,3};
+    check(native_mesh&&renderer3d::camera3d_matrix(&direct_vp,glass_view),"direct glass matrices");
+    glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    check(renderer3d::lit_draw(lit,*native_mesh,direct,dark,nullptr,direct_vp.values,direct_model.values,0,false,&error,direct_eye),"direct textured blend draw");
+    pixel(32,31,64,0,0);capture_stage("blend-texture");
+    glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    glEnablei(GL_BLEND,0);glDisable(GL_DEPTH_TEST);glDepthMask(GL_FALSE);
+    glBlendEquationSeparate(GL_FUNC_REVERSE_SUBTRACT,GL_MAX);glBlendFuncSeparate(GL_ONE,GL_ZERO,GL_ZERO,GL_ONE);
+    check(renderer3d::lit_draw(lit,*native_mesh,direct,dark,nullptr,direct_vp.values,direct_model.values,0,false,&error,direct_eye),"direct glass restores initially enabled blend and disabled depth");
+    pixel(32,31,64,0,0);
+    glGetIntegerv(GL_BLEND_EQUATION_RGB,&blend_eq);glGetBooleanv(GL_DEPTH_WRITEMASK,&depth_write);
+    check(glIsEnabledi(GL_BLEND,0)&&!glIsEnabled(GL_DEPTH_TEST)&&!depth_write&&blend_eq==GL_FUNC_REVERSE_SUBTRACT,"direct glass returns exact caller enables and write mask");
+    glDisablei(GL_BLEND,0);glEnable(GL_DEPTH_TEST);glDepthMask(GL_TRUE);
+    glBlendEquationSeparate(GL_FUNC_ADD,GL_FUNC_ADD);glBlendFuncSeparate(GL_ONE,GL_ZERO,GL_ONE,GL_ZERO);
+    check(assets::asset_release(server,alpha_mat)==assets::ASSET_OK&&assets::asset_release(server,alpha_tex)==assets::ASSET_OK,"release textured blend fixture");
     const uint8_t layer_colors[]{255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255};
     const uint8_t layer_properties[]{255, 255, 0, 0, 255, 255, 0, 255, 255, 255, 0, 128, 255, 255, 0, 128};
     const uint8_t layer_normals[]{128, 128, 255, 255, 128, 128, 255, 255,

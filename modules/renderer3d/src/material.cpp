@@ -1,5 +1,6 @@
 #include "veingine/renderer3d/material.hpp"
 #include "bend_shader.hpp"
+#include "lit_pass.hpp"
 #include "veingine/assets/binary.hpp"
 #include "veingine/graphics/detail/gl.hpp"
 #include "veingine/graphics/shader.hpp"
@@ -15,6 +16,53 @@ using graphics::shader_link_source;
 using graphics::detail::gl_begin;
 using graphics::detail::gl_ok;
 using graphics::detail::render_fail;
+
+namespace detail {
+namespace {
+AlphaBlendApi alpha_blend_api(){
+    // GLEW's experimental loader exposes resolvable symbols even when the
+    // current context does not advertise their version or extension.
+    GLint major{};glGetIntegerv(GL_MAJOR_VERSION,&major);
+    if(major>=4&&glBlendEquationSeparatei&&glBlendFuncSeparatei)return AlphaBlendApi::core;
+    if(glBlendEquationSeparateiARB&&glBlendFuncSeparateiARB&&glewGetExtension("GL_ARB_draw_buffers_blend"))
+        return AlphaBlendApi::arb;
+    return AlphaBlendApi::shared;
+}
+void alpha_equation(AlphaBlendApi api,GLenum rgb,GLenum a){
+    if(api==AlphaBlendApi::core)glBlendEquationSeparatei(0,rgb,a);
+    else if(api==AlphaBlendApi::arb)glBlendEquationSeparateiARB(0,rgb,a);
+    else glBlendEquationSeparate(rgb,a);
+}
+void alpha_factors(AlphaBlendApi api,GLenum sr,GLenum dr,GLenum sa,GLenum da){
+    if(api==AlphaBlendApi::core)glBlendFuncSeparatei(0,sr,dr,sa,da);
+    else if(api==AlphaBlendApi::arb)glBlendFuncSeparateiARB(0,sr,dr,sa,da);
+    else glBlendFuncSeparate(sr,dr,sa,da);
+}
+} // namespace
+static void alpha_blend_begin(AlphaBlendState &s){
+    if(s.active)return;
+    s.active=true;s.api=alpha_blend_api();
+    s.blend=glIsEnabledi(GL_BLEND,0);s.depth=glIsEnabled(GL_DEPTH_TEST);
+    glGetBooleanv(GL_DEPTH_WRITEMASK,&s.write);
+    // glGetIntegerv returns buffer-zero factors for both shared and indexed state.
+    glGetIntegerv(GL_BLEND_SRC_RGB,&s.src_rgb);glGetIntegerv(GL_BLEND_DST_RGB,&s.dst_rgb);
+    glGetIntegerv(GL_BLEND_SRC_ALPHA,&s.src_a);glGetIntegerv(GL_BLEND_DST_ALPHA,&s.dst_a);
+    glGetIntegerv(GL_BLEND_EQUATION_RGB,&s.eq_rgb);glGetIntegerv(GL_BLEND_EQUATION_ALPHA,&s.eq_a);
+    glEnablei(GL_BLEND,0);glEnable(GL_DEPTH_TEST);glDepthMask(GL_FALSE);
+    alpha_equation(s.api,GL_FUNC_ADD,GL_FUNC_ADD);
+    alpha_factors(s.api,GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA,GL_ONE,GL_ONE_MINUS_SRC_ALPHA);
+}
+bool alpha_blend_end(AlphaBlendState &s,RenderError *error){
+    if(!s.active)return true;
+    alpha_factors(s.api,GLenum(s.src_rgb),GLenum(s.dst_rgb),GLenum(s.src_a),GLenum(s.dst_a));
+    alpha_equation(s.api,GLenum(s.eq_rgb),GLenum(s.eq_a));glDepthMask(s.write);
+    if(!s.blend)glDisablei(GL_BLEND,0);
+    if(!s.depth)glDisable(GL_DEPTH_TEST);
+    s.active=false;
+    return gl_ok(error,"alpha blend state restore");
+}
+} // namespace detail
+
 
 bool lit_program_create(LitProgram *out, RenderError *error) {
     if (!out || out->id)
@@ -629,7 +677,7 @@ bool pbr_layer_blend_valid(const PbrLayerBlend &b) {
 bool pbr_factors_valid(const PbrFactors &p) {
     if (!unit_interval(p.metallic) || !unit_interval(p.roughness) || !unit_interval(p.ao) ||
         !unit_interval(p.team_strength) || !unit_interval(p.environment_specular) || !unit_interval(p.alpha_cutoff) || !isfinite(p.normal_scale) ||
-        p.normal_scale < 0)
+        p.normal_scale < 0 || (p.alpha_blend && (p.alpha_cutoff>0 || p.encode_srgb)))
         return false;
     for (unsigned i = 0; i < 3; ++i)
         if (!unit_interval(p.team_color[i]) || !isfinite(p.emissive[i]) || p.emissive[i] < 0)
@@ -664,7 +712,9 @@ bool pbr_bend_bounds(Bounds3D *out,const Bounds3D &bounds,const PbrBend &b){
     *out=expanded;return true;
 }
 namespace {
-constexpr uint32_t material_descriptor_version = 6;
+constexpr uint32_t material_descriptor_opaque_version = 6;
+constexpr uint32_t material_descriptor_blend_version = 7;
+constexpr uint32_t material_double_sided_bit = 1u,material_alpha_blend_bit = 2u;
 constexpr size_t material_descriptor_size = (3 + 9 + 9 * 4 + 3 + 11 + 4 * 8 + 8 + 7 + 4) * sizeof(uint32_t);
 PbrFactors asset_factors(const PbrMaterialAsset &m) {
     PbrFactors p{};
@@ -677,6 +727,7 @@ PbrFactors asset_factors(const PbrMaterialAsset &m) {
     p.team_strength = m.team_strength;
     p.alpha_cutoff = m.alpha_cutoff;
     p.double_sided = m.double_sided;
+    p.alpha_blend = m.alpha_blend;
     p.environment_specular=m.environment_specular;
     memcpy(p.emissive, m.emissive, sizeof(p.emissive));
     return p;
@@ -685,7 +736,7 @@ bool valid_asset(const PbrMaterialAsset &m) {
     if (!pbr_factors_valid(asset_factors(m)) || !pbr_layer_blend_valid(m.layer_blend) ||
         !pbr_normal_motion_valid(m.normal_motion)||!pbr_bend_valid(m.bend)||
         (m.normal_motion.scale_a>0&&(!m.normal.generation||m.layer_blend.enabled))||
-        (m.layer_blend.enabled && m.alpha_cutoff > 0) ||
+        (m.layer_blend.enabled && (m.alpha_cutoff > 0 || m.alpha_blend)) ||
         (!m.layer_blend.enabled && m.layer_blend.control_strength > 0) ||
         (bool(m.layer_control.generation) != (m.layer_blend.enabled && m.layer_blend.control_strength > 0)))
         return false;
@@ -717,13 +768,17 @@ assets::AssetHandle decode_handle(const uint8_t *p) {
 }
 assets::AssetError decode_material(const assets::AssetInput &in, assets::AssetArena *arena, void *,
                                    void **out) {
-    if (!in.bytes || !out || in.size != material_descriptor_size ||
-        assets::read_u32_le(in.bytes) != material_descriptor_version ||
-        assets::read_u32_le(in.bytes + 4) > 1 || assets::read_u32_le(in.bytes + 8) > 1)
+    if (!in.bytes || !out || in.size != material_descriptor_size || assets::read_u32_le(in.bytes + 4) > 1)
         return {assets::ASSET_DECODE, 0};
+    const uint32_t version=assets::read_u32_le(in.bytes),flags=assets::read_u32_le(in.bytes+8);
+    if((version!=material_descriptor_opaque_version&&version!=material_descriptor_blend_version)||
+       (flags&~(material_double_sided_bit|material_alpha_blend_bit))||
+       (version==material_descriptor_opaque_version&&(flags&material_alpha_blend_bit)))
+        return {assets::ASSET_DECODE,0};
     PbrMaterialAsset m{};
     m.encode_srgb = assets::read_u32_le(in.bytes + 4) != 0;
-    m.double_sided = assets::read_u32_le(in.bytes + 8) != 0;
+    m.double_sided = (flags&material_double_sided_bit)!=0;
+    m.alpha_blend = (flags&material_alpha_blend_bit)!=0;
     float *scalars[]{&m.metallic,    &m.roughness,   &m.ao,          &m.normal_scale, &m.team_strength,
                      &m.emissive[0], &m.emissive[1], &m.emissive[2], &m.alpha_cutoff};
     const uint8_t *p = in.bytes + 12;
@@ -797,9 +852,9 @@ bool pbr_material_asset_encode(void *output, size_t capacity, const PbrMaterialA
     if (!output || capacity < material_descriptor_size || !valid_asset(m))
         return false;
     auto *p = static_cast<uint8_t *>(output);
-    assets::write_u32_le(p, material_descriptor_version);
+    assets::write_u32_le(p,m.alpha_blend?material_descriptor_blend_version:material_descriptor_opaque_version);
     assets::write_u32_le(p + 4, m.encode_srgb ? 1 : 0);
-    assets::write_u32_le(p + 8, m.double_sided ? 1 : 0);
+    assets::write_u32_le(p+8,(m.double_sided?material_double_sided_bit:0u)|(m.alpha_blend?material_alpha_blend_bit:0u));
     p += 12;
     const float scalars[]{m.metallic,    m.roughness,   m.ao,          m.normal_scale, m.team_strength,
                           m.emissive[0], m.emissive[1], m.emissive[2], m.alpha_cutoff};
@@ -855,14 +910,14 @@ bool pbr_layer_textures_valid(const Material3D &m) {
     if (bool(c) != (m.layer_blend.control_strength > 0) ||
         (c && (!c->id || c->format != TextureFormat::rgba8 || c->width <= 0 || c->height <= 0)))
         return false;
-    return m.pbr.enabled && m.pbr.alpha_cutoff == 0 && !m.albedo && !m.orm && !m.normal &&
+    return m.pbr.enabled && m.pbr.alpha_cutoff == 0 && !m.pbr.alpha_blend && !m.albedo && !m.orm && !m.normal &&
            pbr_layer_blend_valid(m.layer_blend) && a && o && n && a->id && o->id && n->id && a->layers == 4 &&
            o->layers == 4 && n->layers == 4 && a->width > 0 && a->height > 0 && a->width == o->width &&
            a->height == o->height && a->width == n->width && a->height == n->height &&
            a->format == TextureFormat::srgb8_alpha8 && o->format == TextureFormat::rgba8 &&
            n->format == TextureFormat::rgba8;
 }
-bool lit_draw(const LitProgram &p, const Mesh3D &mesh, const Material3D &material,
+bool detail::lit_draw_scoped(AlphaBlendState *alpha_pass,const LitProgram &p, const Mesh3D &mesh, const Material3D &material,
               const DirectionalLightParams &light, const DirectionalShadow *shadow, const float view[16],
               const float model[16], float frame_mix, bool instanced, RenderError *e,
               const float camera_position[3], const SkinPalette *palette,double visual_seconds,const PbrWind *wind,const LitDrawRange *range) {
@@ -887,8 +942,9 @@ bool lit_draw(const LitProgram &p, const Mesh3D &mesh, const Material3D &materia
         (material.layer_blend.enabled && !material.layer_blend.world_uv && !mesh.textured))
         return render_fail(e, "invalid layered PBR textures");
     const auto &pbr = material.pbr;
-    if (!pbr.enabled && (pbr.alpha_cutoff != 0 || pbr.double_sided || pbr.environment_specular!=0))
-        return render_fail(e, "masked or double-sided material requires PBR");
+    if(pbr.alpha_blend&&!alpha_pass)return render_fail(e,"missing alpha pass state");
+    if (!pbr.enabled && (pbr.alpha_cutoff != 0 || pbr.double_sided || pbr.alpha_blend || pbr.environment_specular!=0))
+        return render_fail(e, "masked, blended or double-sided material requires PBR");
     const graphics::Texture *maps[]{material.orm, material.normal, material.emissive_map, material.team_mask};
     for (const auto *map : maps)
         if (map && (!pbr.enabled || !map->id || !mesh.textured))
@@ -1116,6 +1172,7 @@ bool lit_draw(const LitProgram &p, const Mesh3D &mesh, const Material3D &materia
     const bool restore_cull = pbr.enabled && pbr.double_sided && glIsEnabled(GL_CULL_FACE);
     if (restore_cull)
         glDisable(GL_CULL_FACE);
+    if(pbr.alpha_blend)alpha_blend_begin(*alpha_pass);
     if(range)mesh_draw_range(mesh,range->first,range->count);
     else if (instanced)
         mesh_draw_instances(mesh, Primitive::triangles);
@@ -1124,5 +1181,15 @@ bool lit_draw(const LitProgram &p, const Mesh3D &mesh, const Material3D &materia
     if (restore_cull)
         glEnable(GL_CULL_FACE);
     return gl_ok(e, "lit draw");
+}
+bool lit_draw(const LitProgram &p,const Mesh3D &mesh,const Material3D &material,
+              const DirectionalLightParams &light,const DirectionalShadow *shadow,const float view[16],
+              const float model[16],float frame_mix,bool instanced,RenderError *e,const float camera_position[3],
+              const SkinPalette *palette,double visual_seconds,const PbrWind *wind,const LitDrawRange *range){
+    detail::AlphaBlendState alpha{};
+    const bool success=detail::lit_draw_scoped(&alpha,p,mesh,material,light,shadow,view,model,frame_mix,instanced,e,
+                                             camera_position,palette,visual_seconds,wind,range);
+    const bool restored=detail::alpha_blend_end(alpha,success?e:nullptr);
+    return success&&restored;
 }
 } // namespace veingine::renderer3d

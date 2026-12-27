@@ -88,6 +88,11 @@
 - [x] 2D extraction: exact finite planar projection, no unused Z work; measured
   math/render timing, differential and real GPU pixel comparisons; unsuccessful
   alternate texture-cache experiment discarded.
+- [x] 3D: explicit shared PBR transparency, sorted object pass, correct alpha,
+  depth state, opaque/cutout compatibility, no extra per-row scratch, rigid and
+  skinned, Lua authoring, real GL color/depth and failure checks.
+- [ ] 3D: ordered adjacent transparent instancing without reordering; verify
+  exact blending and real mixed-material workloads, then broader LOD/particles.
 - [ ] 2D/3D: advance batching, materials, lighting/shadows, culling, animated
   assets, transparent rendering, particles, LOD/streaming, profiling actual
   frame and owner-visible tests only with consent.

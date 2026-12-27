@@ -23,7 +23,7 @@ struct VisualMaterialDef {
     VisualLayerBlend layered;
     char id[128], albedo[256], orm[256], normal[256], emissive_map[256], team_mask[256];
     float metallic, roughness, ao, normal_scale, team_strength, emissive[3],alpha_cutoff;
-    bool double_sided;
+    bool double_sided,alpha_blend;
     float normal_scale_a,normal_scale_b,normal_rate_a[2],normal_rate_b[2],normal_mix,environment_specular;
     float bend_amplitude,bend_base,bend_height,bend_frequency,bend_rate,bend_direction[2];
 };

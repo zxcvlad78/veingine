@@ -1,5 +1,6 @@
 #include "veingine/renderer3d/system.hpp"
 #include "render_resources.hpp"
+#include "lit_pass.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/query.hpp"
 #include "veingine/graphics/asset.hpp"
@@ -160,6 +161,7 @@ bool resolve_pbr_material(const assets::AssetServer *server, const PbrMaterialAs
     m.pbr.team_strength = asset.team_strength;
     m.pbr.alpha_cutoff = asset.alpha_cutoff;
     m.pbr.double_sided = asset.double_sided;
+    m.pbr.alpha_blend = asset.alpha_blend;
     m.pbr.environment_specular=asset.environment_specular;
     m.normal_motion=asset.normal_motion;
     m.bend=asset.bend;
@@ -242,10 +244,17 @@ bool appearance_differs(const MeshKey &a,const MeshKey &b){
     return false;
 }
 renderer3d::Vec3 vec(scene::Vec3 v) { return {v.x, v.y, v.z}; }
+struct MeshCollection {
+    detail::PassResources resources{};
+    const Frustum *frustum{};
+    const Matrix4 *vp{};
+    graphics::RenderError *error{};
+    uint32_t opaque_count{},transparent_begin{},skinned_count{};
+};
 bool collect_mesh(RenderScratch *r, const MeshRenderer &m, const scene::Matrix4 &mat,
-                  assets::AssetHandle mesh_handle, const SkinRenderer *skin, const Frustum &frustum,
-                  detail::PassResources &resources,uint32_t &count,uint32_t &skinned_count,
-                  graphics::RenderError *error) {
+                  assets::AssetHandle mesh_handle, const SkinRenderer *skin,MeshCollection &collection) {
+    auto &resources=collection.resources;
+    auto *error=collection.error;
     const auto *mesh=detail::typed_lookup(resources.meshes,r->assets,mesh_handle,r->mesh_type,r->stats.mesh_lookups);
     const auto *tex=m.albedo.generation?detail::typed_lookup(resources.albedo,r->assets,m.albedo,r->texture_type,r->stats.albedo_lookups):nullptr;
     if (!mesh || (m.albedo.generation && !tex)) {
@@ -267,7 +276,7 @@ bool collect_mesh(RenderScratch *r, const MeshRenderer &m, const scene::Matrix4 
             return graphics::detail::render_fail(error,"invalid bent mesh bounds");
         if(bounds)bounds=&expanded;
     }
-    if(bounds&&!renderer3d::frustum_visible(frustum,*bounds,mat.values)){
+    if(bounds&&!renderer3d::frustum_visible(*collection.frustum,*bounds,mat.values)){
         ++r->stats.culled;return true;
     }
     const float *team{};
@@ -304,112 +313,151 @@ bool collect_mesh(RenderScratch *r, const MeshRenderer &m, const scene::Matrix4 
             }
             return graphics::detail::render_fail(error, "invalid skinned mesh reference");
         }
-        if (skinned_count == r->max_skinned)
+        if (collection.skinned_count == r->max_skinned)
             return graphics::detail::render_fail(error, "skinned render scratch limit");
-        ++skinned_count;
+        ++collection.skinned_count;
     } else if (skin)
         return graphics::detail::render_fail(error, "skin component on rigid mesh");
-    if (count == r->max)
+    if (collection.opaque_count == collection.transparent_begin)
         return graphics::detail::render_fail(error, "mesh render scratch limit");
+    const bool transparent=pbr&&pbr->alpha_blend;
+    uint32_t slot=collection.opaque_count;
+    if(transparent){
+        slot=collection.transparent_begin-1;
+        // Perspective clip W equals positive view depth. Project the transformed
+        // local AABB center; unbounded meshes use the authored local origin.
+        const auto *v=mat.values;
+        double world[3]{v[12],v[13],v[14]};
+        if(bounds)for(unsigned j=0;j<3;++j){
+            const double center=(double(bounds->min[j])+bounds->max[j])*.5;
+            for(unsigned k=0;k<3;++k)world[k]+=double(v[j*4+k])*center;
+        }
+        const double depth=double(collection.vp->values[3])*world[0]+double(collection.vp->values[7])*world[1]+double(collection.vp->values[11])*world[2]+collection.vp->values[15];
+        if(!isfinite(depth))return graphics::detail::render_fail(error,"invalid transparent mesh depth");
+        // Reuse existing upload staging until both key ranges have been sorted.
+        static_assert(sizeof(Instance3D)>=sizeof(double));
+        static_cast<double *>(r->batch)[slot]=depth;
+        collection.transparent_begin=slot;
+    }else ++collection.opaque_count;
     // Render pass owns backend mutation of mesh frame/instance caches; asset data remains pinned.
-    r->meshes[count] = {const_cast<Mesh3D *>(mesh),
+    r->meshes[slot] = {const_cast<Mesh3D *>(mesh),
                         tex,
                         pbr?m.material.slot:0u,
                         pbr?m.material.generation:0u,
                         team,
                         {m.tint[0], m.tint[1], m.tint[2], m.tint[3]},
-                        count,
+                        slot,
                         m.frame_a,
                         m.frame_b,
                         m.frame_mix,
                         palette,
                         skin};
-    memcpy(r->mesh_instances[count++].transform, mat.values, sizeof(mat.values));
+    memcpy(r->mesh_instances[slot].transform, mat.values, sizeof(mat.values));
     return true;
 }
-bool draw_collected(RenderScratch *r,uint32_t count,detail::MaterialCache &material_cache,
+bool draw_collected(RenderScratch *r,uint32_t opaque_count,uint32_t transparent_begin,detail::MaterialCache &material_cache,
                     const Matrix4 &vp, Vec3 eye, const DirectionalLightParams &lighting,
                     const LitProgram &program, const DirectionalShadow *shadow,
                     graphics::RenderError *error, double visual_seconds,const PbrWind *wind) {
     const bool sorted = algorithm::group_sort(
-        r->meshes, count, [](const MeshKey &a, const MeshKey &b) { return compare(a, b); });
+        r->meshes, opaque_count, [](const MeshKey &a, const MeshKey &b) { return compare(a, b); });
+    const uint32_t transparent_count=r->max-transparent_begin;
+    auto *transparent=r->meshes+transparent_begin;
+    if(transparent_count>1){
+        const auto *depths=static_cast<const double *>(r->batch);
+        algorithm::group_sort(transparent,transparent_count,[depths](const MeshKey &a,const MeshKey &b){
+            if(depths[a.index]!=depths[b.index])return compare_value(depths[b.index],depths[a.index]);
+            // High slot IDs were extracted first; deterministic ties within the pass.
+            return compare_value(b.index,a.index);
+        });
+    }
     scene::Matrix4 identity{};
     scene::transform_matrix(scene::Transform{}, &identity);
     const float camera_position[]{eye.x, eye.y, eye.z};
-    for (uint32_t i = 0; i < count;) {
-        const auto &m = r->meshes[i];
-        uint32_t end = i + 1;
-        bool varying=false;
-        while (end < count && !compare(m, r->meshes[end])){
-            varying=varying||appearance_differs(m,r->meshes[end]);
-            ++end;
-        }
-        if (!renderer3d::mesh_select_frames(m.mesh, m.frame_a, m.frame_b, error))
-            return false;
-        const bool instanced = m.palette || end - i > 1;
-        if (m.palette) {
-            auto *batch = static_cast<SkinInstance3D *>(r->batch);
-            for (uint32_t j = i; j < end; ++j) {
-                const auto &key = r->meshes[j];
-                const auto &skin = *key.skin;
-                auto &payload = batch[j - i];
-                payload.instance = r->mesh_instances[key.index];
-                if (!skin_palette_offsets(*m.palette, m.mesh->joint_count, skin.frame_a, skin.frame_b,
-                                          skin.mix, &payload.frame_a, &payload.frame_b))
-                    return graphics::detail::render_fail(error, "skin pose changed during draw");
-                payload.mix = skin.mix;
+    detail::AlphaBlendState alpha{};
+    const auto draw=[&](){
+        for (uint32_t i = 0; i < opaque_count+transparent_count;) {
+            const bool blended=i>=opaque_count;
+            // Transparent tail stays in the already allocated key buffer and is
+            // visited once, one draw per item. Opaque keys retain legacy batching.
+            const uint32_t start=blended?transparent_begin+i-opaque_count:i;
+            const auto &m = r->meshes[start];
+            uint32_t end = start + 1;
+            bool varying=false;
+            while (!blended && end < opaque_count && !compare(m, r->meshes[end])){
+                varying=varying||appearance_differs(m,r->meshes[end]);
+                ++end;
             }
-            if (!mesh_upload_skin_instances(m.mesh, batch, end - i, graphics::BufferUsage::stream, error))
+            if (!renderer3d::mesh_select_frames(m.mesh, m.frame_a, m.frame_b, error))
                 return false;
-        } else if (instanced) {
-            const Instance3D *instances = r->mesh_instances + i;
-            if (sorted) {
-                auto *batch = static_cast<Instance3D *>(r->batch);
-                for (uint32_t j = i; j < end; ++j)
-                    batch[j - i] = r->mesh_instances[r->meshes[j].index];
-                instances = batch;
+            const bool instanced = m.palette || end - start > 1;
+            if (m.palette) {
+                auto *batch = static_cast<SkinInstance3D *>(r->batch);
+                for (uint32_t j = start; j < end; ++j) {
+                    const auto &key = r->meshes[j];
+                    const auto &skin = *key.skin;
+                    auto &payload = batch[j - start];
+                    payload.instance = r->mesh_instances[key.index];
+                    if (!skin_palette_offsets(*m.palette, m.mesh->joint_count, skin.frame_a, skin.frame_b,
+                                              skin.mix, &payload.frame_a, &payload.frame_b))
+                        return graphics::detail::render_fail(error, "skin pose changed during draw");
+                    payload.mix = skin.mix;
+                }
+                if (!mesh_upload_skin_instances(m.mesh, batch, end - start, graphics::BufferUsage::stream, error))
+                    return false;
+            } else if (instanced) {
+                const Instance3D *instances = r->mesh_instances + start;
+                if (sorted) {
+                    auto *batch = static_cast<Instance3D *>(r->batch);
+                    for (uint32_t j = start; j < end; ++j)
+                        batch[j - start] = r->mesh_instances[r->meshes[j].index];
+                    instances = batch;
+                }
+                if (!mesh_upload_instances(m.mesh, instances, end - start, graphics::BufferUsage::stream, error))
+                    return false;
             }
-            if (!mesh_upload_instances(m.mesh, instances, end - i, graphics::BufferUsage::stream, error))
-                return false;
-        }
-        if(varying){
-            // The previous transform upload has copied its source. Reuse
-            // the same bounded staging storage, not a second CPU frame pool.
-            static_assert(sizeof(InstanceAppearance3D)<=sizeof(Instance3D));
-            auto *appearance=static_cast<InstanceAppearance3D *>(r->batch);
-            for(uint32_t j=i;j<end;++j){
-                auto &entry=appearance[j-i];entry={};
-                const auto &key=r->meshes[j];
-                memcpy(entry.tint,key.tint,sizeof(entry.tint));
-                if(key.team)memcpy(entry.team_color,key.team,sizeof(entry.team_color));
+            if(varying){
+                // The previous transform upload has copied its source. Reuse
+                // the same bounded staging storage, not a second CPU frame pool.
+                static_assert(sizeof(InstanceAppearance3D)<=sizeof(Instance3D));
+                auto *appearance=static_cast<InstanceAppearance3D *>(r->batch);
+                for(uint32_t j=start;j<end;++j){
+                    auto &entry=appearance[j-start];entry={};
+                    const auto &key=r->meshes[j];
+                    memcpy(entry.tint,key.tint,sizeof(entry.tint));
+                    if(key.team)memcpy(entry.team_color,key.team,sizeof(entry.team_color));
+                }
+                if(!mesh_upload_instance_appearance(m.mesh,appearance,end-start,graphics::BufferUsage::stream,error))
+                    return false;
+                r->stats.appearance_instances+=end-start;
+                r->stats.appearance_bytes+=uint64_t(end-start)*sizeof(InstanceAppearance3D);
             }
-            if(!mesh_upload_instance_appearance(m.mesh,appearance,end-i,graphics::BufferUsage::stream,error))
+            Material3D material{};
+            if(m.material_generation){
+                const assets::AssetHandle handle{r->material_type.owner,m.material_slot,m.material_generation};
+                auto &slot=detail::material_lookup(material_cache,r->assets,handle,r->material_type,r->stats);
+                const auto &resolved=detail::material_resolve(slot,r->assets,r->stats);
+                if(!resolved.valid)return graphics::detail::render_fail(error,"PBR asset changed during draw");
+                material=resolved.value;
+                if (m.team)
+                    memcpy(material.pbr.team_color, m.team, sizeof(material.pbr.team_color));
+            } else
+                material.albedo = m.albedo;
+            memcpy(material.tint, m.tint, sizeof(material.tint));
+            if (!detail::lit_draw_scoped(blended?&alpha:nullptr,program, *m.mesh, material, lighting, shadow, vp.values,
+                                      instanced ? identity.values : r->mesh_instances[m.index].transform, m.frame_mix,
+                                      instanced, error, camera_position, m.palette, visual_seconds,wind,nullptr))
                 return false;
-            r->stats.appearance_instances+=end-i;
-            r->stats.appearance_bytes+=uint64_t(end-i)*sizeof(InstanceAppearance3D);
+            ++r->stats.draw_calls;
+            r->stats.submitted += end - start;
+            r->stats.triangles += detail::mesh_triangle_count(*m.mesh) * (end - start);
+            i += end-start;
         }
-        Material3D material{};
-        if(m.material_generation){
-            const assets::AssetHandle handle{r->material_type.owner,m.material_slot,m.material_generation};
-            auto &slot=detail::material_lookup(material_cache,r->assets,handle,r->material_type,r->stats);
-            const auto &resolved=detail::material_resolve(slot,r->assets,r->stats);
-            if(!resolved.valid)return graphics::detail::render_fail(error,"PBR asset changed during draw");
-            material=resolved.value;
-            if (m.team)
-                memcpy(material.pbr.team_color, m.team, sizeof(material.pbr.team_color));
-        } else
-            material.albedo = m.albedo;
-        memcpy(material.tint, m.tint, sizeof(material.tint));
-        if (!renderer3d::lit_draw(program, *m.mesh, material, lighting, shadow, vp.values,
-                                  instanced ? identity.values : r->mesh_instances[m.index].transform, m.frame_mix,
-                                  instanced, error, camera_position, m.palette, visual_seconds,wind))
-            return false;
-        ++r->stats.draw_calls;
-        r->stats.submitted += end - i;
-        r->stats.triangles += detail::mesh_triangle_count(*m.mesh) * (end - i);
-        i = end;
-    }
-    return true;
+        return true;
+    };
+    const bool success=draw();
+    const bool restored=detail::alpha_blend_end(alpha,success?error:nullptr);
+    return success&&restored;
 }
 } // namespace
 bool render_material_resolve(const assets::AssetServer *server,const PbrMaterialAsset &asset,Material3D *out){
@@ -449,9 +497,8 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
     if (ecs::ecs_query_begin(w, {&ids.mesh, 1}, {}, &query) != ecs::ECS_OK)
         return graphics::detail::render_fail(error, "mesh query");
     r->stats = {0, 0, 0, 0, r->stats.allocated_bytes};
-    uint32_t count = 0, skinned_count = 0;
-    detail::PassResources resources{};
-    detail::material_cache_begin(resources.materials,r->materials);
+    MeshCollection collection{};collection.frustum=&frustum;collection.vp=&vp;collection.error=error;collection.transparent_begin=r->max;
+    detail::material_cache_begin(collection.resources.materials,r->materials);
     ecs::EcsBatch rows{};
     ecs::EcsStatus status{};
     while ((status = ecs::ecs_query_next(&query, &rows)) == ecs::ECS_OK) {
@@ -473,13 +520,13 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
                 ++r->stats.culled;
                 continue;
             }
-            if (!collect_mesh(r,m,mat,m.mesh,skins?&skins[i]:nullptr,frustum,resources,count,skinned_count,error))
+            if (!collect_mesh(r,m,mat,m.mesh,skins?&skins[i]:nullptr,collection))
                 return false;
         }
     }
     if (status != ecs::ECS_END)
         return graphics::detail::render_fail(error, "stale mesh query");
-    return draw_collected(r,count,resources.materials,vp,view.eye,lighting,program,shadow,error,visual_seconds,wind);
+    return draw_collected(r,collection.opaque_count,collection.transparent_begin,collection.resources.materials,vp,view.eye,lighting,program,shadow,error,visual_seconds,wind);
 }
 bool render_draw_entities(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids,
                           const RenderItem *items, uint32_t item_count, const View3D &view,
@@ -493,9 +540,8 @@ bool render_draw_entities(RenderScratch *r, ecs::EcsWorld *w, const RenderCompon
     if (!camera3d_matrix(&vp,view) || !frustum_create(&frustum,vp.values))
         return graphics::detail::render_fail(error,"invalid explicit render view");
     r->stats={0,0,0,0,r->stats.allocated_bytes};
-    detail::PassResources resources{};
-    detail::material_cache_begin(resources.materials,r->materials);
-    uint32_t count=0,skinned_count=0;
+    MeshCollection collection{};collection.frustum=&frustum;collection.vp=&vp;collection.error=error;collection.transparent_begin=r->max;
+    detail::material_cache_begin(collection.resources.materials,r->materials);
     for (uint32_t i=0;i<item_count;++i) {
         const auto &item=items[i];
         if (!scene::scene_visible(w,item.entity,ids.scene)) { ++r->stats.culled; continue; }
@@ -504,9 +550,9 @@ bool render_draw_entities(RenderScratch *r, ecs::EcsWorld *w, const RenderCompon
         const auto *skin=static_cast<const SkinRenderer *>(ecs::ecs_get_const(w,item.entity,ids.skin));
         if (!mesh || !transform) return graphics::detail::render_fail(error,"explicit render item missing mesh/transform");
         if (!collect_mesh(r,*mesh,transform->matrix,item.mesh_override.generation?item.mesh_override:mesh->mesh,
-                          skin,frustum,resources,count,skinned_count,error)) return false;
+                          skin,collection)) return false;
     }
-    return draw_collected(r,count,resources.materials,vp,view.eye,lighting,program,nullptr,error,visual_seconds,nullptr);
+    return draw_collected(r,collection.opaque_count,collection.transparent_begin,collection.resources.materials,vp,view.eye,lighting,program,nullptr,error,visual_seconds,nullptr);
 }
 
 } // namespace veingine::renderer3d

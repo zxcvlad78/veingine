@@ -508,6 +508,8 @@ static bool collect_casters(ShadowPass *s, ecs::EcsWorld *w, const RenderCompone
                 if(cache.unavailable){if(!add_visits(s->stats.unavailable,visits,e))return false;continue;}
                 if(!cache.valid||(cache.needs_uv&&!mesh->textured))
                     return render_fail(e,"invalid shared shadow material");
+                // Straight-alpha materials do not cast an opaque depth silhouette.
+                if(cache.value.pbr.alpha_blend){if(!add_visits(s->stats.culled,visits,e))return false;continue;}
                 alpha_cutoff=cache.value.pbr.alpha_cutoff;
                 if (alpha_cutoff > 0) {
                     if (!isfinite(m.tint[3]) || m.tint[3] < 0 || m.tint[3] > 1)

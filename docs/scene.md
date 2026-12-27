@@ -712,3 +712,30 @@ contiguous exact resource only; arbitrary alternation may miss each time,
 but the CPU update and projection of the same player still share one
 resolution. No global scene/palette cache or additional resource owner.
 See [Assets](assets.md) for the read-phase lifetime and mutation contract.
+
+## 3D transparent shared materials
+
+A shared `PbrMaterialAsset` can explicitly set `alpha_blend=true`. It uses
+straight source-over alpha (`tint.a * albedo.a`), linear color output, depth
+test enabled and depth writes disabled. Direct draws restore their caller's
+blend/depth state; ECS captures lazily once for its contiguous blended run,
+then restores on success or error without affecting other indexed draw buffers.
+Actual GL major/advertised ARB_draw_buffers_blend plus valid entry points choose
+indexed vs shared factors; experimental GLEW symbol exposure alone is not a
+capability guarantee ([GLEW initialization](https://glew.sourceforge.net/basic.html)). Do not combine with `alpha_cutoff`, layered terrain or manual
+sRGB encoding. Existing material assets remain unblended by default; their
+memory descriptor is still version 6. Version 7 uses the additional coverage
+flag in the existing header. The decoder validates both versions.
+
+The ECS draw extracts opaque/masked keys at the front of the existing scratch
+array and blended keys at its tail. It first sorts opaque batch keys exactly
+as before, then orders the tail back-to-front using camera clip W at each
+transformed mesh bounds center (origin if unbounded). Equal depths follow
+extraction order. Both ranges sort before reusing upload staging, so transparent
+sort depths need no extra allocation. Transparent objects draw individually;
+rigid and skeletal animation are supported. Transparent objects can receive
+opaque shadows, but do not cast an opaque depth silhouette in any cascade.
+This is object sorting, not an order-independent or per-triangle compositor;
+intersecting or self-overlapping transparent geometry can still have artifacts.
+Callers must supply the valid target/depth configuration used for opaque draws.
+Veinbash visual material definitions accept optional boolean `alpha_blend`.

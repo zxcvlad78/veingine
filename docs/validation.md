@@ -48,19 +48,20 @@ System libraries are not necessarily instrumented.
 - Dedicated headless local transport or transport-disabled tests do not
   establish public WAN availability, authentication or attack resistance.
 
-## Latest measured engine snapshot (V208, 27 December 2026)
+## Latest measured engine snapshot (V209, 27 December 2026)
 
 | Check | Result |
 |---|---|
-| CPU aggregate, warnings as errors, Bullet + Box2D + Jolt + real .NET | 97/97 (17.75 s) |
-| Same selection ASan/UBSan | 97/97 (23.61 s); Jolt SDK instrumented, CoreCLR not instrumented; LSan not verified |
+| CPU aggregate, warnings as errors, Bullet + Box2D + Jolt + real .NET | 97/97 (18.59 s) |
+| Same selection ASan/UBSan | 97/97 (25.68 s); Jolt SDK instrumented, CoreCLR not instrumented; LSan not verified |
 | Previous standalone Jolt-only physics / comparison demo (V195) | 9/9 and 29/29 |
 | Standalone RPC (V200) | 2/2 TLS-enabled, 1/1 TLS-disabled |
 | Previous standalone ECSDB (V199) | 8/8 without .NET, 9/9 with .NET; actual scoped Lua ScriptSystem and C# V1/V2/V3 |
 | Actual native/managed demos (V198) | 2/2; 1,000,000 managed ticks = 1,000,000 ECS counter |
 | Previous standalone LuaJIT module (V185) | 3/3 |
-| Actual SDL/Mesa 2D/3D raster (V208) | 24/24 (6.32 s); eight exact baseline color/depth comparisons |
-| Actual SDL/Mesa GL (V208) | 3/3 (0.24 s); 11 skin RGBA images identical to V207 |
+| Actual SDL/Mesa 2D/3D raster (V209) | 34/34 (6.18 s); eight exact baseline color/depth comparisons, transparency and Lua authoring |
+| Actual SDL/Mesa ASan/UBSan (V209) | 4/4 (2.05 s), LSan disabled; system driver not instrumented |
+| Actual SDL/Mesa GL (V209) | 3/3 (0.27 s); 11 skin RGBA images identical to V208 |
 | UI clipboard/runtime (V206) | 7/7 Release Werror, actual isolated SDL clipboard fixture and 12/12 SDL/Mesa UI regressions (26.34 s) |
 | UI standalone/runtime (V205) | 7/7 Release Werror; actual SDL/Mesa UI 12/12 (25.91 s); dark/light demo screenshots identical to V204 |
 | Standalone Jobs/Schedule (V204) | 1/1 each Release Werror, 20 repeats each Debug/Release, targeted TSan both exit0 |
@@ -69,11 +70,28 @@ System libraries are not necessarily instrumented.
 | Previous standalone AssetServer (V202) | 12/12 Release Werror, callback failure lifecycle |
 | Actual Veinbash smoke | 9 timber / 27.70 simulated seconds; harvest, cargo, skin, fog, audio timing; cap60 retained |
 | Dedicated server | 60 ticks, 2,405 entities, zero dropped time; transport disabled |
-| Actual Veinbash transport regressions (V208) | 16/16 (46.61 s), local TCP/TLS and 8/16/32 authenticated principals |
+| Actual Veinbash transport regressions (V209) | 16/16 (46.28 s), local TCP/TLS and 8/16/32 authenticated principals |
 
 V197 restored the official SHA-512 verified .NET SDK 10.0.405 / CoreCLR
 10.0.16 and reran real managed tests on the unchanged V196 code. Windows/macOS
 and owner-GPU performance are not validated; no owner binary replaced.
+
+V209 adds explicit shared PBR transparent mode, separate from cutout and
+legacy opaque materials. The existing draw scratch is partitioned; clip W
+sorting with extraction-order ties occurs before upload staging is reused.
+Straight alpha preserves opaque depth and skips opaque shadow silhouettes.
+Real SDL/Mesa readbacks validate sorted rigid/skinned overlap, texture/tint
+coverage, single/cascade shadows, capacity, version/flags/reload, GL state
+restoration and actual incomplete FBO error. Mesa GL4.5, forced GL3.3 with
+ARB indexed blending, and forced GL3.3 without that extension all pass,
+with four exact cross-profile frame comparisons. GLEW experimental flags
+were insufficient and are not used to select unsupported calls. Five matched 100k opaque
+benchmarks showed plain submit median ~3% higher, PBR complete essentially
+unchanged; no zero-overhead claim. Lazy capture of the contiguous blend pass
+reduced actual 10k transparent draw median from 79.086 to 68.195ms relative to
+per-item capture. The feature still sorts whole objects, not individual
+triangles. See [scene](scene.md#3d-transparent-shared-materials) and
+[PROGRESS.md](../PROGRESS.md).
 
 V208 borrows sparse pool storage once after checked read acquisition, uses
 exact dense entity membership (index and generation), and bounds the view

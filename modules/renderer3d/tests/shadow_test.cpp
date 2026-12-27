@@ -862,6 +862,21 @@ int main() {
         depth_at(*alpha_atlas,{-.75f,0,0},1)<atlas_plain-.01f,
         "atlas reproduces actual alpha holes and opaque caster");
 
+    // Blended materials must not leave their opaque silhouette in a depth-only atlas.
+    auto glass_descriptor=alpha_descriptor;glass_descriptor.alpha_cutoff=0;glass_descriptor.alpha_blend=true;
+    const auto glass_material=material_asset(server,material_type,"material/straight-alpha",glass_descriptor);
+    auto glass_caster=alpha_caster;glass_caster.material=glass_material;
+    check(e::ecs_set(world,first,ids.mesh,&glass_caster)==e::ECS_OK&&
+          r::shadow_draw(shadow,world,ids,light_entity,view,&error)&&
+          r::shadow_stats(shadow).submitted==2&&
+          fabs(depth_at(*r::shadow_result(shadow),{-.75f,0,0})-plain_depth)<.01f&&
+          fabs(depth_at(*r::shadow_result(shadow),{1.25f,0,0})-occluded_depth)<.01f,
+          "blended caster skipped; cutout still casts");
+    check(r::shadow_draw_cascades(atlas,world,ids,light_entity,atlas_camera,cascades,&error)&&
+          fabsf(depth_at(*r::shadow_result(atlas),{-.75f,0,0},1)-atlas_plain)<.01f,
+          "blended caster skipped in cascades");
+    check(e::ecs_set(world,first,ids.mesh,&alpha_caster)==e::ECS_OK&&a::asset_release(server,glass_material)==a::ASSET_OK,
+          "restore cutout caster");
     auto layered_caster=caster;layered_caster.material=valid_layered;
     check(e::ecs_set(world,second,ids.mesh,&layered_caster)==e::ECS_OK&&
           r::shadow_draw(shadow,world,ids,light_entity,view,&error)&&

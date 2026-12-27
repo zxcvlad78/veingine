@@ -47,9 +47,10 @@ bool spawn(e::EcsWorld *w,const s::SceneComponents &scene,e::EcsComponent compon
 }
 int main(int argc,char **argv){
     uint32_t count=4096,frames=30,side=512,material_count=0,cache_entries=0,variant_count=1,visible_count=0,cascade_count=1;
-    const char *capture=nullptr;bool uniform=false,legacy_texture=false,cache_explicit=false,shadow_mode=false,depth_capture=false,visible_explicit=false,mixed_pose=false,profile_culling=false;
+    const char *capture=nullptr;bool uniform=false,legacy_texture=false,cache_explicit=false,shadow_mode=false,depth_capture=false,visible_explicit=false,mixed_pose=false,profile_culling=false,alpha_blend=false;
     for(int i=1;i<argc;++i){
         if(!strcmp(argv[i],"--uniform"))uniform=true;
+        else if(!strcmp(argv[i],"--alpha-blend"))alpha_blend=true;
         else if(!strcmp(argv[i],"--legacy-texture"))legacy_texture=true;
         else if(!strcmp(argv[i],"--shadow"))shadow_mode=true;
         else if(!strcmp(argv[i],"--cascades")&&i+1<argc&&cascade_count==1){
@@ -74,7 +75,7 @@ int main(int argc,char **argv){
     if(!visible_count||visible_count>count||variant_count>visible_count||material_count>visible_count)return 2;
     if((capture&&depth_capture!=shadow_mode)||!count||!frames||!side||!variant_count||variant_count>count||
        (variant_count>1&&material_count)||material_count>count||(material_count&&(legacy_texture||shadow_mode))||
-       (cache_explicit&&!material_count)||(profile_culling&&material_count)||
+       (cache_explicit&&!material_count)||(profile_culling&&material_count)||(alpha_blend&&!material_count)||
        (cascade_count>1&&(!shadow_mode||profile_culling||visible_count<cascade_count)))return 2;
     if(!cache_explicit)cache_entries=material_count;
     p::Window window{};p::WindowError we{};g::RenderError error{};
@@ -121,7 +122,7 @@ int main(int argc,char **argv){
         if(material_count){
             if(a::asset_register(server,g::texture_asset_loader(&srgb_settings),&srgb_type)!=a::ASSET_OK||
                a::asset_register(server,r::pbr_material_asset_loader(),&material_type)!=a::ASSET_OK)break;
-            const uint8_t albedo[]{1,0,0,0,1,0,0,0,210,170,130,255};
+            const uint8_t albedo[]{1,0,0,0,1,0,0,0,210,170,130,uint8_t(alpha_blend?128:255)};
             if(a::asset_request_memory(server,srgb_type,"bench/albedo",0,albedo,sizeof(albedo),&maps[0])!=a::ASSET_OK||!ready(server,maps[0]))break;
             const uint8_t orm[]{1,0,0,0,1,0,0,0,255,140,30,255};
             const uint8_t normal[]{1,0,0,0,1,0,0,0,128,128,255,255};
@@ -132,6 +133,7 @@ int main(int argc,char **argv){
             uint32_t i=0;
             for(;i<material_count;++i){
                 r::PbrMaterialAsset descriptor{};descriptor.albedo=maps[0];descriptor.orm=maps[1];descriptor.normal=maps[2];
+                descriptor.alpha_blend=alpha_blend;
                 descriptor.roughness=.25f+.5f*float(i)/float(material_count);descriptor.metallic=float(i)/float(material_count);
                 char key[64];const int n=snprintf(key,sizeof(key),"bench/material/%u",i);
                 if(n<0||size_t(n)>=sizeof(key)||!r::pbr_material_asset_encode(material_wire,bytes,descriptor)||
@@ -201,6 +203,7 @@ int main(int argc,char **argv){
             auto authored=appearance;authored.mesh=meshes[i%variant_count];
             if(material_count)authored.material=materials[i%material_count];
             else if(legacy_texture)authored.albedo=textures[i%variant_count];
+            if(alpha_blend)authored.tint[3]=.5f;
             // Unique normalized RGB factors; avoid all-black to verify coverage.
             if(!uniform){
                 authored.tint[0]=.2f+.8f*float(i&255u)/255.f;
@@ -216,7 +219,7 @@ int main(int argc,char **argv){
         if(!shadow_mode){g::target_bind(&target);glViewport(0,0,int(side),int(side));glEnable(GL_DEPTH_TEST);}
         const r::ShadowView shadow_view{{0,0,0},3,3,4,.001f,true};
         const uint32_t groups=material_count?material_count:variant_count;
-        const uint32_t varying_count=shadow_mode||uniform?0u:visible_count/groups>=2?visible_count:2*(visible_count%groups);
+        const uint32_t varying_count=shadow_mode||uniform||alpha_blend?0u:visible_count/groups>=2?visible_count:2*(visible_count%groups);
         constexpr uint32_t warmup=5;
         uint32_t frame=0;
         for(;frame<frames+warmup;++frame){
@@ -236,7 +239,7 @@ int main(int argc,char **argv){
                    !stats.draw_calls||stats.draw_calls>groups*cascade_count||stats.appearance_instances||
                    stats.mesh_lookups!=(variant_count==1?1u:count))break;
             }else if(stats.submitted!=visible_count||stats.culled!=count-visible_count||stats.unavailable||stats.triangles!=visible_count||
-               stats.draw_calls!=groups||stats.appearance_instances!=varying_count||
+               stats.draw_calls!=(alpha_blend?visible_count:groups)||stats.appearance_instances!=varying_count||
                stats.mesh_lookups!=(variant_count==1?1u:count)||
                (legacy_texture&&stats.albedo_lookups!=(variant_count==1?1u:shadow_mode?visible_count:count))||
                (material_count&&cache_entries>=material_count&&(stats.material_lookups!=material_count||
@@ -280,10 +283,10 @@ int main(int argc,char **argv){
         qsort(samples,frames,sizeof(uint64_t),ex::compare_samples<uint64_t>);
         qsort(complete,frames,sizeof(uint64_t),ex::compare_samples<uint64_t>);
         const auto stats=shadow_mode?r::shadow_stats(shadow):r::render_stats(scratch);
-        printf("ECS 3D: shadow=%u instances=%u visible=%u culled=%u mixed_pose=%u frames=%u uniform=%u materials=%u cache_entries=%u variants=%u legacy_texture=%u draws=%u appearance_instances=%u appearance_bytes=%llu covered_pixels=%u scratch_bytes=%zu "
+        printf("ECS 3D: shadow=%u instances=%u visible=%u culled=%u mixed_pose=%u frames=%u uniform=%u materials=%u cache_entries=%u variants=%u legacy_texture=%u alpha_blend=%u draws=%u appearance_instances=%u appearance_bytes=%llu covered_pixels=%u scratch_bytes=%zu "
             "mesh_lookups=%llu albedo_lookups=%llu material_lookups=%llu palette_lookups=%llu material_resolutions=%llu material_dependency_lookups=%llu "
             "submit_p50_ms=%.3f p95_ms=%.3f complete_p50_ms=%.3f p95_ms=%.3f\n",
-            unsigned(shadow_mode),count,stats.submitted,stats.culled,unsigned(mixed_pose),frames,unsigned(uniform),material_count,cache_entries,variant_count,unsigned(legacy_texture),stats.draw_calls,stats.appearance_instances,(unsigned long long)stats.appearance_bytes,colored,stats.allocated_bytes,
+            unsigned(shadow_mode),count,stats.submitted,stats.culled,unsigned(mixed_pose),frames,unsigned(uniform),material_count,cache_entries,variant_count,unsigned(legacy_texture),unsigned(alpha_blend),stats.draw_calls,stats.appearance_instances,(unsigned long long)stats.appearance_bytes,colored,stats.allocated_bytes,
             (unsigned long long)stats.mesh_lookups,(unsigned long long)stats.albedo_lookups,(unsigned long long)stats.material_lookups,
             (unsigned long long)stats.palette_lookups,(unsigned long long)stats.material_resolutions,(unsigned long long)stats.material_dependency_lookups,
             double(samples[ex::percentile_index(frames,50)])/1e6,double(samples[ex::percentile_index(frames,95)])/1e6,

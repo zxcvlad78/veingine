@@ -30,7 +30,10 @@ bool render_light_resolve(const ecs::EcsWorld *,const RenderComponents &,ecs::Ec
 // Borrow backend and target. Call after scene hierarchy update, on GL owner
 // thread; query current world, no second scene ownership or CPU frame alloc.
 // Opaque/cutout batching groups identical draw keys; equivalent instances
-// have no promised order. Order-sensitive transparent draws are separate.
+// have no promised order. Shared PBR alpha_blend items follow in descending
+// camera depth of the transformed local bounds center (origin if no bounds),
+// ties in extraction order. One draw per item; intersection/triangle sorting
+// is not supported. The pass reuses its existing bounded staging allocation.
 bool render_draw(RenderScratch *, ecs::EcsWorld *, const RenderComponents &, ecs::EcsEntity camera,
                  ecs::EcsEntity light, const LitProgram &, const DirectionalShadow *,
                  graphics::RenderError *, double visual_seconds = 0,const PbrWind *wind=nullptr);

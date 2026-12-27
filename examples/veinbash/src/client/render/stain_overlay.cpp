@@ -71,7 +71,7 @@ bool client_stain_overlay_create(ClientStainOverlay **out,ClientAssets &assets,M
         if(src.material>=assets.material_count||!stain_fluid_find(*o->catalog,src.fluid,&style.fluid)||!stain_surface_find(*o->catalog,src.surface,&style.surface))return fail();
         const auto *material=static_cast<const r3::PbrMaterialAsset *>(assets::asset_get(assets.server,assets.materials[src.material],assets.material_type));
         if(!material||!r3::render_material_resolve(assets.server,*material,&style.material)||!style.material.albedo||!style.material.normal||!style.material.orm||
-           style.material.pbr.alpha_cutoff||style.material.layer_blend.enabled||style.material.bend.amplitude||style.material.pbr.encode_srgb)return fail();
+           style.material.pbr.alpha_cutoff||style.material.pbr.alpha_blend||style.material.layer_blend.enabled||style.material.bend.amplitude||style.material.pbr.encode_srgb)return fail();
     }
     algorithm::heap_sort(o->styles,v.count,[](const Style &a,const Style &b){return pair_less(a.fluid,a.surface,b.fluid,b.surface);});
     for(uint32_t i=0;i<v.count;++i){const auto &rule=o->catalog->rules[i];auto &style=o->styles[i];if(style.fluid!=rule.fluid||style.surface!=rule.surface)return fail();style.capacity=rule.capacity_ul;}

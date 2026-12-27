@@ -15,8 +15,9 @@ struct PbrFactors {
     bool encode_srgb{}; // Explicit LDR output only; do not enable framebuffer sRGB at the same time.
     float metallic{}, roughness{.5f}, ao{1}, normal_scale{1}, team_strength{1};
     float emissive[3]{}, team_color[3]{1, 1, 1};
-    float alpha_cutoff{}; // 0=opaque; otherwise discard if tint.a * albedo.a < cutoff.
+    float alpha_cutoff{}; // 0=unmasked; otherwise discard if tint.a * albedo.a < cutoff.
     bool double_sided{};  // Render both faces, reverse back-face shading normal.
+    bool alpha_blend{}; // Straight-alpha transparency, exclusive with cutout and LDR encoding.
     float environment_specular{}; // optional approximate hemispheric specular, [0,1]
 };
 // Four generic material layers; array index is the authored ordering.
@@ -78,7 +79,7 @@ struct PbrMaterialAsset {
     PbrLayerBlend layer_blend{};
     assets::AssetHandle layer_albedo{}, layer_orm{}, layer_normal{}, layer_control{};
     float alpha_cutoff{};
-    bool double_sided{};
+    bool double_sided{},alpha_blend{};
     PbrNormalMotion normal_motion{};
     float environment_specular{};
     PbrBend bend{};
@@ -184,6 +185,11 @@ void lit_program_destroy(LitProgram *);
 // PCF depth comparisons apply to either shading mode. Masked alpha is PBR-only,
 // uses the same cutout in the shadow pass, and writes depth only for surviving
 // fragments. Surviving masked fragments are opaque (alpha=1).
+// Blended alpha is a separate PBR-only mode: straight source-over on draw
+// buffer zero, depth tested without depth writes. Direct lit_draw restores the
+// original blend/depth state; ECS submission sorts blended objects and restores
+// once after their contiguous run. Caller supplies a valid depth target/function.
+// Cannot combine blended alpha with cutout, layered materials or manual sRGB.
 // Standard averaged texture mip alpha does not preserve coverage.
 bool pbr_factors_valid(const PbrFactors &);
 bool pbr_layer_textures_valid(const Material3D &);

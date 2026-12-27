@@ -162,7 +162,9 @@ int parse_visuals(lua_State *l) {
         if(!lua_isnil(l,-1)){const double v=lua_tonumber(l,-1);require(l,lua_type(l,-1)==LUA_TNUMBER&&isfinite(v)&&v>=0&&v<=1,"alpha cutoff");m.alpha_cutoff=float(v);}
         lua_pop(l,1);lua_read::field(l,t,"double_sided");
         if(!lua_isnil(l,-1)){require(l,lua_isboolean(l,-1),"double_sided");m.double_sided=lua_toboolean(l,-1);}
-        lua_pop(l,1);require(l,!m.layered.enabled||m.alpha_cutoff==0,"layered alpha cutout unsupported");
+        lua_pop(l,1);lua_read::field(l,t,"alpha_blend");
+        if(!lua_isnil(l,-1)){require(l,lua_isboolean(l,-1),"alpha_blend");m.alpha_blend=lua_toboolean(l,-1);}
+        lua_pop(l,1);require(l,(!m.layered.enabled||(!m.alpha_blend&&m.alpha_cutoff==0))&&(!m.alpha_blend||m.alpha_cutoff==0),"incompatible material coverage modes");
         lua_read::field(l,t,"environment_specular");
         if(!lua_isnil(l,-1)){const double v=lua_tonumber(l,-1);require(l,lua_type(l,-1)==LUA_TNUMBER&&isfinite(v)&&v>=0&&v<=1,"environment_specular");m.environment_specular=float(v);}
         lua_pop(l,1);lua_read::field(l,t,"normal_flow");

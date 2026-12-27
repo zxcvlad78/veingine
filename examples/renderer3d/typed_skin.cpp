@@ -186,6 +186,66 @@ void sample(const Consumer &c,double time,r::SkinReadPass &pass){
     const auto *mesh=static_cast<const r::Mesh3D *>(a::asset_get(c.server,c.mesh,c.mesh_type));
     check(mesh&&r::skin_read_sample(&pass,*value,skin(c)->palette,mesh->skeleton,skin(c)),"shared actual pose projection");
 }
+void verify_glass_skin(Consumer &disk,g::RenderTarget &target,r::LitProgram &lit,uint8_t (&pixels)[pixel_bytes]){
+    // Actual transparent GPU skinning must use the same animated palette but
+    // must not write depth; no batching with other order-sensitive objects.
+    a::AssetTypeId material_type{};a::AssetHandle glass{};
+    check(a::asset_register(disk.server,r::pbr_material_asset_loader(),&material_type)==a::ASSET_OK,"glass material type");
+    const auto material_size=r::pbr_material_asset_size();auto *material_bytes=malloc(material_size);
+    r::PbrMaterialAsset descriptor{};descriptor.alpha_blend=true;descriptor.emissive[0]=1;
+    check(material_bytes&&r::pbr_material_asset_encode(material_bytes,material_size,descriptor)&&
+          a::asset_request_memory(disk.server,material_type,"glass",0,material_bytes,material_size,&glass)==a::ASSET_OK,"skinned glass descriptor");
+    free(material_bytes);pump(disk.server);
+    auto *glass_scratch=r::render_create(32,disk.server,disk.mesh_type,disk.texture_type,material_type,32);
+    auto *glass_mesh=static_cast<r::MeshRenderer *>(e::ecs_get(disk.world,disk.actor,disk.render.mesh));
+    check(glass_mesh&&glass_scratch,"skinned glass scratch");const auto original_mesh=*glass_mesh;
+    auto *light_value=static_cast<r::DirectionalLight *>(e::ecs_get(disk.world,disk.light,disk.render.light));
+    check(light_value,"skinned test light");const auto original_light=*light_value;
+    *light_value={};glass_mesh->material=glass;glass_mesh->tint[3]=.5f;
+    g::target_bind(&target);glViewport(0,0,side,side);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    check(r::render_draw(glass_scratch,disk.world,disk.render,disk.camera,disk.light,lit,nullptr,&error)&&
+          g::read_rgba({0,0,side,side},pixels,sizeof(pixels),&error)&&
+          r::render_stats(glass_scratch).submitted==1&&r::render_stats(glass_scratch).palette_lookups==1,"actual skinned alpha draw");
+    const auto *glass_pixel=pixels+(31*side+20)*4;
+    check(glass_pixel[0]>=126&&glass_pixel[0]<=129&&!glass_pixel[1]&&!glass_pixel[2]&&pixels[(31*side+44)*4]==0,
+          "actual blended moving skin pixel");
+    float glass_depth{};glReadPixels(20,31,1,1,GL_DEPTH_COMPONENT,GL_FLOAT,&glass_depth);
+    check(glass_depth==1,"skinned transparency leaves depth unchanged");
+    // Two separately sorted skinned entities share the same resident palette,
+    // while singleton instance uploads preserve each pose and order.
+    a::AssetHandle blue_glass{};material_bytes=malloc(material_size);
+    descriptor.emissive[0]=0;descriptor.emissive[2]=1;
+    check(material_bytes&&r::pbr_material_asset_encode(material_bytes,material_size,descriptor)&&
+          a::asset_request_memory(disk.server,material_type,"blue-glass",0,material_bytes,material_size,&blue_glass)==a::ASSET_OK,"second skinned glass material");
+    free(material_bytes);pump(disk.server);
+    const auto second_pose=*skin(disk);auto second_mesh=*glass_mesh;second_mesh.material=blue_glass;
+    e::EcsEntity other{};const e::EcsComponent render_types[]{disk.render.mesh,disk.render.skin};
+    check(e::ecs_spawn(disk.world,{render_types,2},&other)==e::ECS_OK&&
+          e::ecs_set(disk.world,other,disk.render.mesh,&second_mesh)==e::ECS_OK&&
+          e::ecs_set(disk.world,other,disk.render.skin,&second_pose)==e::ECS_OK,"second skinned entity");
+    s::Transform second_transform{};second_transform.translation.z=-.1f;
+    check(e::ecs_set(disk.world,other,disk.render.scene.local,&second_transform)==e::ECS_OK&&
+          s::hierarchy_update(disk.hierarchy,disk.world,disk.render.scene)==s::HIERARCHY_OK,"second glass behind");
+    const auto read_two=[&](uint8_t red,uint8_t blue){
+        glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+        check(r::render_draw(glass_scratch,disk.world,disk.render,disk.camera,disk.light,lit,nullptr,&error)&&
+              g::read_rgba({0,0,side,side},pixels,sizeof(pixels),&error),"two skinned blended draws");
+        const auto stats=r::render_stats(glass_scratch);
+        check(stats.submitted==2&&stats.draw_calls==2&&stats.palette_lookups==1,"shared skin palette, separate blend draws");
+        const auto *color=pixels+(31*side+20)*4;
+        check(abs(int(color[0])-red)<=1&&!color[1]&&abs(int(color[2])-blue)<=1,"skinned blend depth order");
+    };
+    read_two(128,64);second_transform.translation.z=.1f;
+    check(e::ecs_set(disk.world,other,disk.render.scene.local,&second_transform)==e::ECS_OK&&
+          s::hierarchy_update(disk.hierarchy,disk.world,disk.render.scene)==s::HIERARCHY_OK,"second glass in front");
+    read_two(64,128);
+    check(e::ecs_despawn(disk.world,other)==e::ECS_OK&&
+          e::ecs_set(disk.world,disk.actor,disk.render.mesh,&original_mesh)==e::ECS_OK&&
+          e::ecs_set(disk.world,disk.light,disk.render.light,&original_light)==e::ECS_OK&&
+          s::hierarchy_update(disk.hierarchy,disk.world,disk.render.scene)==s::HIERARCHY_OK,"restore original skin scene");
+    r::render_destroy(glass_scratch);
+    check(a::asset_release(disk.server,glass)==a::ASSET_OK&&a::asset_release(disk.server,blue_glass)==a::ASSET_OK,"release glass materials");
+}
 void run(const char *prefix){
     p::Window window{};p::WindowError we{};
     check(p::window_open(&window,{"Typed skin",side,side,3,3,0,true,false},&we),we.message);
@@ -209,7 +269,7 @@ void run(const char *prefix){
     check(a::asset_pack_write(root,files[5],names,5,limits).status==a::ASSET_OK,"immutable package");
     r::MeshAssetSettings mesh_settings{g::BufferUsage::immutable,true};
     g::TextureAssetSettings tex_settings{g::TextureFormat::rgba8,g::TextureFilter::nearest};
-    auto disk=consumer(a::asset_server_create({root,32,4,16,1,192,8192,1<<20,1024}),&mesh_settings,&tex_settings,false);
+    auto disk=consumer(a::asset_server_create({root,32,5,16,1,192,8192,1<<20,1024}),&mesh_settings,&tex_settings,false);
     auto pack=consumer(a::asset_server_create_packed({nullptr,32,4,16,1,192,8192,1<<20,1024},files[5],limits),&mesh_settings,&tex_settings,true);
     check(disk.rig_type.index!=pack.rig_type.index&&disk.player_id!=pack.player_id&&
           db::database_signature(disk.database)==db::database_signature(pack.database),"independent native IDs and shared portable schema");
@@ -240,6 +300,7 @@ void run(const char *prefix){
     sample(disk,.25,read);frame(disk,target,lit,32,pixels,prefix,"center");
     sample(disk,.5,read);frame(disk,target,lit,20,reference,prefix,"left");
     check(read.rig.lookups==1&&read.palette.lookups==1,"same actual resources resolved once for update and projection");
+    verify_glass_skin(disk,target,lit,pixels);
     const auto old=*player(disk);const auto old_skin=*skin(disk);
     authored(disk,names[3],7);request(disk,&candidate);
     check(bind(disk,candidate)==Status::waiting&&unchanged(disk,old,old_skin),"pending preserves both active native components");

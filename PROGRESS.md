@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V208 — borrowed sparse ECS read view (27.12.2026). Ранее записанные
+Текущий проверенный срез: V209 — transparent shared 3D materials (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -26,6 +26,74 @@
 - Последний verified build: 97/97 CPU, 97/97 ASan/UBSan с actual .NET;
   16/16 Veinbash transport tests (TCP/TLS, 8/16/32 seats),
   3/3 реальный SDL/Mesa GL. Видеокарта владельца и текущий бинарник не затронуты.
+
+### 27 декабря — V209: explicit transparent 3D materials
+
+- Настоящий `PbrMaterialAsset::alpha_blend`, data-driven optional boolean in
+  Veinbash visual Lua. Distinct from alpha cutout (same existing color/depth
+  coverage), incompatible with cutoff, layer blending and manual LDR sRGB.
+  Existing v6 memory descriptor output byte-compatible, explicit v7 flag
+  fits existing header; validated v6/v7 flags, invalid reload preserves old
+  revision. Native sizes unchanged: PbrFactors60, PbrMaterialAsset448, Material3D408 B; no
+  additional entity state; scene bindings,
+  native mesh assets, skin palette and asset generation ownership intact.
+- Scratch collection partition: opaque/cutout at front, transparents at tail;
+  exact capacity admission with disjoint boundaries. Existing opaque batch
+  sort unchanged; transparent keys descending perspective clip W at transformed
+  local bounds center (origin if no authored/native bounds), equal depth in
+  extraction order. Sort depths borrowed from existing upload staging, sorted
+  before reusing it for transforms/appearance. Initial 8B/key experiment
+  replaced; exact 100k scene scratch bytes 20,800,200 plain/20,803,784 PBR8,
+  no extra persistent allocation per entity. Skeletal meshes render native
+  single-instance pose, rigid mesh draws individually, intentionally no
+  claim of per-triangle/OIT or correctly compositing intersecting meshes.
+- Straight source-over `tint.a * albedo.a`, linear RGB, draw-buffer 0 blend,
+  depth tested without writes. Caller depth function preserved. Lazy state
+  capture once per contiguous ECS transparent run, restored on success and
+  actual OpenGL error (direct lit_draw has same local scope). Indexed GL4/ARB
+  blend isolates buffer 1; GL3.3 without the extension uses shared factors.
+  Found a real compatibility issue with `glewExperimental=true`: on Mesa
+  forced 3.3 without ARB_draw_buffers_blend, both GLEW feature flags still
+  claimed support; indexed call gave GL_INVALID_OPERATION. The final pass
+  checks actual GL major and advertised extension plus entry points, not
+  experimental flags. Mesa 4.5 / forced 3.3 ARB / forced 3.3 shared all pass,
+  four transparency images byte-identical across the three profiles.
+  Transparent meshes receive opaque shadows but no opaque depth silhouette
+  in single and CSM atlas; cutout silhouettes preserved.
+- Real SDL/Mesa pixel fixtures: front/back 128/0/64 vs 64/0/128, opaque
+  occludes far layer 128/128/0, exact alpha multiplication 64/0/0, reverse
+  input and equal-depth tie order, exact mixed scratch capacity and refusal
+  before drawing on overflow; full ECS and explicit draw list, incomplete
+  framebuffer GL error and state recovery; buffer1 independent. Actual GPU
+  skin single and two shared-palette actors swap front/back independently.
+  Lua parser 6 coverage variants, actual v6/v7 and invalid reload cases.
+- Five matched pinned 2-core processes per mode, actual 100k opaque geometry,
+  5 warmup/15 measured frames; final plain submit p50/p95 66.313/78.294→
+  68.384/84.485ms, complete67.401/79.805→70.001/85.230; PBR8 submit
+  70.948/95.778→71.868/93.078, complete76.996/103.856→76.889/101.272.
+  Plain median ~3% slower in this sample, PBR complete essentially unchanged;
+  not a universal no-overhead or FPS increase claim. Earlier PBR submit +6.4%
+  in initial partition reduced to +1.3% with revised dual boundaries and compact
+  collection state; variable tails. Counts, scratch, captures unchanged.
+- Compared actual individual transparent state capture vs one lazy scope,
+  five paired 2-core software GL processes, 5 warmup/15 measured frames,
+  1024/10000 real translucent meshes, 8 material handles; p50/p95 submit
+  7.272/8.922→7.215/8.405 and 79.086/88.624→68.195/75.382ms;
+  complete8.753/9.932→8.268/9.758 and80.032/89.302→68.861/76.034.
+  Exact alpha demo frame and scratch, 10k p50 ~13.8% faster than the experimental
+  per-draw state capture, not than V208 (which lacked transparent mode).
+  10k individual draws remain expensive; use selective transparent materials.
+  Ordered adjacent batching is next planned improvement.
+- Actual SDL/Mesa 34/34 (6.18s), including new renderer mode and config tests;
+  eight ordinary 2D/3D color/depth captures byte-identical to V208. Debug CPU
+  Werror97/97 (18.59s), ASan/UBSan97/97 (25.68s). Actual local network/TLS16/16 (46.28s),
+  GL3/3 (0.27s), 11 original typed skin images bit-identical. Real menu
+  25/614400 and game7/1024000 differing RGB pixels.
+  Harvest9 timber/27.70 simulated seconds, cargo/skinning/fog/particles/audio
+  timing pass; 121 starts min468.493ms software GL, cap60 retained. Dedicated60
+  ticks2405 dropped0. Actual ASan/UBSan SDL/GL4/4 (2.05s); LSan disabled, driver not instrumented.
+  No owner GPU/WAN/general RTS FPS claim; stable binaries unchanged.
+  [Technical contract](docs/scene.md#3d-transparent-shared-materials).
 
 ### 27 декабря — V208: borrowed sparse ECS read view and scene visibility
 

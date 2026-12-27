@@ -438,6 +438,22 @@ deposit_models={},scenery={},actor_rigs={},terrain_material="surface"}
         }else check(info.state==a::ASSET_FAILED,"malformed LOD table rejected");
         check(a::asset_release(server,handle)==a::ASSET_OK,"LOD fixture release");
     }
+    const char *coverage_variants[]{
+        "visual_config(conf)","conf.materials[1].alpha_blend=true; visual_config(conf)",
+        "conf.materials[1].alpha_blend=false; visual_config(conf)",
+        "conf.materials[1].alpha_blend=1; visual_config(conf)",
+        "conf.materials[1].alpha_blend='true'; visual_config(conf)",
+        "conf.materials[1].alpha_blend=true; conf.materials[1].alpha_cutoff=.5; visual_config(conf)"};
+    for(unsigned i=0;i<sizeof(coverage_variants)/sizeof(*coverage_variants);++i){
+        const int n=snprintf(source,sizeof(source),"%s%s",visual_prefix,coverage_variants[i]);
+        check(n>0&&size_t(n)<sizeof(source),"coverage fixture source");
+        check(a::asset_request_memory(server,visual_type,"coverage_fixture.lua",i,source,size_t(n),&handle)==a::ASSET_OK&&
+              veinbash_test::wait_asset(server,handle,&info,5000),"coverage fixture completion");
+        if(i<3){const auto *visual=static_cast<const v::VisualConfig *>(a::asset_get(server,handle,visual_type));
+            check(visual&&visual->materials[0].alpha_blend==(i==1),"authored optional blend mode, opaque default");}
+        else check(info.state==a::ASSET_FAILED,"malformed or conflicting alpha coverage rejected");
+        check(a::asset_release(server,handle)==a::ASSET_OK,"coverage fixture release");
+    }
     const char attachment_fixture[]=R"LUA(
 conf.bindings[2]={mesh='tool.skmesh',material='surface'}
 conf.bindings[3]={mesh='load.skmesh',material='surface'}
