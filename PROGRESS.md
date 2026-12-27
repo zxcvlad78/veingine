@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V232 — exact local detour witnesses (27.12.2026). Ранее записанные
+Текущий проверенный срез: V233 — exact narrow/wide detour reuse (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -29,6 +29,41 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V233: exact narrow/wide detour reuse
+
+- Actual dense100k, 20 active ticks: 63,379 detour calls, 51,666 wide
+  fallbacks. Of 578,635 wide swept edges, 514,397 had already been
+  checked during the narrow search (85,533 clear, 428,864 blocked).
+  Cache immutable field/geometry in one bounded wide-window scratch;
+  per cell two low state bits plus tested/clear bits for four cardinal
+  edges and virtual actual start. Reinitialize visitation before wider
+  BFS, preserve exact cardinal ordering and first-step decisions.
+  State scratch +1,089B maximum, no additional persistent memory.
+- Actual dense swept edges1,226,482→712,085 (−514,397), static field
+  checks852,138→507,276. Simple177,235→103,998 (−73,237), checks
+  129,150→77,110. Profiling code removed, exact rebuilt executable.
+- Actual production detour function, real100k-body grid, 50k isolated
+  queries/15 samples per variant: median266.718→212.648ms, range
+  244.229–312.623→163.217–245.773, identical7,623 successes and exact
+  goal/waypoint/steps hash53eb8e4c354a182d, grid9,988,692B.
+- 600 actual small-world seeded scenarios exact trajectory/order digest
+  versus V232. Wrong negative control (retain narrow visited bits in
+  wider search) changes308/600; seed12 stuck120 ticks vs55. Added actual
+  regression from seed; negative build fails specific wide-restart test,
+  correct reaches exact goal safely. Preserve failed-edge retry test V232.
+- Seven strictly serial alternating pairs, actual full 100k fixture:
+  dense p50/p95 56.986/148.984→56.961/150.007ms, first182.617→164.256,
+  group205.958→194.469ms. Simple37.454/52.210→39.337/57.519ms,
+  first90.785→82.104. All fog/movement/stock/health/moved and tracked
+  bytes exact. No dense20Hz or general p95 improvement claim.
+- Standalone Werror54/54 (7.46s), ASan/UBSan5/5 (5.68s), final actual
+  100k modes exact under ASan/UBSan, leak detection disabled. Actual
+  SDL/Mesa GL2/2 (2.45s), verified196 assets, packed game9 timber/27.70s,
+  9 events/99 particles, 756 visible25 draw calls, 121 starts
+  min578.922ms cap60, inspected1280×800 frame17/1024000 differing RGB
+  versus V232. No intentional art changes, no owner build/GPU/binary.
+  [Validation](docs/validation.md#v233-reuse-exact-directed-edge-evidence-on-expanded-detours).
 
 ### 27 декабря — V232: exact local detour witnesses
 

@@ -889,3 +889,66 @@ GL renderer2/2 (2.49s), 196 packed assets verified, actual game9 timber/
 min567.780ms cap60. Inspected1280×800 RGB frame94/1024000 differing
 pixels versus V231. No intentional art change. No owner GPU/build/binary,
 LSan, Windows/macOS or whole-game FPS claim.
+
+## V233 reuse exact directed-edge evidence on expanded detours
+
+Actual dense100k instrumentation (20 active ticks):63,379 detour calls,
+51,666 wide-ring fallback searches. Narrow647,847 + wide578,635 swept
+edges; wide repeats514,397 earlier exact edges (85,533 clear,428,864 blocked).
+Static checks451,521 +400,617 with344,862 repeated. No contradictions.
+Simple narrow84,541 +wide92,694 edges; repeated15,854 clear57,383 blocked.
+
+Use a single bounded local window for both searches. The cell word holds
+reachability/visitation plus tested/clear bits for the four cardinal
+predecessors and the virtual actual start. A directed edge identity is
+valid only within one immutable snapshot, same actor/radius and target
+field; failed edge is not a blocked destination. Keep the existing
+witness scratch. Reset queued membership after narrow failure and restart
+wide BFS in original order; cache only immutable geometry, never a path or
+first-step choice. State storage grows by at most1,089B stack per search
+(16-bit instead of 8-bit per cell); witness/queue capacity unchanged,
+zero additional persistent bytes.
+
+Actual candidate instrumentation: dense narrow647,847 +wide64,238 swept
+edges (total712,085 vs1,226,482), cached clear85,533/blocked428,864;
+static checks507,276 vs852,138. Simple84,541 +19,457 (103,998 vs177,235),
+cached15,854/57,383; static77,110 vs129,150. Exact state. Temporary code
+removed; rebuilt Release executable byte identical to measured candidate.
+
+Isolated real production detour function with real100k actor grid and
+50k local searches, 15 samples per variant one pinned core: median
+266.718→212.648ms (range244.229–312.623→163.217–245.773), exact7,623
+successful searches and goal/waypoint/steps digest53eb8e4c354a182d;
+grid storage9,988,692B unchanged. Not whole-game FPS.
+
+600 deterministic authored small-world layouts: all trajectory/order/tick
+hashes equal baseline. Negative control retaining narrow visited state in
+the wide queue changes308/600, seed12 stalls at120 ticks versus55 correct.
+Added seed12 to actual movement regression; incorrect build precisely
+fails `wide search restarts visitation while retaining exact geometric evidence`.
+Previously added V232 failed-incoming-edge regression retained.
+
+Full unchanged actual100k MatchRuntime fixture, seven strictly serial
+alternating pairs each map, medians milliseconds:
+
+| Full tick | Simple 512² before → after | Weighted 1024² before → after |
+| --- | ---: | ---: |
+| Idle p50 | 4.420 → 4.206 | 5.506 → 5.324 |
+| Fog-stable p50 | 2.479 → 2.598 | 3.509 → 3.369 |
+| First active | 90.785 → 82.104 | 182.617 → 164.256 |
+| Active p50 | 37.454 → 39.337 | 56.986 → 56.961 |
+| Active p95 | 52.210 → 57.519 | 148.984 → 150.007 |
+| Group issue | 143.125 → 141.030 | 205.958 → 194.469 |
+
+All fog and movement hashes, resource conservation, target health81,
+moved counts, and tracked bytes match. No blanket latency win: first
+active/group improve, simple median/p95 and dense p95 regress in this run.
+Isolated production query and actual repeated-edge counts show the benefit.
+Not stable20Hz dense, not production 100k content or full-game FPS.
+Standalone CPU Werror54/54 (7.46s); ASan/UBSan5/5 (5.68s).
+Both actual 100k modes exact under ASan/UBSan; leak detection disabled
+on Cloud. Actual SDL/Mesa GL2/2 (2.45s), 196 packed assets verified,
+actual game9 timber/27.70s, 9 events/99 particles, 756 visible meshes/25
+draw calls, 121 starts min578.922ms cap60. Inspected1280×800 RGB frame
+17/1024000 differing pixels versus V232. No intentional art change.
+No owner GPU/build/binary, LSan, Windows/macOS or whole-game FPS claim.

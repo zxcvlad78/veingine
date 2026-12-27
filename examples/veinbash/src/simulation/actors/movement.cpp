@@ -187,65 +187,79 @@ struct DetourResult { uint32_t goal, waypoint, steps; };
 // only the current rectangle; a small search does not pay for the wide one.
 constexpr uint32_t detour_side=2*detour_ring_limit+1,detour_cells=detour_side*detour_side;
 struct DetourNode { uint32_t cell, first, steps; };
+struct DetourRect {uint32_t x0,z0,x1,z1;};
+DetourRect detour_rect(const TerrainMap *map,uint32_t cell,uint32_t ring){
+    const uint32_t columns=map_columns(map),rows=map_rows(map),cx=cell%columns,cz=cell/columns;
+    return {cx>ring?cx-ring:0,cz>ring?cz-ring:0,
+            uint32_t(fmin(double(columns),double(cx)+ring+1)),uint32_t(fmin(double(rows),double(cz)+ring+1))};
+}
+// Keep reachability/queued state in two low bits; each of four cardinal
+// incoming edges plus the virtual real start has tested and clear bits.
+// A failed edge never makes the destination cell unreachable.
+enum CellSearch : uint16_t { CELL_UNKNOWN, CELL_REACHABLE, CELL_UNREACHABLE, CELL_QUEUED };
+enum DetourEdge : uint8_t { EDGE_NORTH,EDGE_EAST,EDGE_SOUTH,EDGE_WEST,EDGE_VIRTUAL,EDGE_COUNT };
+constexpr uint16_t cell_state_mask=CELL_QUEUED;
+constexpr unsigned edge_shift=2;
+static_assert(edge_shift+2*EDGE_COUNT<=sizeof(uint16_t)*8);
+struct DetourScratch {
+    DetourRect rect;
+    uint32_t width,tail;
+    uint16_t cells[detour_cells];
+    uint32_t witness[detour_cells];
+    DetourNode queue[detour_cells];
+};
+uint32_t detour_index(const DetourScratch &scratch,uint32_t x,uint32_t z){
+    return (x-scratch.rect.x0)+(z-scratch.rect.z0)*scratch.width;
+}
 // Breadth-first local graph over cell centers, plus virtual actual start.
-// Every explored edge checks the same swept terrain and spatial collision
+// Every distinct edge checks the same swept terrain and spatial collision
 // used for real movement. Stable cardinal neighbor order breaks ties.
+// The two searches share only immutable geometric evidence, never queue
+// membership or the narrow search's path/first-step choices.
 bool detour_search(const Actors *a,uint32_t row,const RouteSlot &route,uint32_t cell,uint32_t desired,
-                   uint32_t ring,DetourResult *out) {
+                   DetourRect rect,DetourScratch &scratch,uint32_t target,uint64_t initial,DetourResult *out) {
     const auto *map=a->world->map;
     const auto &p=a->old_positions[row];
-    const uint32_t columns=map_columns(map),rows=map_rows(map),cx=cell%columns,cz=cell/columns;
-    const uint32_t x0=cx>ring?cx-ring:0,z0=cz>ring?cz-ring:0;
-    const uint32_t x1=uint32_t(fmin(double(columns),double(cx)+ring+1));
-    const uint32_t z1=uint32_t(fmin(double(rows),double(cz)+ring+1));
-    const uint32_t width=x1-x0;
-    // Reachability depends on the immutable field and destination, not
-    // on the incoming edge. Reuse the existing byte per local cell: an
-    // obstructed edge can still be retried from another reachable parent.
-    enum CellSearch : uint8_t { CELL_UNKNOWN, CELL_REACHABLE, CELL_UNREACHABLE, CELL_QUEUED };
-    CellSearch seen[detour_cells];
-    // Only CELL_REACHABLE entries have an initialized witness. The same
-    // bounded window owns this scratch, no per-actor persistent allocation.
-    uint32_t witness[detour_cells];
-    memset(seen,CELL_UNKNOWN,size_t(width)*(z1-z0)*sizeof(CellSearch));
-    DetourNode queue[detour_cells];
-    uint32_t head=0,tail=0;
-    const uint32_t target=destination(route,*a->rows[row].order);
-    uint64_t initial{};
-    const auto initial_status=flow_check_to(route.field,map,cell,target,&initial);
-    if(initial_status!=FlowStatus::step&&initial_status!=FlowStatus::reached)return false;
-    auto enqueue=[&](uint32_t next,const spatial::Point &from,uint32_t first,uint32_t steps) {
+    const uint32_t columns=map_columns(map);
+    uint32_t head=0;scratch.tail=0;
+    auto enqueue=[&](uint32_t next,const spatial::Point &from,uint32_t first,uint32_t steps,DetourEdge edge) {
         const uint32_t x=next%columns,z=next/columns;
-        if(x<x0||x>=x1||z<z0||z>=z1)return;
-        const uint32_t index=(x-x0)+(z-z0)*width;
-        auto &state=seen[index];
+        if(x<rect.x0||x>=rect.x1||z<rect.z0||z>=rect.z1)return;
+        const uint32_t index=detour_index(scratch,x,z);
+        auto &bits=scratch.cells[index];
+        const auto state=CellSearch(bits&cell_state_mask);
         if(state==CELL_QUEUED||state==CELL_UNREACHABLE)return;
         if(state==CELL_UNKNOWN){
             const auto status=flow_check_to(route.field,map,next,target);
-            state=status==FlowStatus::step||status==FlowStatus::reached?CELL_REACHABLE:CELL_UNREACHABLE;
-            if(state==CELL_UNREACHABLE)return;
-            witness[index]=UINT32_MAX;
+            if(status!=FlowStatus::step&&status!=FlowStatus::reached){bits=CELL_UNREACHABLE;return;}
+            bits=CELL_REACHABLE;scratch.witness[index]=UINT32_MAX;
         }
+        const uint16_t tested=uint16_t(1u<<(edge_shift+edge)),clear=uint16_t(tested<<EDGE_COUNT);
+        if((bits&tested)&&!(bits&clear))return;
         spatial::Point to{row,0,0};
-        if(!map_cell_center(map,next,&to.x,&to.z)||sweep(a,row,from,to,nullptr,witness+index)!=SWEEP_CLEAR)return;
-        state=CELL_QUEUED;
+        if(!(bits&tested)){
+            bits|=tested;
+            if(!map_cell_center(map,next,&to.x,&to.z)||sweep(a,row,from,to,nullptr,scratch.witness+index)!=SWEEP_CLEAR)return;
+            bits|=clear;
+        }else if(!map_cell_center(map,next,&to.x,&to.z))return;
+        bits=uint16_t((bits&~cell_state_mask)|CELL_QUEUED);
         if(first==no_waypoint&&!identical_position(p,to))first=next;
-        queue[tail++]={next,first,steps+uint32_t(!identical_position(from,to))}; // each local cell enqueued at most once
+        scratch.queue[scratch.tail++]={next,first,steps+uint32_t(!identical_position(from,to))};
     };
-    auto adjacent=[&](uint32_t from,const spatial::Point &position,uint32_t first,uint32_t steps) {
+    auto adjacent=[&](uint32_t from,const spatial::Point &position,uint32_t first,uint32_t steps,bool virtual_start) {
         const uint32_t x=from%columns,z=from/columns;
-        if(z>z0)enqueue(from-columns,position,first,steps);
-        if(x+1<x1)enqueue(from+1,position,first,steps);
-        if(z+1<z1)enqueue(from+columns,position,first,steps);
-        if(x>x0)enqueue(from-1,position,first,steps);
+        if(z>rect.z0)enqueue(from-columns,position,first,steps,virtual_start?EDGE_VIRTUAL:EDGE_NORTH);
+        if(x+1<rect.x1)enqueue(from+1,position,first,steps,virtual_start?EDGE_VIRTUAL:EDGE_EAST);
+        if(z+1<rect.z1)enqueue(from+columns,position,first,steps,virtual_start?EDGE_VIRTUAL:EDGE_SOUTH);
+        if(x>rect.x0)enqueue(from-1,position,first,steps,virtual_start?EDGE_VIRTUAL:EDGE_WEST);
     };
     // A unit may be between centers when a collision is first encountered.
     // Prefer a direct safe step to an adjacent center; current center remains
     // another valid edge to retreat around a close blocker.
-    adjacent(cell,p,no_waypoint,0);
-    enqueue(cell,p,no_waypoint,0);
-    while(head<tail){
-        const auto n=queue[head++];
+    adjacent(cell,p,no_waypoint,0,true);
+    enqueue(cell,p,no_waypoint,0,EDGE_VIRTUAL);
+    while(head<scratch.tail){
+        const auto n=scratch.queue[head++];
         uint64_t distance{};
         const auto status=flow_check_to(route.field,map,n.cell,target,desired==no_waypoint?&distance:nullptr);
         if(n.first!=no_waypoint&&(status==FlowStatus::step||status==FlowStatus::reached)&&
@@ -255,16 +269,32 @@ bool detour_search(const Actors *a,uint32_t row,const RouteSlot &route,uint32_t 
         }
         spatial::Point center{row,0,0};
         if(!map_cell_center(map,n.cell,&center.x,&center.z))return false;
-        adjacent(n.cell,center,n.first,n.steps);
+        adjacent(n.cell,center,n.first,n.steps,false);
     }
     return false;
 }
 bool detour(const Actors *a,uint32_t row,const RouteSlot &route,uint32_t cell,uint32_t desired,DetourResult *out) {
-    // Pay only for the small neighborhood on ordinary encounters. A deeper
-    // stationary formation can require one wider, still strictly bounded repair.
-    return detour_search(a,row,route,cell,desired,a->detour_near_ring,out)||
-           (a->detour_max_ring>a->detour_near_ring&&
-            detour_search(a,row,route,cell,desired,a->detour_max_ring,out));
+    const auto *map=a->world->map;
+    const uint32_t target=destination(route,*a->rows[row].order);
+    uint64_t initial{};
+    const auto status=flow_check_to(route.field,map,cell,target,&initial);
+    if(status!=FlowStatus::step&&status!=FlowStatus::reached)return false;
+    DetourScratch scratch;
+    scratch.rect=detour_rect(map,cell,a->detour_max_ring);
+    scratch.width=scratch.rect.x1-scratch.rect.x0;
+    memset(scratch.cells,0,size_t(scratch.width)*(scratch.rect.z1-scratch.rect.z0)*sizeof(uint16_t));
+    // Prefer the narrow route exactly as before. If no local progress is
+    // possible, restart the wider BFS with independent visitation, but
+    // retain results for the same directed edges in the same snapshot.
+    if(detour_search(a,row,route,cell,desired,detour_rect(map,cell,a->detour_near_ring),scratch,target,initial,out))return true;
+    if(a->detour_max_ring<=a->detour_near_ring)return false;
+    const uint32_t columns=map_columns(map);
+    for(uint32_t i=0;i<scratch.tail;++i){
+        const uint32_t visited=scratch.queue[i].cell;
+        auto &bits=scratch.cells[detour_index(scratch,visited%columns,visited/columns)];
+        bits=uint16_t((bits&~cell_state_mask)|CELL_REACHABLE);
+    }
+    return detour_search(a,row,route,cell,desired,scratch.rect,scratch,target,initial,out);
 }
 // A direct target is retained once the static LOS has been validated.
 // On obstructed routes, string-pull a bounded prefix of the same shared

@@ -230,27 +230,36 @@ static void retained_detour_repair() {
 // cell open. This actual maze stalls if the first collision permanently
 // marks the destination unreachable instead of revalidating its witness.
 static void detour_incoming_edge_repair(){
-    v::Content content{};scenario(&content,16,12,1,false);
-    v::World w{};check(v::world_create(&w,&content,{{24,32,32},1<<20}),"incoming edge repair world");
-    auto *actors=v::actors_create(&w,{16,4,1<<20,64,3,6});e::EcsEntity owner{},ids[9]{};
-    check(actors&&v::world_add_player(&w,0,&owner)==e::ECS_OK,"incoming edge repair runtime");
-    const v::ActorSpawn initial[]{{owner,0,-5.5f,.5f},{owner,0,-4.5f,.5f},
-        {owner,0,-.75f,3},{owner,0,-.75f,1.75f},{owner,0,-2.25f,1},
-        {owner,0,-3.75f,0},{owner,0,-2.25f,3.25f},{owner,0,1,3},{owner,0,-1.5f,3.25f}};
-    check(v::actors_spawn(actors,initial,9,ids)==v::ACTORS_OK&&
-          v::actors_move(actors,owner,ids,1,4.5f,.5f)==v::ACTORS_OK,"incoming edge repair command");
-    for(unsigned tick=0;tick<80&&order(w,ids[0]).state!=v::MOVE_ARRIVED;++tick){
-        const auto before=pos(w,ids[0]);check(v::actors_tick(actors,.2f),"incoming edge repair tick");
-        const auto after=pos(w,ids[0]);
-        check(hypotf(after.x-before.x,after.z-before.z)<=.40001f&&
-              v::map_footprint_clear(w.map,after.x,after.z,.7f,.7f),"incoming edge repair safe step");
-        for(unsigned j=1;j<9;++j){const auto body=pos(w,ids[j]);
-            check(same_pos(body,{initial[j].x,0,initial[j].z})&&
-                  hypotf(after.x-body.x,after.z-body.z)>=.7f-1e-6f,"incoming edge repair respects stationary bodies");}
+    // Two actual authored mazes: the second requires a fresh wide-search
+    // queue even when the narrow search has already visited its interior.
+    const float layout[][9][2]{
+        {{-5.5f,.5f},{-4.5f,.5f},{-.75f,3},{-.75f,1.75f},{-2.25f,1},
+         {-3.75f,0},{-2.25f,3.25f},{1,3},{-1.5f,3.25f}},
+        {{-5.5f,.5f},{-4.5f,.5f},{-.25f,-.5f},{1.75f,-2},{1.75f,2},
+         {-3.5f,3},{.25f,0},{-2.5f,1.25f},{.75f,3.25f}}
+    };
+    for(unsigned fixture=0;fixture<2;++fixture){
+        v::Content content{};scenario(&content,16,12,1,false);
+        v::World w{};check(v::world_create(&w,&content,{{24,32,32},1<<20}),"incoming edge repair world");
+        auto *actors=v::actors_create(&w,{16,4,1<<20,64,3,6});e::EcsEntity owner{},ids[9]{};
+        check(actors&&v::world_add_player(&w,0,&owner)==e::ECS_OK,"incoming edge repair runtime");
+        v::ActorSpawn initial[9]{};
+        for(unsigned j=0;j<9;++j)initial[j]={owner,0,layout[fixture][j][0],layout[fixture][j][1]};
+        check(v::actors_spawn(actors,initial,9,ids)==v::ACTORS_OK&&
+              v::actors_move(actors,owner,ids,1,4.5f,.5f)==v::ACTORS_OK,"incoming edge repair command");
+        for(unsigned tick=0;tick<80&&order(w,ids[0]).state!=v::MOVE_ARRIVED;++tick){
+            const auto before=pos(w,ids[0]);check(v::actors_tick(actors,.2f),"incoming edge repair tick");
+            const auto after=pos(w,ids[0]);
+            check(hypotf(after.x-before.x,after.z-before.z)<=.40001f&&
+                  v::map_footprint_clear(w.map,after.x,after.z,.7f,.7f),"incoming edge repair safe step");
+            for(unsigned j=1;j<9;++j){const auto body=pos(w,ids[j]);
+                check(same_pos(body,{initial[j].x,0,initial[j].z})&&
+                      hypotf(after.x-body.x,after.z-body.z)>=.7f-1e-6f,"incoming edge repair respects stationary bodies");}
+        }
+        check(order(w,ids[0]).state==v::MOVE_ARRIVED&&same_pos(pos(w,ids[0]),{4.5f,0,.5f}),
+              fixture==0?"failed incoming edge does not prevent a different valid approach":"wide search restarts visitation while retaining exact geometric evidence");
+        v::actors_destroy(actors);v::world_destroy(&w);v::content_destroy(&content);
     }
-    check(order(w,ids[0]).state==v::MOVE_ARRIVED&&same_pos(pos(w,ids[0]),{4.5f,0,.5f}),
-          "failed incoming edge does not prevent a different valid approach");
-    v::actors_destroy(actors);v::world_destroy(&w);v::content_destroy(&content);
 }
 static void blocked_player_click(){
     v::Content content{};scenario(&content,16,12,1,true);
