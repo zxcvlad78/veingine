@@ -1,5 +1,5 @@
 #include "pair_history.hpp"
-#include "veingine/algorithm/heap_sort.hpp"
+#include "veingine/algorithm/radix_sort.hpp"
 #include <stdlib.h>
 
 namespace veingine::physics::detail {
@@ -23,6 +23,25 @@ void pair_history_destroy(ContactHistory *h){if(h){free(h->touched);free(h->hash
 namespace {
 bool pair_less(ContactPair a,ContactPair b){return entity_less(a.a,b.a)||(a.a==b.a&&entity_less(a.b,b.b));}
 bool equal(ContactPair a,ContactPair b){return a.a==b.a&&a.b==b.b;}
+uint64_t entity_key(ecs::EcsEntity e){return (uint64_t(e.index)<<32)|e.generation;}
+void sort_pairs(ContactPair *pairs,uint32_t count){
+    // Native traversal is often already in exact canonical order.
+    // Avoid a second key/group walk in this common case.
+    uint32_t i=1;while(i<count&&!pair_less(pairs[i],pairs[i-1]))++i;
+    if(i>=count)return;
+    // One radix byte has 256 buckets. Below that, a single comparison
+    // sort is cheaper than two separate key sorts.
+    if(count<=UINT8_MAX){algorithm::heap_sort(pairs,count,pair_less);return;}
+    algorithm::radix_sort_u64(pairs,count,[](const ContactPair &p){return entity_key(p.a);});
+    // The first pass moves equal first keys arbitrarily. Sort the whole
+    // second key inside each equal-a run (including both generations).
+    for(uint32_t begin=0;begin<count;){
+        uint32_t end=begin+1;while(end<count&&pairs[begin].a==pairs[end].a)++end;
+        if(end-begin>1)algorithm::radix_sort_u64(pairs+begin,end-begin,[](const ContactPair &p){return entity_key(p.b);});
+        begin=end;
+    }
+}
+
 ContactPair canonical(ecs::EcsEntity a,ecs::EcsEntity b){return entity_less(a,b)?ContactPair{a,b}:ContactPair{b,a};}
 // The captured snapshot has exactly one live generation per ECS index.
 // Exact equality/sort still includes the generation.
@@ -55,7 +74,7 @@ bool pair_capture_can_commit(const PairCapture &capture){return !capture.history
 void pair_capture_commit(const PairCapture &capture){
     if(!capture.history)return;
     auto &h=*capture.history;
-    algorithm::heap_sort(h.previous,capture.count,pair_less);
+    sort_pairs(h.previous,capture.count);
     auto *old=h.current;h.current=h.previous;h.previous=old;
     h.previous_count=h.current_count;h.current_count=capture.count;++h.step;
 }

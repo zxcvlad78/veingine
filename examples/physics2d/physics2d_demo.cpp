@@ -40,7 +40,7 @@ struct EventCounts {uint64_t begin{},persist{},end{},digest{14695981039346656037
 struct Demo {
     e::EcsWorld *ecs{};p::PhysicsWorld2D *physics{};sch::Schedule *schedule{};s::Hierarchy *hierarchy{};
     a::AssetServer *assets{};a::AssetHandle chain_asset{};a::ChainImportLimits2D chain_import{};
-    Expected *expected{};uint64_t *samples{},*solver{},*adapter{},*sweep_samples{},*volume_samples{},step_ns{};
+    Expected *expected{};e::EcsEntity *floors{};uint64_t *samples{},*solver{},*adapter{},*sweep_samples{},*volume_samples{},step_ns{};
     p::PhysicsVolumeHit2D *volume_hits{};
     uint32_t count{},capacity{},ticks{},sensors{},sweep_count{},volume_count{};
     EventCounts contact_events{},overlap_events{};bool track_contacts{},compound{},events_valid{true},event_digest{};
@@ -53,7 +53,7 @@ void cleanup(Demo &d){
     sch::schedule_destroy(d.schedule);p::physics2d_destroy(d.physics);
     if(d.assets){if(d.chain_asset.generation)a::asset_release(d.assets,d.chain_asset);a::asset_server_destroy(d.assets);}
     s::hierarchy_destroy(d.hierarchy);e::ecs_destroy(d.ecs);
-    free(d.expected);free(d.samples);free(d.solver);free(d.adapter);free(d.sweep_samples);free(d.volume_samples);free(d.volume_hits);
+    free(d.expected);free(d.floors);free(d.samples);free(d.solver);free(d.adapter);free(d.sweep_samples);free(d.volume_samples);free(d.volume_hits);
 }
 bool prepare_chain_floor(Demo &d,uint32_t columns,float spacing,a::AssetTypeId *type,p::ChainColliderSource2D *source){
     const uint32_t count=columns+1;
@@ -311,7 +311,7 @@ int grid_queries(uint32_t side,uint32_t probes,bool volume,uint32_t substeps){
 
 }
 int main(int argc,char **argv){
-    uint32_t bodies=64,ticks=180,sensor_stride=0,ccd_stride=0,polygon_stride=0,sweep_probes=0,long_chain_segments=0,diagonal_side=0,volume_probes=0,substeps=0;bool profile=false,track_contacts=false,joints=false,compound=false,polygon_reorder=false,chain_floor=false,edge_floor=false,volume_bench=false,raw_history=false,event_digest=false;
+    uint32_t bodies=64,ticks=180,sensor_stride=0,ccd_stride=0,polygon_stride=0,sweep_probes=0,long_chain_segments=0,diagonal_side=0,volume_probes=0,substeps=0;bool profile=false,track_contacts=false,joints=false,compound=false,polygon_reorder=false,chain_floor=false,edge_floor=false,volume_bench=false,raw_history=false,event_digest=false,interleave_lanes=false;
     for(int i=1;i<argc;++i){
         if(!strcmp(argv[i],"--bodies")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&bodies)||!bodies)return 2;}
         else if(!strcmp(argv[i],"--ticks")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],1000,&ticks)||ticks<180)return 2;}
@@ -333,8 +333,10 @@ int main(int argc,char **argv){
         else if(!strcmp(argv[i],"--contact-events"))track_contacts=true;
         else if(!strcmp(argv[i],"--raw-history"))raw_history=true;
         else if(!strcmp(argv[i],"--event-digest"))event_digest=true;
+        else if(!strcmp(argv[i],"--interleave-lanes"))interleave_lanes=true;
         else if(!strcmp(argv[i],"--profile-solver"))profile=true;else return 2;
     }
+    if(interleave_lanes&&(joints||diagonal_side||long_chain_segments))return 2;
     const auto capabilities=selected_backend().capabilities;
     const bool native_substeps=capabilities&p::physics2d_substep_solver;
     const bool native_contacts=capabilities&p::physics2d_contacts,native_sensors=capabilities&p::physics2d_sensors;
@@ -396,6 +398,20 @@ int main(int argc,char **argv){
         const p::RigidBody2D ball{p::Motion2D::dynamic_body,2,.7f,0,.02f,.02f,1,sensors?1u|region_group:1u};
         failure="spawn actual ECS bodies and independent lanes";
         uint32_t spawned=0,spawned_sensors=0;e::EcsEntity first_polygon{};
+        const p::Collider2D floor_shape=chain_floor?p::Collider2D{p::Shape2D::chain,{}}:
+            edge_floor?p::Collider2D{p::Shape2D::edge,{extent,0}}:p::Collider2D{p::Shape2D::box,{extent,.5f}};
+        const auto make_floor=[&](uint32_t row,e::EcsEntity *floor){
+            const float floor_y=float(row)*lane;
+            return spawn(d,scene,ids,ground,floor_shape,{0,(chain_floor||edge_floor)?floor_y:floor_y-.5f,layer},floor)&&
+                (!chain_floor||e::ecs_add(d.ecs,*floor,ids.chain_source2d,&chain_source)==e::ECS_OK);
+        };
+        // Same physical lanes, but interleaved entity creation across them:
+        // exercise real non-monotonic generation-qualified contact keys.
+        if(interleave_lanes){
+            d.floors=static_cast<e::EcsEntity *>(calloc(rows,sizeof(e::EcsEntity)));if(!d.floors)break;
+            uint32_t row=0;for(;row<rows;++row)if(!make_floor(row,&d.floors[row]))break;
+            if(row!=rows)break;
+        }
         if(joints){
             constexpr float joint_spacing=4,joint_length=1;
             const p::Collider2D fixture{p::Shape2D::circle,{.2f,0}};
@@ -411,15 +427,14 @@ int main(int argc,char **argv){
                     e::ecs_set(d.ecs,link,ids.constraint_bodies,&relation)!=e::ECS_OK)break;
                 d.expected[bob.index]={bob,fixed_body,{},px,py,layer,0,0};++spawned;
             }
-        }else for(uint32_t y=0;y<rows;++y){
-            const float floor_y=float(y)*lane;
-            e::EcsEntity floor{};
-            const p::Collider2D floor_shape=chain_floor?p::Collider2D{p::Shape2D::chain,{}}:
-                edge_floor?p::Collider2D{p::Shape2D::edge,{extent,0}}:p::Collider2D{p::Shape2D::box,{extent,.5f}};
-            if(!spawn(d,scene,ids,ground,floor_shape,{0,(chain_floor||edge_floor)?floor_y:floor_y-.5f,layer},&floor)||
-                (chain_floor&&e::ecs_add(d.ecs,floor,ids.chain_source2d,&chain_source)!=e::ECS_OK))break;
-            for(uint32_t x=0;x<columns&&spawned<bodies;++x){
-                const float px=(float(x)+.5f-float(columns)*.5f)*spacing;
+        }else for(uint32_t outer=0;outer<(interleave_lanes?columns:rows);++outer){
+            e::EcsEntity row_floor{};
+            if(!interleave_lanes&&!make_floor(outer,&row_floor))break;
+            for(uint32_t inner=0;inner<(interleave_lanes?rows:columns)&&spawned<bodies;++inner){
+                const uint32_t y=interleave_lanes?inner:outer,x=interleave_lanes?outer:inner;
+                if(uint64_t(y)*columns+x>=bodies)continue;
+                const auto floor=interleave_lanes?d.floors[y]:row_floor;
+                const float floor_y=float(y)*lane,px=(float(x)+.5f-float(columns)*.5f)*spacing;
                 e::EcsEntity ent{};
                 const bool polygon=polygon_stride&&spawned%polygon_stride==0;
                 const p::Collider2D shape=polygon?p::Collider2D{p::Shape2D::polygon,{}}:p::Collider2D{p::Shape2D::circle,{radius,0}};

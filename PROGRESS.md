@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V257 — native Box2D 3.1.1 root-pair history (27.12.2026). Ранее записанные
+Текущий проверенный срез: V258 — exact shared physics pair history (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -31,6 +31,50 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V258: общая сортировка физических событий
+
+- Изолированное профилирование реального Box2D3 fixed loop, 100000 тел × 180
+  ticks, четыре исходных arranged fixtures: capture (native traversal +
+  callback/hash) p50 34.468–73.424ms, сортировка уже упорядоченных 100000
+  контактов p50 0.225–0.250ms. Не оптимизировали этот дешёвый случай.
+  Новый benchmark `--interleave-lanes` создаёт те же реальные тела
+  попеременно в разных рядах; упорядочивание стало существенной затратой.
+- 2D/3D общий `pair_history.cpp`: точный ordered fast path, сравнение
+  для маленьких наборов, существующий in-place radix по полному 64-bit
+  ключу первого EcsEntity, затем второму внутри каждого равного run.
+  Оба index и generation участвуют в порядке, без второй копии
+  пар/дополнительной памяти на тело и изменения ABI. Hash/capacity,
+  positive-gap existing-only policy, atomic commit и merge неизменны.
+- Из полного реального native trace в tick 121: 100000 пар, 316
+  adjacent inversions. 31 AB/BA replay: heap p50 20.448ms → radix
+  10.612ms, p95 28.353 → 14.112ms; shuffled replay — только отдельный
+  контроль перестановки, не игровой benchmark.
+- Actual same-executable paired AB/BA, обе сцены 100000 dynamic octagons,
+  180 ticks, raw final contacts 199683, exact ordered event digests,
+  counts and core/ECS byte totals unchanged. Mean of two measured
+  p50/p95 values (ms):
+
+  | Fixture | sort p50 raw → radix | sort p95 | tick p50 | tick p95 |
+  |---|---:|---:|---:|---:|
+  | Interleaved native lanes | 17.934 → 9.455 | 24.997 → 13.299 | 105.306 → 92.557 | 162.756 → 162.205 |
+  | Arranged lanes | 0.236 → 0.225 | 0.411 → 0.493 | 80.377 → 78.093 | 146.987 → 130.654 |
+
+  Interleaved sort -47.28%, fixed tick p50 -12.11%, p95 essentially
+  unchanged. Arranged sorting remains cheap; p95 slightly worse there.
+  Не 60Hz и не полный игровой FPS. Native capture остаётся основной
+  затратой, дальнейшие speculative physics micro-optimizations
+  отложены в пользу broader core roadmap.
+- Новый shared regression: 1/255/256/1024/100000 exact pairs, repeated
+  a keys and unique a keys, both generations, reversed duplicate,
+  shuffled and ordered snapshots, generation replacement Begin/Persist/End,
+  positive-gap existing-only and capacity/step bounds.
+- Проверки: Linux Release Werror/TLS core 84/84 (23.96s), standalone
+  25/25 (2.47s); ASan/UBSan actual instrumented Box2D3 SDK core 84/84
+  (37.82s), standalone 25/25 (43.34s), LSan disabled. Legacy
+  Box2D2.4/Bullet/Jolt Werror/TLS 106/106 + standalone 22/22.
+  No owner GPU/build or push;
+  stable binaries unchanged; no LSan/cross-platform claim.
 
 ### 27 декабря — V257: pair-only 2D contact history
 

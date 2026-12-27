@@ -1039,3 +1039,13 @@ contacts, sensor and volume queries. Only after a real stored feature is
 found does traversal skip remaining shape witnesses for that root pair.
 This is not a full integrity audit of skipped trusted SDK geometry.
 The optional table entry adds one pointer; no per-body duplicated storage.
+
+
+For profiling commit ordering separately from native geometry,
+`veingine_physics2d_demo --bodies 100000 --ticks 180 --substeps 4
+--edge-floor --polygon-stride 1 --contact-events --event-digest
+--interleave-lanes` creates static floors first, then dynamic bodies
+column-wise across lanes rather than row-wise. It exercises actual
+out-of-order canonical pair keys and validates all final body poses,
+raw contacts and ordered history. The option is test-only; no game
+or backend config changes.

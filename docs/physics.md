@@ -1050,3 +1050,18 @@ schema reference resolver: the chosen field is verified against the actual
 source schema and read from its native offset. This replaces separate path
 extraction, while retaining the whole-source invariant checks and all prior
 Bullet/Box2D behavior.
+
+
+### Shared physical event ordering (V258)
+
+Both 2D and 3D histories store canonical unique generation-qualified
+pairs and publish Begin/Persist/End by merging two sorted snapshots.
+The commit path first detects already sorted pairs exactly, uses a
+single comparison sort for small snapshots, and otherwise partitions
+in-place by the full first entity key (index and generation), followed
+by the full second key inside each equal-first-key run. No extra
+resident row array or change to the ABI, capacity, native witness
+policy, pair deduplication or positive-separation existing-only rule.
+The `--interleave-lanes` physics2d demo exercises real unordered capture
+without changing geometry; arranged native traces were already sorted.
+See PROGRESS and validation for the exact measured comparison.

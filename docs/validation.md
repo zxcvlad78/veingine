@@ -2266,3 +2266,20 @@ Box2D2.4/Bullet/Jolt Werror/TLS 105/105 + standalone 21/21. 16 actual 100k-body,
 benchmarks in an AB/BA control, identical event digests and raw point counts.
 See PROGRESS for mixed p50/p95 data. No stable 60Hz, LSan, owner GPU or
 cross-platform validation claim.
+
+
+### V258 — shared exact physical pair-history ordering
+
+Baseline native profile captured actual 100k-root snapshots and isolated
+native+hash capture, hash clear, sorting and event merge. Four arranged
+traces were already sorted; actual interleaved lanes provided 316 adjacent
+inversions. 31 repeated trace replay verifies exact full 16-byte pairs;
+paired full 100k × 180 native runs match ordered event digests, raw counts
+and byte totals. Interleaved sort p50 17.934→9.455ms, full tick p50
+105.306→92.557ms; p95 full tick 162.756→162.205ms. Ordered case sort
+p50 .236→.225ms. Actual 60Hz not demonstrated. Direct shared pair-history
+test covers exact generation ordering, duplicates, replacement, hysteresis,
+small/large bounds and overflow. Release Werror/TLS core 84/84,
+standalone 25/25; core ASan/UBSan 84/84, standalone 25/25 with actual
+instrumented Box2D3 SDK (LSan disabled); legacy Box2D2.4/Bullet/Jolt
+Werror/TLS 106/106 + standalone 22/22. No owner GPU or cross-platform claim.

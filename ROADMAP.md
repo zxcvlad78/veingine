@@ -82,10 +82,12 @@
 - [x] Box2D3: optional exact root-pair contact-history traversal (ABI10),
   raw fidelity unchanged, actual native and twin-world differential, paired
   100k results mixed. Do not equate this with a general performance gain.
-- [ ] Profile common pair-history/native capture in isolation; keep only
-  measured improvements. Shared job budget and active-world scale still
-  need work; stable60Hz is unproven. Reprioritize broader core quality after
-  this scoped comparison.
+- [x] Profile shared pair history and native capture; allocation-free exact
+  generation-qualified radix sorting for unordered snapshots with existing
+  ordered fast path. Actual interleaved 100k native fixture and exact
+  differential; p50 full tick improved 12.11%, p95 nearly unchanged.
+- [ ] Shared physical job budget and active-world scale remain open;
+  stable60Hz is unproven. Reprioritize broader core quality now.
 - [ ] Jolt: расширять заявленные capabilities только реальными операциями
   (additional CCD source geometry/rotational semantics, positive outward hull margin).
   Public solid contacts/actual normal impulses are explicitly unsupported by
