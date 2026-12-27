@@ -26,6 +26,7 @@ Typed RPC (`rpc/typed.hpp`) is an opt-in data-driven layer over the existing bou
 ## Contents
 
 - [Runtime status](#runtime-status)
+- [Bounded snapshot encoding (V262)](#bounded-snapshot-encoding-v262)
 - [Authored component diagnostics](#authored-component-diagnostics)
 - [Trusted native C ABI (v1)](#trusted-native-c-abi-v1)
   - [Native composition queries (ABI v2)](#native-composition-queries-abi-v2)
@@ -49,6 +50,49 @@ same kernel. V198 extends the native/managed ABI to multi-component and
 selected-field projections through the same query/codec, not a separate library.
 See [V3 query](#multi-component-selected-field-queries-abi-v3) and [runtime Lua queries](#restricted-luajit-runtime-queries),
 [script budgets](script.md#native-work-budgets) and the [active roadmap](../ROADMAP.md).
+
+## Bounded snapshot encoding (V262)
+
+Live entity encoding can project actual native component membership through
+the ECS bounded copy API, map IDs with the existing immutable registry and
+order the resulting schema ordinals. Unreflected runtime IDs are omitted.
+Both ordered projection and original scan use the same header, validation,
+capacity/error and field codec; snapshot format and signature are unchanged.
+A nominal 256-byte stack budget allows up to 64 actual IDs and there is no
+new per-entity storage or temporary heap allocation. Catalogs of <=16 use
+the scan, the projection output budget is capped at one quarter of registry
+size, and dense/active-sparse candidate work is capped at half its size.
+These are technical performance cutoffs, not component, world or wire
+limits. If either budget is exceeded, or a scheduler access scope is checked,
+the original declared-component scan is used. Domain validators remain
+unchanged. Draft encoding still scans the catalog; it is a separate
+measured future optimization candidate.
+
+Reproduce with standalone `examples/ecsdb` CMake project or root example
+`veingine_ecsdb_snapshot_demo <schemas> <entities> <present> <foreign>`.
+Three paired Cloud GCC14 Release AB/BA process runs (3 timed, 1 warmup each,
+CPU1) use real mixed sparse/dense entities and exact canonical snapshot
+bytes; every row is decoded and checked outside timed encoding. Median
+per-process p50/p95:
+
+| Catalog / actual reflected / foreign active | p50 before → after (ms) | p95 before → after (ms) |
+|---|---:|---:|
+| 4 / 4 / 0 | 9.636 → 10.256 | 11.212 → 10.950 |
+| 16 / 4 / 0 | 19.608 → 17.267 | 19.616 → 19.185 |
+| 32 / 4 / 0 | 29.892 → 12.639 | 30.943 → 15.151 |
+| 64 / 4 / 0 | 58.424 → 12.972 | 71.499 → 13.616 |
+| 64 / 63 / 0 | 168.784 → 177.266 | 172.051 → 179.478 |
+| 256 / 32 / 0 | 336.964 → 130.567 | 350.123 → 131.300 |
+| 1024 / 4 / 256 | 812.088 → 59.250 | 868.921 → 70.672 |
+| 32 / 4 / 256 | 35.081 → 29.678 | 46.805 → 34.705 |
+| 4096 / 4 / 0 | 3162.839 → 15.158 | 3206.932 → 16.595 |
+
+All rows: 100,000 live entities plus foreign control. Exact byte sizes,
+FNV-1a digests and requested ECS allocation bytes agree across all runs;
+4096-type scenario 6,000,040 encoded bytes, digest 8146ba0ddd4cb190,
+6,510,052 ECS bytes. Small/full-composition cases have modest measured
+regressions (p50 +6.4%/+5.0%), so this is not a universal acceleration.
+No claim of full game FPS, WAN throughput or hardware cache counters.
 
 ## Authored component diagnostics
 

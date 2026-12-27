@@ -326,3 +326,18 @@ The small registry is near parity (p95 slightly higher); the remaining
 active-pool scan still scales with active sparse-component count. This
 is a structural API benchmark, **not** 100,000 fully simulated game units,
 frame rate or a direct hardware cache-miss measurement.
+
+## Bounded actual component projection (V262)
+
+`ecs_entity_components(world, entity, scratch, capacity, max_candidates, &count)`
+copies exact world-local component IDs from the current archetype and active
+sparse pools, including zero-sized tags. Output order is unspecified;
+callers needing canonical ordering sort or map the IDs themselves. No
+borrowed column pointer, extra per-entity membership index or allocation.
+Generation and world are checked. Candidate budget bounds the dense signature
+plus active sparse pools before traversal (independent of how many belong
+to this entity). On failure count is zero; scratch is not published.
+Checked scheduler scopes decline this broad query without marking a
+same-world access violation, so callers must use declared component queries.
+The owner-thread read phase is supported; structural mutation must not race
+this traversal. This is a trusted native API, not an authorization layer.

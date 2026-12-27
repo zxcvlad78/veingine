@@ -135,6 +135,13 @@
   shared generation-qualified sparse lookup. Actual 100k native handles
   with 4096 registered types, 200k exchanges per sample: 56.08× p50,
   256 additional active foreign pools: 3.93×, unchanged ECS bytes.
+- [x] ECSDB live snapshot: bounded actual ECS membership projection,
+  canonical shared encoding, no new per-row allocation, checked-scope and
+  dense/foreign fallback. Real 100k rows/4096 schemas p50 3162.839→15.158ms,
+  exact size/digest/data, modest small/dense tradeoffs recorded.
+- [ ] Profile draft-only presence reset/encoding/composition at large
+  schema catalogs; validate actual draft snapshots and authored builds,
+  preserve one canonical codec and avoid additional resident data.
 - [ ] ECS: уменьшение cache miss/памяти, профилирование реальных запросов,
   безопасные structural phases, typed system access, scheduler/jobs и
   нагрузочные тесты без fake work.

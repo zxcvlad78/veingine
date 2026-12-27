@@ -27,5 +27,12 @@ EcsStatus ecs_spawn_many_values(EcsWorld *,EcsTypes,const void *const *values,ui
                                 EcsInitialCheck check=nullptr,void *context=nullptr);
 EcsStatus ecs_despawn(EcsWorld *world, EcsEntity entity);
 bool ecs_alive(const EcsWorld *world, EcsEntity entity);
+// Copy the actual dense and sparse component IDs, in unspecified order.
+// No allocations or borrowed storage. On failure count is zero; scratch
+// may have been written. ECS_LIMIT means insufficient capacity, candidate
+// traversal budget (dense types plus active sparse pools), or a checked
+// access scope (use declared component queries in that scope).
+EcsStatus ecs_entity_components(const EcsWorld *,EcsEntity,EcsComponent *scratch,
+                                uint32_t capacity,uint32_t max_candidates,uint32_t *count);
 
 } // namespace veingine::ecs

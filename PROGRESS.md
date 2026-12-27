@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V261 — ECS retained dependency validation (27.12.2026). Ранее записанные
+Текущий проверенный срез: V262 — ECSDB bounded actual composition encoding (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -31,6 +31,74 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V262: ECSDB — кодирование фактических компонентов
+
+- Профилирование `entity_encode_status` / `snapshot_encode` обнаружило
+  линейный обход полного immutable schema registry для каждой сущности.
+  100k actual ECS rows, четыре reflected u32 (mixed archetype/sparse),
+  обратный порядок native IDs, unreflected runtime tag: 4096 schema
+  исходно p50 3273.886 ms. Не оптимизируем формат wire или доменную проверку.
+- `ecs_entity_components` копирует реальные dense + active sparse IDs
+  с общей generation-qualified проверкой; unsigned candidate traversal
+  budget и bounded output. Нет дополнительных per-entity данных,
+  mutable registry scratch, heap alloc или заимствованного storage.
+  Проверяемый scheduler scope не разрешает broad membership projection;
+  original scan выполняет исходные declared checks, включая absent
+  schemas. Read phase, stale handles и limit сохранены.
+- ECSDB переиспользует binary registry_find_component/registry_index,
+  compact + canonical ordinal insertion sort в одном 256B stack buffer.
+  Общая encode-функция для scan и упорядоченного projection, тот же
+  portable field codec, signature, version, status и validation.
+  Большие/плотные actual compositions и дорогой scan active foreign
+  sparse pools не принуждаются к projection: output <= min(64,total/4),
+  candidate visits <= total/2, registry <=16 remains direct scan.
+  Initial candidate with dense 63/64 regression 208→340 ms and
+  32 schemas +256 foreign active 35→64 ms was rejected and bounded;
+  final paired results below instead.
+- `codec_projection_test`: reverse native/canonical IDs, reflected
+  sparse tag, actual unreflected dense/sparse tags, foreign active
+  pool, exact unique bounded membership, capacity/work limits, every
+  short buffer, empty/mixed full snapshot equals independent draft
+  envelope byte-for-byte, wide 256-type actual composition fallback,
+  invalid native domain value, read phase, checked access with all
+  reflected reads/not runtime reads and undeclared-access violation,
+  stale reused entity. Standalone example project
+  `examples/ecsdb/snapshot_demo.cpp` uses real native snapshot_encode,
+  verifies every decoded row and foreign control. No duplicate codec.
+- Cloud GCC14 Release, 3 AB/BA process pairs pinned CPU1, three timed
+  samples after one warm-up, 100000 actual rows + foreign control.
+  Median per-run p50/p95 before→after (ms):
+  - 4 schemas/4 reflected: 9.636→10.256 /11.212→10.950;
+  - 16/4: 19.608→17.267 /19.616→19.185;
+  - 32/4: 29.892→12.639 /30.943→15.151;
+  - 64/4: 58.424→12.972 /71.499→13.616;
+  - 64/63 dense: 168.784→177.266 /172.051→179.478;
+  - 256/32: 336.964→130.567 /350.123→131.300;
+  - 1024/4 +256 foreign: 812.088→59.250 /868.921→70.672 (13.71×);
+  - 32/4 +256 foreign: 35.081→29.678 /46.805→34.705;
+  - 4096/4: 3162.839→15.158 /3206.932→16.595 (208.65×).
+  Exact sizes/digests/requested ECS allocation bytes agree across all
+  pairs; 4096 case 6,000,040 wire B, digest 8146ba0ddd4cb190,
+  world 6,510,052 B. Small and almost fully composed cases modest
+  p50 regressions +6.4%/+5.0% noted, not universal speedup.
+  [Full measurement and contract](docs/ecsdb.md#bounded-snapshot-encoding-v262).
+- Root Cloud GCC14 Werror Release incremental 532 jobs, actual Bullet,
+  Jolt5.7.0/Box2D3.1.1 + SDL/Mesa render/audio/TLS/examples/client ON,
+  editor OFF. Exact named allowlist 241/241 (54.09s), relocated SDK
+  12/12 inner actual runtime checks, procedural_style, module_boundaries.
+  Native standalone example 3/3, Debug Werror ASan/UBSan standalone
+  ECSDB checked access 9/9 (0.27s; LSan disabled).
+  Actual local SDL/Mesa GL 5/5 (132.84s): render/UI, inventory interaction,
+  Scarred Roads native combat/limb replacement + exact MatchSave reload,
+  client smoke. Fresh inventory/restored frames inspected. This is
+  software GL; no art change or GPU FPS claim. No owner GPU/build,
+  no binary change, no .NET or native Win/macOS/WAN rerun.
+- Next: profile draft-only presence traversals in `draft_encode_status`,
+  `draft_composition` and reset/visiting. Do not introduce a second
+  component database; measure actual draft/level consumers and preserve
+  bounded validation, memory, stable schema ordinals and fallback.
+  Full roadmap and subsequent honest review remain open.
 
 ### 27 декабря — V261: ECS — точная проверка зависимостей обмена
 

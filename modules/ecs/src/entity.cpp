@@ -52,6 +52,29 @@ bool ecs_alive(const EcsWorld *w, EcsEntity e) {
     const auto &l = w->locations[e.index];
     return l.generation == e.generation && l.table != none;
 }
+EcsStatus ecs_entity_components(const EcsWorld *w,EcsEntity e,EcsComponent *scratch,
+                                uint32_t capacity,uint32_t max_candidates,uint32_t *count){
+    if(!count)return ECS_INVALID;
+    *count=0;
+    if((capacity&&!scratch)||!ecs_alive(w,e))return ECS_INVALID;
+#ifdef VEINGINE_ECS_CHECK_ACCESS
+    // Enumerating every type would inspect undeclared component membership.
+    // The calling codec can fall back to ordinary checked queries.
+    if(access_scope)return ECS_LIMIT;
+#endif
+    const auto &table=w->tables[w->locations[e.index].table];
+    if(table.count>capacity||table.count>max_candidates||
+       w->active_count>max_candidates-table.count)return ECS_LIMIT;
+    if(table.count)memcpy(scratch,table.ids,size_t(table.count)*sizeof(*scratch));
+    uint32_t n=table.count;
+    for(uint32_t i=0;i<w->active_count;++i){
+        const auto id=w->active_sparse[i];
+        if(!sparse_entry(w->components[id].sparse,e))continue;
+        if(n==capacity)return ECS_LIMIT;
+        scratch[n++]=id;
+    }
+    *count=n;return ECS_OK;
+}
 bool ecs_has(const EcsWorld *w, EcsEntity e, EcsComponent component) {
     if (!w || !allowed(w,component,EcsAccessMode::Read)|| !e.generation || e.index >= w->config.max_entities || component >= w->component_count)
         return false;

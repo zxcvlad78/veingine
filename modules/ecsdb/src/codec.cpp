@@ -1,16 +1,25 @@
 #include "detail.hpp"
 #include "veingine/ecs/component.hpp"
+#include "veingine/ecs/entity.hpp"
 namespace veingine::ecsdb {
 namespace {
 constexpr uint32_t version=1;
 constexpr size_t header_size=4+8+4;
-template<typename Present,typename Value> EncodeStatus encode(const Database *d,Present present,Value value,void *wire,size_t capacity,size_t *written){
+// A fixed 256-byte stack budget; larger compositions use the original
+// complete registry traversal, never a limit on supported component types.
+constexpr uint32_t projection_capacity=64;
+// Full scan wins for small catalogs and dense compositions; bound both
+// the number of projected IDs and the cost of foreign active sparse pools.
+constexpr uint32_t scan_threshold=16;
+template<typename Index,typename Present,typename Value>
+EncodeStatus encode(const Database *d,uint32_t entries,Index index,Present present,Value value,void *wire,size_t capacity,size_t *written){
     if(written)*written=0;
     if(!d||!wire||!written)return EncodeStatus::invalid;
     if(capacity<header_size)return EncodeStatus::limit;
     auto *p=static_cast<uint8_t *>(wire);wire_put(p,version,4);wire_put(p+4,database_signature(d),8);
     size_t pos=header_size;uint32_t count=0;
-    for(uint32_t i=0;i<database_count(d);++i){
+    for(uint32_t j=0;j<entries;++j){
+        const uint32_t i=index(j);
         const auto &e=*schema::registry_entry(d,i);if(!present(i,e))continue;
         if(capacity-pos<4||e.wire_size>capacity-pos-4)return EncodeStatus::limit;
         wire_put(p+pos,i,4);pos+=4;
@@ -23,8 +32,30 @@ template<typename Present,typename Value> EncodeStatus encode(const Database *d,
 EncodeStatus entity_encode_status(const Database *d,ecs::EcsEntity entity,void *wire,size_t capacity,size_t *written){
     if(written)*written=0;
     auto *world=schema::registry_world(d);if(!world||!ecs::ecs_alive(world,entity))return EncodeStatus::invalid;
-    return encode(d,[&](uint32_t,const Entry &e){return ecs::ecs_has(world,entity,e.binding.component);},
-        [&](uint32_t,const Entry &e){return ecs::ecs_get_const(world,entity,e.binding.component);},wire,capacity,written);
+    const auto value=[&](uint32_t,const Entry &e){return ecs::ecs_get_const(world,entity,e.binding.component);};
+    const uint32_t total=database_count(d);
+    if(total>scan_threshold&&wire&&written&&capacity>=header_size){
+        ecs::EcsComponent ids[projection_capacity];
+        uint32_t count{};
+        const uint32_t budget=total/4<projection_capacity?total/4:projection_capacity;
+        if(ecs::ecs_entity_components(world,entity,ids,budget,total/2,&count)==ecs::ECS_OK){
+            uint32_t mapped=0;
+            for(uint32_t i=0;i<count;++i){
+                const auto *entry=schema::registry_find_component(d,ids[i]);
+                if(!entry)continue;
+                // Compact and insertion-sort canonical ordinals in the same
+                // bounded buffer; native IDs need not follow wire order.
+                const uint32_t ordinal=schema::registry_index(d,entry);
+                uint32_t j=mapped;
+                while(j&&ids[j-1]>ordinal){ids[j]=ids[j-1];--j;}
+                ids[j]=ordinal;++mapped;
+            }
+            return encode(d,mapped,[&](uint32_t i){return ids[i];},
+                [](uint32_t,const Entry &){return true;},value,wire,capacity,written);
+        }
+    }
+    return encode(d,total,[](uint32_t i){return i;},
+        [&](uint32_t,const Entry &e){return ecs::ecs_has(world,entity,e.binding.component);},value,wire,capacity,written);
 }
 bool entity_encode(const Database *d,ecs::EcsEntity entity,void *wire,size_t capacity,size_t *written){
     return entity_encode_status(d,entity,wire,capacity,written)==EncodeStatus::ok;
@@ -32,7 +63,7 @@ bool entity_encode(const Database *d,ecs::EcsEntity entity,void *wire,size_t cap
 EncodeStatus draft_encode_status(const Draft *a,void *wire,size_t capacity,size_t *written){
     if(written)*written=0;
     if(!a)return EncodeStatus::invalid;
-    return encode(a->db,[&](uint32_t i,const Entry &){return a->present[i]!=0;},
+    return encode(a->db,database_count(a->db),[](uint32_t i){return i;},[&](uint32_t i,const Entry &){return a->present[i]!=0;},
         [&](uint32_t,const Entry &e)->const void *{return e.binding.schema->storage.size?a->bytes+e.native_offset:nullptr;},wire,capacity,written);
 }
 bool draft_encode(const Draft *a,void *wire,size_t capacity,size_t *written){return draft_encode_status(a,wire,capacity,written)==EncodeStatus::ok;}
