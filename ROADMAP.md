@@ -176,6 +176,10 @@
   monotonically allocated owner-ID loops; concurrent exhaustion, actual
   MinGW PE, Linux SDK and sanitizer checks. Other atomic widths/orderings
   and reference-count/publication semantics remain.
+- [x] AssetServer uses shared native 32/64-bit budget and cancellation
+  atomics; no direct compiler atomics in production asset code, exact
+  cache/storage layout sizes and release/acquire/TSan validation. Other
+  publication and reference-count users and filesystem port remain.
 - [ ] Versioned public release docs, dependency graph/header checks, CI,
   Windows/macOS actual build/runtime,
   fuzzing, TSan/LSan where supported and reproducible performance checks.

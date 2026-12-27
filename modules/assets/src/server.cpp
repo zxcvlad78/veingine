@@ -180,7 +180,7 @@ AssetStatus request(AssetServer *s, AssetTypeId type, const char *path, uint64_t
         if (!slot.generation || slot.references == UINT32_MAX)
             return ASSET_LIMIT;
         if (!slot.references && slot.work != none)
-            __atomic_store_n(&s->work[slot.work].cancel_requested, false, __ATOMIC_RELEASE);
+            threading::atomic_store_release(s->work[slot.work].cancel_requested,0);
         ++slot.references;
         ++s->hits;
         *out = {s->owner, id, slot.generation};
@@ -250,7 +250,7 @@ void publish(AssetServer *s, uint32_t index) {
         // the same work item, including its original memory input. No new
         // capacity or bytes are reserved.
         w.skipped = false;
-        __atomic_store_n(&w.cancel_requested, false, __ATOMIC_RELEASE);
+        threading::atomic_store_release(w.cancel_requested,0);
         detail::sync_or_abort(threading::mutex_lock(&s->mutex));
         detail::queue_push(s->jobs, s->config.max_pending, index);
         detail::sync_or_abort(threading::condition_signal(&s->available));
@@ -517,7 +517,7 @@ static AssetStatus release_reference(AssetServer *s, AssetHandle h, const AssetT
         if (slot.work == none)
             retire(s, h.slot);
         else
-            __atomic_store_n(&s->work[slot.work].cancel_requested, true, __ATOMIC_RELEASE);
+            threading::atomic_store_release(s->work[slot.work].cancel_requested,1);
     }
     return ASSET_OK;
 }
@@ -637,8 +637,8 @@ AssetStats asset_stats(const AssetServer *s) {
             s->hits,
             s->publications,
             s->failures,
-            __atomic_load_n(&s->payload_bytes, __ATOMIC_RELAXED),
-            __atomic_load_n(&s->payload_peak, __ATOMIC_RELAXED),
+            threading::atomic_load_relaxed(s->payload_bytes),
+            threading::atomic_load_relaxed(s->payload_peak),
             s->metadata_bytes,
             s->destroy_exceptions};
 }

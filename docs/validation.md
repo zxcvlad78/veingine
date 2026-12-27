@@ -1349,3 +1349,57 @@ Actual audio mixer/system/client3/3 (1.04s); SDL/Mesa GL renderer2/2
 events/99 particles,756/25 draws,121 starts min559.018ms cap60, normal
 exit. Inspected1280×800 frame94/1024000 RGB pixels different versus V239.
 No owner build, GPU, binary, push or LSan claim.
+
+
+## V241 — native AssetServer budget and cancellation atomics
+
+Shared threading native AtomicWord32 is exact LONG storage on Windows
+(no cast from same-width unrelated C++ int), uint32_t on POSIX. Native
+32/64 relaxed load/CAS/subtraction and 32-bit acquire load/release store;
+Windows Interlocked stronger than minimum order, no runtime benchmark
+claim. Payload stats remain logically const with mutable actual storage;
+cancel/reset flag occupies old Work structure padding on Linux x64.
+Before/after Work72B, input offset16, AssetServer416B, payload/peak/metadata
+offsets328/336/344. No additional per-work/per-asset bytes. No direct
+compiler atomics remain in asset production sources.
+
+Actual native thread publication test100,000 producer/consumer handoffs,
+non-atomic payload protected by release/acquire flag and acknowledgment;
+32/64 CAS/subtraction high bits. Linux standalone threading2/2 (.03s),
+TSan2/2 (.37s). MinGW x64 cross-built new PE, imports only Kernel32/msvcrt,
+not Windows native runtime. AssetServer native tests12/12 Werror (.18s),
+ASan/UBSan12/12 (.24s), TSan12/12 (.69s), including shutdown/cancel and
+injected resource-acquisition failures. Root71/71 Werror(14.21s), ASan/
+UBSan71/71(15.61s), installed SDK/local TLS tests included.
+
+20,000 actual asynchronous memory-backed RawBytes resources, seven
+alternating baseline/candidate pairs using actual V240/V241 static library
+and same driver. Exact ready resources, digest81dc3b59951b5532 and identical
+metadata4102744B/payload1268890B. Median milliseconds:
+
+| Phase | Before | After |
+| --- | ---: | ---: |
+| Create | 1.598365 | 1.282704 |
+| Request | 13.696490 | 15.837543 |
+| Drain | .511879 | .551564 |
+| Get/release | 1.503417 | 1.598564 |
+| Destroy | .688570 | .716953 |
+| Total | 21.033615 | 19.863917 |
+
+Mixed phase measurements; not a broad speedup claim. Standalone game54/54
+(4.24s), focused ASan5/5 (1.15s); actual100k simple/dense Release/ASan
+moved1986024/1905792, fog/movement hashes
+f3a44f497f6312e8/8445c45a9c9a042c and b87acbab1d0aadb6/8bcbb2879a4797a7,
+stock0+3+0=3, health81,20 gather and20 combat ticks, exact tracked bytes
+versus V240. Dense active48.425/122.839ms (not20Hz).
+The cloud volume reset after the observed tests; the exact candidate code
+was recovered from the pinned checkpoint atop the V240 manifest. Earlier
+raw logs and the V241 MinGW executable did not survive; results above are
+recorded observations, not reconstructed raw logs. GL rerun on restored code.
+Fresh no-pkgconfig Werror SDL/Mesa build after recovery; actual renderer
+2/2 (20.10s), dedicated60 ticks/2405 entities/dropped0 (transport disabled),
+196 packed assets rebuilt and verified. Packed client9 timber/27.7s,
+9 events/99 particles,756/25 draws,121 starts min573.873ms (60FPS cap),
+normal exit. Inspected1280×800 frame88/1024000 RGB pixels differed vs V240.
+Native Windows asset filesystem confinement/link/runtime and other atomic
+consumers remain open. No owner build, GPU, binary, push or LSan claim.

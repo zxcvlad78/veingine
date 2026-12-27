@@ -3,6 +3,7 @@
 #include "veingine/assets/pack.hpp"
 #include "veingine/threading/thread.hpp"
 #include "veingine/threading/sync.hpp"
+#include "veingine/threading/atomic.hpp"
 
 namespace veingine::assets {
 
@@ -28,8 +29,8 @@ struct Metadata {
 };
 struct Work {
     uint32_t slot, next;
-    bool active;
-    bool cancel_requested, skipped; // cancel flag accessed atomically while queued/running
+    threading::AtomicWord32 cancel_requested; // native atomic flag while queued/running
+    bool active, skipped;
     uint8_t *input;
     size_t input_size;
     AssetArena arena;
@@ -60,7 +61,8 @@ struct AssetServer {
     threading::Mutex mutex;
     threading::Condition available;
     bool mutex_ready, cond_ready, stopping, callback;
-    size_t payload_bytes, payload_peak, metadata_bytes;
+    mutable size_t payload_bytes, payload_peak; // logically const atomic stats reads
+    size_t metadata_bytes;
     uint32_t entries, pending, ready, failed;
     uint64_t requests, hits, publications, failures, ready_revision, destroy_exceptions;
 };

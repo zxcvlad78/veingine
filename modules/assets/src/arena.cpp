@@ -9,24 +9,22 @@ struct ArenaBlock {
 namespace detail {
 
 void *budget_alloc(AssetServer *s, size_t size, AssetStatus *status) {
-    size_t live = __atomic_load_n(&s->payload_bytes, __ATOMIC_RELAXED);
+    size_t live = threading::atomic_load_relaxed(s->payload_bytes);
     do {
         if (size > s->config.max_payload_bytes - live) {
             *status = ASSET_LIMIT;
             return nullptr;
         }
-    } while (!__atomic_compare_exchange_n(&s->payload_bytes, &live, live + size, false, __ATOMIC_RELAXED,
-                                          __ATOMIC_RELAXED));
+    } while (!threading::atomic_compare_exchange_relaxed(s->payload_bytes,live,live+size));
     void *p = malloc(size);
     if (!p) {
-        __atomic_fetch_sub(&s->payload_bytes, size, __ATOMIC_RELAXED);
+        threading::atomic_sub_relaxed(s->payload_bytes,size);
         *status = ASSET_MEMORY;
         return nullptr;
     }
     const size_t total = live + size;
-    size_t peak = __atomic_load_n(&s->payload_peak, __ATOMIC_RELAXED);
-    while (total > peak && !__atomic_compare_exchange_n(&s->payload_peak, &peak, total, false,
-                                                        __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+    size_t peak = threading::atomic_load_relaxed(s->payload_peak);
+    while (total > peak && !threading::atomic_compare_exchange_relaxed(s->payload_peak,peak,total)) {
     }
     *status = ASSET_OK;
     return p;
@@ -34,7 +32,7 @@ void *budget_alloc(AssetServer *s, size_t size, AssetStatus *status) {
 void budget_free(AssetServer *s, void *p, size_t size) {
     if (p) {
         free(p);
-        __atomic_fetch_sub(&s->payload_bytes, size, __ATOMIC_RELAXED);
+        threading::atomic_sub_relaxed(s->payload_bytes,size);
     }
 }
 void arena_clear(AssetArena *a) {

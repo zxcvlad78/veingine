@@ -37,14 +37,18 @@ are migrated separately; this is not a full Windows engine port.
   AssetServer teardown must not free live-worker resources on failed join.
 
 - [`atomic.hpp`](../modules/threading/include/veingine/threading/atomic.hpp)
-  provides naturally aligned mutable uint64_t relaxed load/strong CAS,
+  provides naturally aligned mutable uint64_t/AtomicWord32 relaxed load,
+  strong CAS and subtraction, plus 32-bit acquire load/release store,
   with the same expected-value update on failure. POSIX requires native
   lock-free 64-bit atomics; Windows uses InterlockedCompareExchange64
-  (stronger than relaxed, including the load's same-value CAS). No heap,
-  mutex, or flag added to storage. Initialize before sharing; use only
-  atomic operations concurrently. Not a publication barrier for unrelated
-  data. This first narrow API serves monotonic identity allocation; other
-  widths, acquire/release and reference count lifetimes remain separate.
+  (stronger than relaxed, including the load's same-value CAS). No heap or
+  mutex added. The exact native word storage on Windows is LONG (no cast
+  from a same-width unrelated C++ type); functions expose unsigned bits.
+  Initialize before sharing; use only atomic operations concurrently.
+  Relaxed operations do not publish unrelated data. Acquire/release word
+  operations provide publication semantics; AssetServer uses them for
+  cancellation, relaxed arithmetic for its payload budget. Reference count
+  lifetimes and other consumers remain separate.
 
 Windows uses CRT [`_beginthreadex`](https://learn.microsoft.com/cpp/c-runtime-library/reference/beginthread-beginthreadex)
 so thread return performs CRT cleanup; the owner explicitly waits and

@@ -54,6 +54,11 @@ non-wrapping process-local ID allocator. Assets/audio/level/session/map
 share the allocator with separate owner counters. Other widths, reference
 counts and acquire/release publication are not automatically equivalent.
 
+V241 moves AssetServer production payload accounting and cancellation
+publication to shared native atomic operations. Linux actual standalone
+and TSan pass with unchanged x64 Work/server sizes. The confined filesystem
+API remains independent; full Windows asset link and native OS tests remain.
+
 ## Ordered changes
 
 1. **Clock (`modules/loop`)**: existing `loop_monotonic_now` and `loop_sleep_until` API, `src/clock_posix.cpp`, `CMakeLists.txt`, `include/veingine/loop/clock.hpp`, `tests/loop_test.cpp`. Keep integer nanoseconds, overflow checking, elapsed deadlines and no cumulative drift. Windows QPC and waitable timer/recheck; test conversion arithmetic on Linux, and actual deadline/interrupt behavior on respective platforms. Preserve native POSIX absolute clock_nanosleep and relative fallback used by macOS, with tests. No SDL dependency on the dedicated server.

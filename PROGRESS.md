@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V240 — shared native identity atomics (27.12.2026). Ранее записанные
+Текущий проверенный срез: V241 — AssetServer native budget/cancellation atomics (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -29,6 +29,35 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V241: AssetServer native budget/cancellation atomics
+
+- Shared threading atomics extend native 32/64 relaxed CAS/load/sub and
+  32-bit acquire/release publication. Windows uses exact native LONG
+  storage for the word (no same-width unrelated C++ type alias) and
+  Interlocked stronger ordering. AssetServer payload accounting and
+  cancel/reset flag use these APIs, no remaining direct GNU atomics in
+  production asset code. Work72B and AssetServer416B unchanged on Linux
+  x64; cancellation word placed in old padding, input offset16 unchanged.
+- Actual standalone threading2/2 and new MinGW x64 atomic test PE,
+  native publication fixture100k producer/consumer handoffs plus 32/64
+  CAS/subtraction. No Windows native runtime claim.
+- AssetServer Werror12/12 (.18s), ASan/UBSan12/12 (.24s), TSan12/12
+  (.69s), threading TSan2/2 (.37s). Root Werror71/71 (14.21s),
+  ASan/UBSan71/71 (15.61s), installed SDK/local TLS tests included.
+- 20k real asynchronous assets in seven alternating baseline/candidate
+  pairs: exact payload1268890B, metadata4102744B, digest81dc3b59951b5532.
+  Median total21.034→19.864ms; request13.696→15.838ms regression, mixed
+  phase timings. No strong speedup claim. Work/AssetServer size exact.
+- Standalone game54/54 (4.24s), focused ASan5/5 (1.15s) and actual100k
+  simple/dense Release+ASan exact. Dense active48.425/122.839ms (not20Hz).
+  Cloud volume reset after these observed checks; source restored by
+  exact manifest/checkpoint. Fresh Werror SDL/Mesa build, GL2/2 (20.10s),
+  dedicated60 ticks/2405 entities/dropped0,196 rebuilt packed assets verified.
+  Packed client9 timber/27.7s,9 events/99 particles,756/25 draws,121 starts
+  min573.873ms cap60, inspected1280×800 frame88/1024000 RGB pixels different
+  versus V240. No intentional art change. Filesystem confinement, other
+  atomic consumers and native Windows/macOS runtime remain.
 
 ### 27 декабря — V240: shared native identity atomics
 

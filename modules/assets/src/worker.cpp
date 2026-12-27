@@ -101,7 +101,7 @@ void *worker(void *opaque) {
         const uint32_t index = queue_pop(s->jobs, s->config.max_pending);
         sync_or_abort(threading::mutex_unlock(&s->mutex));
         auto &w = s->work[index];
-        if (__atomic_load_n(&w.cancel_requested, __ATOMIC_ACQUIRE)) {
+        if (threading::atomic_load_acquire(w.cancel_requested)) {
             // Last reference disappeared while the job was queued. A key hit
             // may revive it before the owner processes this completion. Keep
             // the untouched memory payload until the owner decides.
