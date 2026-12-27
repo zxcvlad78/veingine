@@ -147,6 +147,9 @@
   validation. Native scripts never network-provided executable code.
 - [x] Linux development SDK install/export: relocatable CMake package, enabled
   module targets, installed headers, external consumer runtime and rejection tests.
+- [x] SDL3: common config-first/fallback CMake discovery for independent
+  platform/audio modules and relocated SDK, actual both producer/consumer
+  modes, headless exclusion and Linux GL/audio/runtime tests.
 - [ ] Versioned public release docs, dependency graph/header checks, CI,
   Windows/macOS actual build/runtime,
   fuzzing, TSan/LSan where supported and reproducible performance checks.

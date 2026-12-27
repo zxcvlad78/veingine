@@ -40,6 +40,9 @@ install(EXPORT VeingineTargets NAMESPACE veingine::
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/VeingineConfig.cmake"
     "${CMAKE_CURRENT_BINARY_DIR}/VeingineConfigVersion.cmake"
     DESTINATION "${veingine_sdk_cmake_dir}" COMPONENT VeingineSDK)
+if(VEINGINE_RENDER OR VEINGINE_AUDIO)
+    install(FILES cmake/VeingineSDL3Target.cmake DESTINATION "${veingine_sdk_cmake_dir}" COMPONENT VeingineSDK)
+endif()
 if(VEINGINE_PHYSICS AND VEINGINE_PHYSICS_BULLET)
     install(FILES cmake/VeingineBulletTarget.cmake DESTINATION "${veingine_sdk_cmake_dir}" COMPONENT VeingineSDK)
 endif()

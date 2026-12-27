@@ -542,3 +542,24 @@ Optional pinned Jolt/Bullet/Box2D and .NET 10 aggregate revalidated:
 99/99 Release (22.26s) and 99/99 ASan/UBSan (33.21s), including actual
 managed test and native physics tests. No owner GPU, Windows/macOS/WAN,
 LSan or whole-game FPS claim.
+
+## V225 portable SDL3 CMake dependency
+
+No renderer, audio or game runtime code changed. Official SDL3 CMake
+configuration with pkg-config disabled: separate platform1/1 (0.17s)
+and audio2/2 (0.34s); forced SDL3 config-disable pkg-config fallback:
+platform1/1 (0.13s), audio2/2 (0.33s). Both disabled: configuration rejects
+with exact SDL3 missing diagnostic. Native ldd confirms all four test
+executables resolve the same actual libSDL3.so.0.
+
+Full Werror build for both producer discovery methods, targeted module
+boundaries/SDK/actual SDL/Mesa GL and audio10/10 (config11.75s, fallback8.21s).
+Exported platform/audio link to one stable imported dependency name.
+Relocated SDK cross-discovery config producer → pkg-config consumer6/6
+(0.50s), pkg-config producer → config consumer6/6 (0.49s). Both default SDK
+consumer fixtures also pass including exact installed header and path checks.
+Headless physics SDK with SDL config disabled1/1 (5.06s), no SDL imported
+target or helper installed. Actual packed client smoke1/1 (80.27s);
+targeted ASan/UBSan platform/audio/GL5/5 (1.10s). Build restored to
+config-first discovery policy. Native Windows/macOS, owner GPU, LSan
+and general FPS not claimed.

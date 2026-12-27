@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V224 — cache mixed ECS query (27.12.2026). Ранее записанные
+Текущий проверенный срез: V225 — SDL3 CMake discovery (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -28,6 +28,24 @@
   multiplayer included; targeted ASan/UBSan43/43. Optional physics/.NET
   aggregate99/99 Release and99/99 ASan/UBSan with non-profiling official
   Jolt SDK. Видеокарта владельца и текущий бинарник не затронуты.
+
+### 27 декабря — V225: SDL3 CMake discovery
+
+- Platform/audio and relocated SDK now share the same imported link target,
+  config-first official SDL3::SDL3 with pkg-config sdl3.pc fallback.
+  No producer paths exported, no SDL target/helper in headless SDK.
+  Standalone config route with PkgConfig disabled: platform1/1 and audio2/2;
+  forced pkg-config route: platform1/1 and audio2/2. Missing both fails with
+  exact diagnostic. All four executables link the same actual libSDL3.so.0.
+- Aggregate main Werror build + SDK/GL/audio/module checks10/10 (11.75s).
+  Forced pkg-config producer also passed 10/10 (8.21s), both installed
+  SDK consumers passed; cross-discovery separately config→pkg6/6 (0.50s)
+  and pkg→config6/6 (0.49s), actual runtime against relocated SDK.
+  Headless physics SDK consumer1/1 (5.06s) with SDL config disabled,
+  SDL target/helper absent. Actual packed runtime1/1 (80.27s); targeted
+  platform/audio/SDL/Mesa GL ASan/UBSan5/5 (1.10s). No code runtime
+  changes, LuaJIT pkg-config remains. Native Windows/macOS unverified;
+  no owner GPU/binary or LSan claim.
 
 ### 27 декабря — V224: cache mixed ECS query
 

@@ -27,6 +27,16 @@ endforeach()
 if(NOT "${Veingine_AVAILABLE_COMPONENTS}" STREQUAL "${SDK_EXPECT_MODULES}")
     message(FATAL_ERROR "Installed component list does not match configured modules")
 endif()
+# Both SDL-using modules must expose the same portable target name, regardless
+# of whether the producer and consumer discover SDL through config or pkg-config.
+foreach(component IN ITEMS platform audio)
+    if(Veingine_${component}_FOUND)
+        get_target_property(links veingine::${component} INTERFACE_LINK_LIBRARIES)
+        if(NOT TARGET SDL3::VeingineDependency OR NOT "SDL3::VeingineDependency" IN_LIST links)
+            message(FATAL_ERROR "SDL link dependency is not shared and portable for ${component}")
+        endif()
+    endif()
+endforeach()
 # Compile and run against installed production libraries only.
 enable_testing()
 add_executable(sdk_core core.cpp)

@@ -133,6 +133,16 @@ The package is relocatable: `CMAKE_INSTALL_INCLUDEDIR`, `CMAKE_INSTALL_LIBDIR`
 and `CMAKE_INSTALL_DOCDIR` must be relative to the prefix. For a nonstandard
 library directory, set `Veingine_DIR` to that prefix's
 `<libdir>/cmake/Veingine`. No producer include or library paths are exported in CMake target metadata.
+SDL3 discovery for both platform and audio uses one `SDL3::VeingineDependency`
+link interface. It prefers the official CMake package (`SDL3::SDL3`) and
+falls back to the distribution's `sdl3.pc`. Standalone modules and the
+installed SDK use exactly the same discovery helper; headless builds neither
+install it nor link its target. Set `SDL3_DIR`/ `CMAKE_PREFIX_PATH` for a
+specific compatible SDL3 config installation, or
+`-DCMAKE_DISABLE_FIND_PACKAGE_SDL3=TRUE` to explicitly use pkg-config.
+LuaJIT still requires pkg-config; this improvement does not establish
+Windows/macOS native build or runtime compatibility.
+
 The installed static-target graph rediscovers the dependencies of **all**
 enabled modules, even when the consuming program only links a subset.
 Install compatible LuaJIT, FreeType, and optional SDL3/OpenGL/GLEW, OpenSSL3,
