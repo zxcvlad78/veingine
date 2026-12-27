@@ -12,7 +12,9 @@ constexpr uint32_t none = UINT32_MAX;
 constexpr uint64_t infinity = UINT64_MAX;
 // Parent topology is cardinal. Before discovery its byte represents the
 // clearance result; no separate passability or absolute parent array.
-enum ParentCell : uint8_t { PARENT_NORTH, PARENT_EAST, PARENT_SOUTH, PARENT_WEST, PARENT_ROOT, PARENT_OPEN, PARENT_BLOCKED };
+// For any fixed cell, cardinal neighbors in increasing absolute index
+// order are north, west, east, south (width-one omits east/west).
+enum ParentCell : uint8_t { PARENT_NORTH, PARENT_WEST, PARENT_EAST, PARENT_SOUTH, PARENT_ROOT, PARENT_OPEN, PARENT_BLOCKED };
 constexpr size_t stride = sizeof(uint64_t) + 2 * sizeof(uint32_t) + sizeof(ParentCell);
 } // namespace
 struct FlowField {
@@ -133,17 +135,29 @@ bool clearance(FlowField &field, const TerrainMap &map, float radius) {
                 sum += !detail::effective_cost(map, base + x + k + 1);
         }
     }
-    for (uint32_t x = 0; x < map.columns; ++x) {
-        uint64_t sum = 0;
-        for (uint32_t z = 0; z <= k; ++z)
-            sum += field.position[x + z * map.columns];
-        for (uint32_t z = 0; z < map.rows; ++z) {
-            const uint32_t cell = x + z * map.columns;
-            field.parent[cell] = !sum && x >= k && x + k < map.columns && z >= k && z + k < map.rows ? PARENT_OPEN : PARENT_BLOCKED;
-            if (z >= k)
-                sum -= field.position[x + (z - k) * map.columns];
-            if (z + k + 1 < map.rows)
-                sum += field.position[x + (z + k + 1) * map.columns];
+    // Keep one vertical accumulator per column in the unused heap scratch.
+    // Row-major reads avoid striding across the entire map for every column.
+    // Each sum counts distinct cells in the clipped square, at most map.count.
+    memset(field.heap,0,size_t(map.columns)*sizeof(uint32_t));
+    for(uint32_t z=0;z<=k;++z){
+        const auto *row=field.position+z*map.columns;
+        for(uint32_t x=0;x<map.columns;++x)field.heap[x]+=row[x];
+    }
+    for(uint32_t z=0;z<map.rows;++z){
+        auto *parent=field.parent+z*map.columns;
+        if(z<k||z>=map.rows-k)memset(parent,PARENT_BLOCKED,map.columns*sizeof(ParentCell));
+        else{
+            memset(parent,PARENT_BLOCKED,k*sizeof(ParentCell));
+            for(uint32_t x=k;x<map.columns-k;++x)parent[x]=field.heap[x]?PARENT_BLOCKED:PARENT_OPEN;
+            memset(parent+map.columns-k,PARENT_BLOCKED,k*sizeof(ParentCell));
+        }
+        if(z>=k){
+            const auto *row=field.position+(z-k)*map.columns;
+            for(uint32_t x=0;x<map.columns;++x)field.heap[x]-=row[x];
+        }
+        if(z+k+1<map.rows){
+            const auto *row=field.position+(z+k+1)*map.columns;
+            for(uint32_t x=0;x<map.columns;++x)field.heap[x]+=row[x];
         }
     }
     return true;
@@ -230,8 +244,13 @@ template<typename Decrease> void relax_weighted(FlowField &f,const TerrainMap &m
             f.distance[cell]=candidate;
             f.parent[cell]=parent_direction(cell,current,map.columns);
             update(cell,previous);
-        }else if(candidate==f.distance[cell]&&current<parent_cell(f,map,cell))
-            f.parent[cell]=parent_direction(cell,current,map.columns);
+        }else if(candidate==f.distance[cell]){
+            // Every tied candidate is an actual cardinal neighbor with
+            // a finite lower positive distance. Compare canonical directions
+            // instead of decoding and bounds-checking a known parent.
+            const auto direction=parent_direction(cell,current,map.columns);
+            if(direction<f.parent[cell])f.parent[cell]=direction;
+        }
     });
 }
 void dijkstra(FlowField &f, const TerrainMap &map, uint32_t target) {

@@ -232,6 +232,30 @@ void fractional_grid_clearance(){
         check(flow_build(field,map,cell,radius)==physical,"fractional grid field and actual rounded center raster agree");}
     flow_destroy(field);map_destroy(map);
 }
+void integral_clearance_windows(){
+    // Non-square maps, radii crossing multiple cell edges, exact boundary
+    // contact, occupancy mutation and field reuse. Direct raster is the
+    // independent footprint oracle, not the optimized sliding window.
+    constexpr uint32_t dimensions[][2]{{13,17},{17,13},{3,21},{21,3}};
+    const float radii[]{.25f,.5f,nextafterf(.5f,INFINITY),1.5f,2.25f,3.5f,6.f};
+    for(const auto &dims:dimensions){
+        const uint32_t cols=dims[0],rows=dims[1],count=cols*rows;
+        uint16_t costs[13*17]{};
+        for(uint32_t i=0;i<count;++i)costs[i]=uint16_t(1+(i%3));
+        auto *map=make(costs,cols,rows);auto *field=flow_create(count,budget);
+        check(map&&field,"integral clearance fixture");
+        for(unsigned revision=0;revision<3;++revision){
+            if(revision==1)check(map_set_cost(map,cols*(rows/2)+cols/2,0),"integral clearance mutation");
+            if(revision==2)check(map_set_cost(map,cols*(rows/2)+cols/2,3),"integral clearance restore");
+            for(float radius:radii)for(uint32_t cell=0;cell<count;++cell){
+                float x{},z{};check(map_cell_center(map,cell,&x,&z),"integral physical center");
+                const bool expected=map_bounds_clear(map,double(x)-radius,double(z)-radius,double(x)+radius,double(z)+radius);
+                check(flow_build(field,map,cell,radius)==expected,"integral clearance matches independent raster");
+            }
+        }
+        flow_destroy(field);map_destroy(map);
+    }
+}
 void compare_reference() {
     // Independent Bellman-Ford reference on a small deterministic weighted
     // terrain validates all reachable starts and several different goals.
@@ -461,7 +485,7 @@ int main() {
     occupancy_transactions();occupancy_reference();
     weighted();
     radius();
-    fractional_grid_clearance();
+    fractional_grid_clearance();integral_clearance_windows();
     compare_reference();
     shared_tree_destinations();bounded_weight_decrease();graph_digest();
     puts("Veinbash navigation: shared shortest paths, weighted/blocked cells, clearance, stale and overlay "

@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V228 — 100k MatchRuntime CPU (27.12.2026). Ранее записанные
+Текущий проверенный срез: V229 — weighted flow construction (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -29,6 +29,36 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V229: weighted route construction
+
+- Actual dense logistics spike: 109.170ms rebuilding a 1024² weighted
+  field, 14.204ms tree preparation and 6.282ms access snapshot; total
+  logistics130.005ms. Temporary instrumentation removed before changes.
+- Integral clearance now traverses rows contiguously, using existing heap
+  scratch as column rolling sums (count ≤ map.count). No extra arrays.
+  Canonical cardinal parent byte ordering replaces repeated absolute
+  index decode on equal weighted relaxations. Fractional path unchanged.
+- Independent clearance oracle for non-square maps, physical radii
+  crossing several cell boundaries, blocked-cell mutations/restoration;
+  public graph digest 742e7a34ff116945 (2,066,364 queries) unchanged.
+  Actual 1024² field, one core, 3 runs × 7 goals: cold60.008→52.117ms,
+  warm54.441→47.208ms (row-only49.988ms), tree14.020→14.002ms,
+  identical native parent/distance hashes and 17,825,888 bytes/field.
+- Strict serial alternating seven pairs per full 100k MatchRuntime map.
+  Simple active p50/p95 38.191/51.158→34.392/50.452ms, first
+  76.874→95.233ms; dense active59.532/159.426→55.187/161.823ms,
+  first259.576→269.056ms, group issue217.957→189.800ms. All hashes,
+  stock, health and moved counts unchanged. No general first-tick/p95
+  speedup or stable 20Hz dense claim; weighted LOS and collision tails open.
+- Standalone Werror54/54 (7.30s), ASan/UBSan5/5 (6.25s) and both
+  actual 100k native modes with identical hashes/stock/movement/health.
+  Leak detection disabled in Cloud. SDL/Mesa renderer2/2 (11.42s),
+  verified 196-asset pack and actual client 9 timber/27.70s, 9 events/99
+  particles, 756 visible25 draw calls, 121 starts min567.263ms cap60;
+  inspected actual1280×800 frame, 93/1024000 differing RGB versus V228.
+  No intentional visual change or owner GPU/build/binary.
+  [Validation](docs/validation.md#v229-weighted-flow-construction-on-real-dense-sim).
 
 ### 27 декабря — V228: 100k MatchRuntime
 

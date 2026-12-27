@@ -658,3 +658,56 @@ assets verified, packed game delivered 9 timber in 27.70 simulated seconds,
 minimum568.530ms cap60, actual HUD/route/skin/harvest/fog PASS. Inspected
 1280×800 frame; 53/1024000 differing RGB pixels versus V226. No intentional
 visual change, owner GPU, Windows/macOS or whole-game FPS claim.
+
+## V229 weighted flow construction on real dense sim
+
+Temporary instrumentation on the actual 100k weighted MatchRuntime
+showed a logistics tick of 130.005ms (109.170ms route construction,
+14.204ms parent-tree preparation, 6.282ms access snapshot). First group
+route construction104.458ms, tree13.107ms. Separate phase sample of two
+million-cell builds: clearance25.480/18.844ms, initialization29.122/28.351ms,
+Dial queue63.764/61.507ms (4 buckets). Profiling code was removed.
+
+Integral row-major vertical rolling sums reuse the existing field heap
+scratch and count each blocked cell once in its clipped window; no new
+allocation. Cardinal parents are ordered by absolute neighbor index
+(north, west, east, south; absent directions on width-one grids), so a
+weighted equal-key tie compares its canonical direction directly instead
+of decoding and bounds-checking a known parent. Public graph digest
+742e7a34ff116945 (2,066,364 queries) unchanged. Independent footprint oracle
+checks every target on 13×17, 17×13, 3×21 and 21×3 maps, multiple physical
+radii including exact edge contact and the next representable float above,
+blocked-cell mutation and restore. Fractional raster unchanged.
+
+Isolated real 1024² weighted field (same dense pattern, radius .55, one
+core, three runs of seven goals); cold median60.008→54.421 row-only→52.117ms,
+warm54.441→49.988→47.208ms, tree14.020→14.002ms. All native parent/distance
+hashes and memory 17,825,888B/field identical. No FPS assertion.
+
+Full MatchRuntime, seven strictly serial alternating pairs per map, same
+fixture/participants/commands as V228. Medians in milliseconds:
+
+| Full tick | Simple 512² before → after | Weighted 1024² before → after |
+| --- | ---: | ---: |
+| Idle p50 | 4.097 → 3.948 | 5.137 → 5.250 |
+| Fog-stable p50 | 2.382 → 2.375 | 3.252 → 3.377 |
+| First active | 76.874 → 95.233 | 259.576 → 269.056 |
+| Active p50 | 38.191 → 34.392 | 59.532 → 55.187 |
+| Active p95 | 51.158 → 50.452 | 159.426 → 161.823 |
+| Group issue | 132.078 → 132.234 | 217.957 → 189.800 |
+
+Identical fog/movement hashes, moved counts, stock (0+3+0=3), health81 and
+tracked memory. Simple map does not exercise the changed weighted or
+positive integral dilation branch, showing timing variation on this host.
+Isolated field build and actual dense group-issue median improved; full
+first tick and dense p95 did not. No claim of stable dense 20Hz or general
+whole-game performance. Weighted DDA and congestion need further profiling.
+Standalone CPU Werror54/54 (7.30s), ASan/UBSan5/5 (6.25s) plus both actual
+100k modes with exact state; leak detector disabled on Cloud.
+
+Actual SDL/Mesa GL renderer2/2 (11.42s); 196 packed assets verified,
+packed game9 timber/27.70 simulated seconds, 9 events/99 particles, 756
+visible mesh instances/25 draw calls; 121 starts min567.263ms cap60.
+Inspected actual1280×800 RGB frame, 93/1024000 differing pixels versus
+V228; no intentional art change. No owner GPU, native Windows/macOS or
+LSan claim.
