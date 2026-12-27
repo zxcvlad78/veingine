@@ -368,6 +368,39 @@ static void interaction() {
     ui_tree_destroy(t);
     ecs_destroy(w);
 }
+static void keyboard_activation(){
+    auto *w=ecs_create({16,64,16});UiComponents ids{};
+    check(w&&ui_register_components(w,&ids)==ECS_OK,"keyboard activation registry");
+    auto *t=ui_tree_create({16,8,20});check(t,"keyboard activation tree");
+    const auto bytes=ui_tree_stats(t).allocated_bytes;
+    auto absolute=[](float x){Node n{};n.position_type=PositionType::Absolute;n.left=px(x);n.top=px(0);n.width=px(20);n.height=px(20);return n;};
+    const auto raw=spawn(w,ids,absolute(0),{{},0}),first=spawn(w,ids,absolute(20),{{},1}),disabled=spawn(w,ids,absolute(40),{{},2}),second=spawn(w,ids,absolute(60),{{},3});
+    const FocusTarget keys{true,true},custom{};const Interaction interaction{};const Disabled off{};
+    const EcsEntity controls[]{raw,first,disabled,second};
+    for(auto e:controls)check(ecs_add(w,e,ids.interaction,&interaction)==ECS_OK&&ecs_add(w,e,ids.focus,e==raw?&custom:&keys)==ECS_OK,"focusable activation fixture");
+    check(ecs_add(w,disabled,ids.disabled,&off)==ECS_OK,"disabled activation control");
+    auto layout=[&](){return ui_tree_layout(t,w,ids,{0,0,100,100});};
+    auto state=[&](EcsEntity e){return *static_cast<const Interaction *>(ecs_get_const(w,e,ids.interaction));};
+    UiTreeRoute route{};auto input=[&](UiInput in){return ui_tree_interact(t,in,&route);};
+    auto key=[&](uint32_t keys){UiInput in{};in.mouse={90,90};in.keys_pressed=keys;return input(in);};
+    check(layout()==TREE_OK&&key(UI_TAB)==TREE_OK&&route.focused==raw,"raw target focus");
+    check(key(UI_ENTER)==TREE_OK&&route.keyboard_target==raw&&route.keyboard_consumed&&!state(raw).clicked,"raw Enter compatibility");
+    check(key(UI_TAB|UI_ENTER)==TREE_OK&&route.focused==first&&!state(first).clicked&&!route.keyboard_target.generation,"Tab cannot also activate");
+    check(key(UI_ENTER|UI_SPACE)==TREE_OK&&route.keyboard_consumed&&!route.keyboard_target.generation&&state(first).clicked&&
+          !state(first).pressed&&!state(first).released&&!state(first).held&&!route.pointer_consumed,"one semantic keyboard click, no synthetic pointer");
+    check(key(0)==TREE_OK&&!state(first).clicked,"one event only");
+    check(key(UI_TAB)==TREE_OK&&route.focused==second&&!state(disabled).clicked,"Tab skips disabled control");
+    check(key(UI_SPACE)==TREE_OK&&state(second).clicked&&!state(first).clicked,"Space activates focused control only");
+    check(key(UI_TAB|UI_SHIFT)==TREE_OK&&route.focused==first,"reverse focus");
+    check(input({{65,10},0,true,true,false,UI_ENTER,nullptr,0})==TREE_OK&&route.focused==second&&state(second).pressed&&!state(second).clicked,"pointer owns mixed keyboard event");
+    check(input({{90,90},0,false,false,true,UI_SPACE,nullptr,0})==TREE_OK&&!state(second).clicked,"release outside cannot activate even with Space");
+    check(input({{25,10},0,true,true,false,0,nullptr,0})==TREE_OK&&input({{25,10},0,false,false,true,UI_ENTER,nullptr,0})==TREE_OK&&state(first).clicked,"one real pointer activation with simultaneous key");
+    check(ui_tree_stats(t).allocated_bytes==bytes,"no retained tree memory change");
+    const auto orphan=spawn(w,ids,absolute(80));check(ecs_add(w,orphan,ids.focus,&keys)==ECS_OK&&layout()==TREE_INVALID,"activation without interaction rejected");
+    check(ecs_add(w,orphan,ids.interaction,&interaction)==ECS_OK&&layout()==TREE_OK,"repair orphan activation policy");
+    Slider slider{};check(ecs_add(w,orphan,ids.slider,&slider)==ECS_OK&&layout()==TREE_INVALID,"typed slider cannot have a second reducer");
+    ui_tree_destroy(t);ecs_destroy(w);puts("ECS UI keyboard activation: raw routing, focus, typed conflict, one event and pointer priority PASS");
+}
 static void popup_interaction(){
     auto *w=ecs_create({32,64,16});UiComponents ids{};
     check(w&&ui_register_components(w,&ids)==ECS_OK,"popup registry");
@@ -391,6 +424,7 @@ static void popup_interaction(){
           ecs_add(w,parent,ids.background,&green)==ECS_OK&&ecs_add(w,nested,ids.background,&blue)==ECS_OK,"actual popup ECS components");
     const EcsEntity controls[]{base,first,second,child,nonmodal_child};
     for(auto e:controls)check(ecs_add(w,e,ids.interaction,&interaction)==ECS_OK&&ecs_add(w,e,ids.focus,&focus)==ECS_OK,"focusable controls");
+    const FocusTarget keyboard_button{true,true};check(ecs_set(w,second,ids.focus,&keyboard_button)==ECS_OK,"modal keyboard activation policy");
     auto layout=[&](){return ui_tree_layout(t,w,ids,{0,0,100,100});};
     auto state=[&](EcsEntity e){return *static_cast<const Interaction *>(ecs_get_const(w,e,ids.interaction));};
     auto open=[&](EcsEntity e){return static_cast<const Popup *>(ecs_get_const(w,e,ids.popup))->open;};
@@ -403,6 +437,7 @@ static void popup_interaction(){
     check(input({{30,30},0,true,true,false,0,nullptr,0})==TREE_OK&&state(first).pressed&&!state(base).pressed&&route.focused==first,"frontmost modal pointer");
     check(input({{30,30},0,false,false,true,0,nullptr,0})==TREE_OK&&state(first).clicked&&!state(base).clicked,"modal click");
     check(input({{5,5},0,false,false,false,UI_TAB,nullptr,0})==TREE_OK&&route.focused==second&&!route.keyboard_target.generation&&route.keyboard_consumed,"Tab stays modal");
+    check(input({{5,5},0,false,false,false,UI_SPACE,nullptr,0})==TREE_OK&&state(second).clicked&&!state(base).clicked&&!route.keyboard_target.generation,"modal keyboard activation does not reach background");
     check(input({{5,5},0,false,false,false,UI_TAB|UI_SHIFT,nullptr,0})==TREE_OK&&route.focused==first,"reverse Tab");
     check(input({{5,5},0,false,false,false,UI_ENTER,"z",1})==TREE_OK&&route.keyboard_target==first&&route.keyboard_consumed,"single keyboard and text recipient");
     check(ui_tree_focus(t,second)==TREE_OK&&ui_tree_focus(t,base)==TREE_INVALID&&ui_tree_popup_open(t,nested)==TREE_OK&&layout()==TREE_OK&&route.closed_popup.generation==0&&ui_tree_focused(t)==child,"nested modal restores own focus");
@@ -721,7 +756,7 @@ int main(int argc, char **argv) {
     layout_tests();
     grid_and_invalid_mapping();
     interaction();
-    popup_interaction();
+    popup_interaction();keyboard_activation();
     retained_slider();
     retained_label_overflow();
     retained_text_field();retained_clipboard();

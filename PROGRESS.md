@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V219 — изоляция alpha-pass состояния (27.12.2026). Ранее записанные
+Текущий проверенный срез: V220 — клавиатурное управление ECS-кнопками (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -29,6 +29,37 @@
   V216 revalidated 99/99 CPU (21.87s) and 99/99 ASan/UBSan (32.31s)
   with explicitly non-profiling official Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V220: клавиатурное управление ECS-кнопками
+
+- Реальный baseline Veinbash `veinbash_menu_exit_smoke` с новым SDL regression
+  воспроизвёл отсутствие FocusTarget у кнопок: pointer down не устанавливал
+  focus, а Tab/Enter не могли активировать меню. Before 0/1; actual error
+  `pointer did not establish Quit focus`.
+- `FocusTarget.activate_on_keys` opt-in (default false keeps raw route).
+  Enter/Space create one existing semantic `Interaction.clicked`, no fake
+  pressed/released/held or extra command channel. Requires Interaction;
+  typed controls/radio groups cannot opt into a second reducer. Disabled,
+  modal, stale and Tab handling unchanged; pointer gesture wins over mixed
+  keyboard event. No new ECS type/registry ID or retained Record memory;
+  sparse FocusTarget gains one bool (source rebuild needed for C++ clients).
+- All authored menu buttons opt in; keyboard highlight reuses pinned authored
+  theme accent and ordinary image hover/held tint, no new color constants.
+  Real SDL initial Tab, click outside, Shift+Tab, Tab, Space and repeat
+  suppression, actual menu exit after resize. Real before1280×800 and
+  focused960×640 captures inspected (gold Exit); explicit diagnostic
+  `--menu-keyboard-capture`, restricted to exit smoke, parser negative tests.
+- Release Werror30/30 (43.40s): UI core/GL, popup/virtual list/drag, Viewer,
+  editor regressions, actual menu start/exit/settings/seed, connect/refusal,
+  saves, inventory and console. Final option parser regression1/1 (0.01s).
+  Actual core keyboard raw/activation, modal trap, typed conflict, one event,
+  pointer priority; no extra retained tree allocation. ASan/UBSan11/11
+  (2.97s), including actual menu Exit and Settings; final paced capture
+  single-case checked both Release and ASan/UBSan, exact 960×640 RGB
+  (0 pixels differ). Extra capture obeys existing config frame cap. Cloud
+  SDL/Mesa only, no owner GPU/full267 claim or LSan claim. Stable owner
+  binary untouched. Generic offscreen scroll-to-focus and
+  accessibility/shaping remain open.
 
 ### 27 декабря — V219: единый scoped alpha-pass
 

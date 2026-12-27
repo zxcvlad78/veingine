@@ -90,6 +90,8 @@ bool validate(UiTree *t, Record &r) {
         unsigned(r.checkbox != nullptr) + unsigned(r.radio != nullptr) + unsigned(r.combo != nullptr);
     if (controls > 1 || (r.radio_group && controls) || ((r.drag_source || r.drop_target) && (controls || r.radio_group)))
         return false;
+    if (r.focus && r.focus->activate_on_keys && (!r.interaction || controls || r.radio_group))
+        return false;
     if (r.checkbox || r.radio || r.combo) {
         if (!r.interaction || !r.focus)
             return false;

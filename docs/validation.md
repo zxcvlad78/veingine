@@ -445,3 +445,19 @@ Real default game 9 timber/27.70 simulated seconds, 9 extraction events
 and 99 particles, 121 starts/minimum 531.735 ms with cap60; final screenshot
 differs at 65 of 1,024,000 RGB pixels from V218 and was visually inspected.
 No actual owner GPU or LSan claim.
+
+## V220 keyboard activation
+
+Actual Veinbash SDL menu-exit baseline reproduced absent button focus.
+The revised menu responds to initial Tab, pointer outside release without
+activation, Shift+Tab, Tab and Space, suppresses repeated activation, and
+executes the same ECS action. The 960×640 focused actual framebuffer was
+inspected; Exit has the authored accent, prior unfocused capture 1280×800.
+Core regression covers legacy raw routing, opt-in semantic click with no
+pointer press/release, mixed Tab/activation and pointer priority, disabled
+control, modal trap and invalid second typed reducer. Layout retains the
+same allocation count. Relevant Release Werror 30/30 (43.40s), final
+explicit diagnostic argument parser test 1/1 (0.01s). ASan/UBSan 11/11 (2.97s), including actual SDL menu Exit and Settings.
+Final paced keyboard capture passes both Release and sanitizer builds; the
+960×640 complete RGB frames match exactly. No owner GPU, full aggregate
+or leak-free claim.

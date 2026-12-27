@@ -72,8 +72,11 @@ struct VirtualRow {uint32_t item=UINT32_MAX;uint64_t revision{};ecs::EcsEntity o
 struct Interaction {
     bool hovered, held, pressed, released, clicked;
 };
-// Optional keyboard focus capability, independent of pointer Interaction.
-struct FocusTarget {bool enabled = true;};
+// Optional keyboard focus capability. Raw keys are routed to the focused
+// node unless a typed control handles them or activate_on_keys is authored.
+// The latter requires Interaction and makes Enter/Space produce one clicked
+// event without synthesizing pointer press/release. Default is raw routing.
+struct FocusTarget {bool enabled = true;bool activate_on_keys{};};
 // Optional authored state of one control (not an inherited subtree flag).
 // A disabled pickable control still blocks pointer input behind it; no
 // Interaction events or keyboard focus. Changes take effect on next layout.

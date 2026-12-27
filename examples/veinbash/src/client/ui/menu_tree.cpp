@@ -32,7 +32,8 @@ bool menu_tree_art(MenuTree &m,Client &c,ecs::EcsEntity e,HudFrame frame){
 }
 bool menu_tree_create(MenuTree &m,Client &c,uint32_t capacity){
     status(c,"Create retained menu ECS");
-    if(m.world||m.tree||!capacity)return false;
+    if(m.world||m.tree||!capacity||!c.config)return false;
+    m.palette=&c.config->colors;
     const auto flags=SDL_GetWindowFlags(c.window.handle);
     m.window_focused=(flags&SDL_WINDOW_INPUT_FOCUS)!=0;
     m.pointer_inside=(flags&SDL_WINDOW_MOUSE_FOCUS)!=0;
@@ -69,7 +70,7 @@ bool menu_tree_button(MenuTree &m,Client &c,ui::Node n,ecs::EcsEntity parent,int
     ecs::EcsEntity e{};
     if(!menu_tree_node(m,n,parent,order,&e)||!menu_tree_art(m,c,e,HUD_SLOT)||
        !menu_tree_label(m,c,e,label,size,color(c.config->colors.ui_text))||
-       !add(m,e,m.ids.interaction,ui::Interaction{})||!add(m,e,m.intent,action))return false;
+       !add(m,e,m.ids.interaction,ui::Interaction{})||!add(m,e,m.ids.focus,ui::FocusTarget{true,true})||!add(m,e,m.intent,action))return false;
     if(out)*out=e;
     return true;
 }
@@ -131,6 +132,7 @@ namespace {
 MenuIntent pointer(MenuTree &m,const ui::UiInput &in){
     if(!m.presented)return {};
     if(ui::ui_tree_interact(m.tree,in)!=ui::TREE_OK)return {MenuAction::error};
+    const auto focused=ui::ui_tree_focused(m.tree);
     ecs::EcsQuery q{};
     if(ecs::ecs_query_begin(m.world,{&m.intent,1},{},&q)!=ecs::ECS_OK)return {MenuAction::error};
     ecs::EcsBatch b{};ecs::EcsStatus result;MenuIntent selected{};
@@ -143,7 +145,12 @@ MenuIntent pointer(MenuTree &m,const ui::UiInput &in){
         const auto *text=static_cast<const ui::TextField *>(ecs::ecs_get_const(m.world,e,m.ids.text_field));
         const auto *checkbox=static_cast<const ui::Checkbox *>(ecs::ecs_get_const(m.world,e,m.ids.checkbox));
         if(!state||(!im&&!slider&&!text&&!checkbox)||!intent)return {MenuAction::error};
-        if(im){const float tone=state->held?.68f:state->hovered?1.f:.82f;im->tint={tone,tone,tone,1};}
+        if(im){
+            const bool focus=e==focused;
+            const float tone=state->held?.68f:(state->hovered||focus)?1.f:.82f;im->tint={tone,tone,tone,1};
+            if(auto *label=static_cast<ui::TextColor *>(ecs::ecs_get(m.world,e,m.ids.text_color));label&&m.palette)
+                label->color=color(focus?m.palette->ui_accent:m.palette->ui_text);
+        }
         if(text?(text->changed||text->submitted):slider?slider->changed:checkbox?checkbox->changed:state->clicked){
             if(selected.action!=MenuAction::none)return {MenuAction::error};
             selected=*intent;

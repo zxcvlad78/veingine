@@ -188,3 +188,29 @@ wrapped. Popup open/close, wheel, capture, keys (except held Shift), pointer
 unavailability, resize, source clipping/occlusion and virtual-row identity
 changes reset pending/visible hints. Ordinary identical relayout preserves
 the delay. Active tooltip state is owned only by the retained tree.
+
+## Optional keyboard activation of ordinary ECS controls
+
+`FocusTarget{true,true}` opts a node with `Interaction` into semantic button
+activation. `FocusTarget{}` keeps the previous raw keyboard-target routing.
+When the visible enabled node has focus, Enter or Space emits its existing
+`Interaction.clicked` once for that interaction call. It does not create
+`pressed`, `held`, `released`, a mouse click or a second dispatch channel.
+The application consumes the same action it already uses for pointer
+activation; raw `keyboard_target` remains empty for an admitted activation.
+Tab/Shift+Tab retains focus navigation; an event that also navigates cannot
+activate. A simultaneous pointer gesture owns its event. Disabled controls,
+modal layers and stale layouts retain the existing checks. Typed reducers
+(slider, text field, checkbox, radio, combo) and radio-group containers
+cannot author this second activation policy. Missing Interaction rejects
+layout. Clients must supply edge events and choose their own key-repeat
+policy. The new bool is part of the sparse C++ component, requiring a
+source rebuild of clients; no new registered component type or retained
+record field is needed. No automatic scroll-to-focus or full accessibility
+claim.
+
+The Veinbash menu opts its ordinary authored buttons into this policy.
+Its focused button uses the existing theme accent and brightness (the
+asset-backed palette is borrowed from the pinned client config). Actual SDL
+keyboard navigation and activation are exercised in menu-exit smoke, with
+optional `--menu-keyboard-capture path.ppm` for the focused rendered frame.

@@ -49,6 +49,34 @@ MenuIntent click(MenuTree &m,MenuAction target,int32_t index,bool outside=false)
     if(outside)e.button.x=e.button.y=0;
     return menu_tree_event(m,e);
 }
+// Exercise keyboard focus and the same ECS action path as pointer buttons.
+MenuIntent keyboard_exit(MenuTree &m,Client &c,const char *focus_capture){
+    auto focused_action=[&](){
+        const auto e=ui::ui_tree_focused(m.tree);
+        const auto *intent=static_cast<const MenuIntent *>(ecs::ecs_get_const(m.world,e,m.intent));
+        return intent?intent->action:MenuAction::none;
+    };
+    if(focused_action()!=MenuAction::quit){fputs("Menu keyboard: pointer did not establish Quit focus\n",stderr);return {MenuAction::error};}
+    SDL_Event e{};e.type=SDL_EVENT_KEY_DOWN;e.key.scancode=SDL_SCANCODE_TAB;e.key.mod=SDL_KMOD_SHIFT;
+    if(menu_tree_event(m,e).action!=MenuAction::none||focused_action()!=MenuAction::settings)return {MenuAction::error};
+    e.key.mod=SDL_KMOD_NONE;
+    if(menu_tree_event(m,e).action!=MenuAction::none||focused_action()!=MenuAction::quit)return {MenuAction::error};
+    const auto focused=ui::ui_tree_focused(m.tree);
+    const auto *image=static_cast<const ui::ImageNode *>(ecs::ecs_get_const(m.world,focused,m.ids.image));
+    const auto *label=static_cast<const ui::TextColor *>(ecs::ecs_get_const(m.world,focused,m.ids.text_color));
+    const auto accent=color(c.config->colors.ui_accent);
+    if(!image||image->tint.r!=1.f||!label||label->color.r!=accent.r||label->color.g!=accent.g||label->color.b!=accent.b)return {MenuAction::error};
+    if(focus_capture){
+        pace_frame(c,SDL_GetWindowFlags(c.window.handle));
+        if(!menu_tree_render(m,c)||!capture(c,focus_capture))return {MenuAction::error};
+    }
+    e.key.scancode=SDL_SCANCODE_SPACE;e.key.repeat=true;
+    if(menu_tree_event(m,e).action!=MenuAction::none)return {MenuAction::error};
+    e.key.repeat=false;
+    const auto intent=menu_tree_event(m,e);
+    if(intent.action==MenuAction::quit)puts("Main menu keyboard: real SDL Shift+Tab, Tab, Space and repeat suppression PASS");
+    return intent;
+}
 MenuIntent field_text(MenuTree &m,MenuAction action,const char *text){
     if(click(m,action,0).action!=MenuAction::none)return {MenuAction::error};
     SDL_Event e{};e.type=SDL_EVENT_KEY_DOWN;e.key.scancode=SDL_SCANCODE_A;e.key.mod=SDL_KMOD_CTRL;
@@ -273,8 +301,14 @@ MenuResult main_menu(Client &c,RunOptions &o,SessionLaunchPaths &launch){
                     continue;
                 }else if(!in_session){
                     const auto action=(o.menu_smoke==MenuSmoke::start||o.menu_smoke==MenuSmoke::session||o.menu_smoke==MenuSmoke::seed)?MenuAction::session:MenuAction::quit;
+                    if(action==MenuAction::quit){
+                        SDL_Event tab{};tab.type=SDL_EVENT_KEY_DOWN;tab.key.scancode=SDL_SCANCODE_TAB;
+                        if(menu_tree_event(active,tab).action!=MenuAction::none){result=MenuResult::error;break;}
+                        const auto *focused=static_cast<const MenuIntent *>(ecs::ecs_get_const(active.world,ui::ui_tree_focused(active.tree),active.intent));
+                        if(!focused||focused->action!=MenuAction::session){result=MenuResult::error;break;}
+                    }
                     if(click(active,action,0,true).action!=MenuAction::none){result=MenuResult::error;break;}
-                    intent=click(active,action,0);
+                    intent=action==MenuAction::quit?keyboard_exit(active,c,o.menu_keyboard_capture):click(active,action,0);
                     if(intent.action!=action){result=MenuResult::error;break;}
                     puts("Main menu: no match/audio, ECS input, resize, outside release PASS");
                 }else{

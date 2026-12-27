@@ -36,6 +36,14 @@ int main(){
           !c::parse_options(1,nullptr,&o),"invalid flags rejected before window creation");
     const char *menu_start[]{"veinbash","--menu-smoke-start"};
     const char *menu_exit[]{"veinbash","--menu-smoke-exit"};
+    const char *keyboard_capture[]{"veinbash","--menu-smoke-exit","--menu-keyboard-capture","focus.ppm"};
+    const char *keyboard_orphan[]{"veinbash","--menu-keyboard-capture","focus.ppm"};
+    const char *keyboard_wrong[]{"veinbash","--menu-smoke-start","--menu-keyboard-capture","focus.ppm"};
+    const char *keyboard_empty[]{"veinbash","--menu-smoke-exit","--menu-keyboard-capture",""};
+    const char *keyboard_duplicate[]{"veinbash","--menu-smoke-exit","--menu-keyboard-capture","a","--menu-keyboard-capture","b"};
+    check(parse(o,keyboard_capture)&&!strcmp(o.menu_keyboard_capture,"focus.ppm")&&
+          !parse(o,keyboard_orphan)&&!parse(o,keyboard_wrong)&&!parse(o,keyboard_empty)&&!parse(o,keyboard_duplicate)&&
+          !strcmp(o.menu_keyboard_capture,"focus.ppm"),"keyboard capture tied to exact diagnostic and transactional parse");
     const char *menu_settings[]{"veinbash","--menu-smoke-settings","--settings-path","prefs.vbs"};
     const char *menu_settings_missing[]{"veinbash","--menu-smoke-settings"};
     check(parse(o,menu_settings)&&o.menu_smoke==c::MenuSmoke::settings&&!strcmp(o.settings_path,"prefs.vbs")&&!parse(o,menu_settings_missing),"settings smoke uses explicit isolated profile");

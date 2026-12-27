@@ -10,6 +10,7 @@ struct MenuTree {
     ui::UiComponents ids{};
     ecs::EcsComponent intent{};
     ecs::EcsEntity root{};
+    const ClientPalette *palette{}; // borrowed from the pinned client config
     ui::UiInput input{};
     int width{},height{},pixel_width{},pixel_height{};
     bool presented{},layout_dirty{},window_focused{},pointer_inside{};

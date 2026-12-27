@@ -31,7 +31,8 @@ UiTreeStats ui_tree_stats(const UiTree *);
 TreeStatus ui_tree_layout(UiTree *, ecs::EcsWorld *, const UiComponents &, ui::UiRect viewport);
 // One authoritative retained input result. Applications must not forward a
 // consumed pointer/wheel/keyboard to other controls or gameplay. keyboard_target
-// is the sole consumer of raw text/keys (zero when handled by popup/Tab/Slider/TextField/Checkbox/RadioButton).
+// is the sole consumer of raw text/keys (zero when handled by popup/Tab/Slider/TextField/Checkbox/RadioButton
+// or an opted-in FocusTarget activation).
 struct UiDragEndpoint {ecs::EcsEntity entity{};DragToken token{};};
 struct UiDragView {UiDragEndpoint source{},target{};UiPoint pointer{};bool dragging{};};
 struct UiDragDrop {UiDragEndpoint source{},target{};};

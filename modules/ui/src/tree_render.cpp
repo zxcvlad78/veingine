@@ -320,6 +320,11 @@ TreeStatus ui_tree_interact(UiTree *t,const UiInput &input,UiTreeRoute *route){
                 }
             }
             result.focused=t->focused;
+        }else if(n!=none&&t->records[n].focus->activate_on_keys&&(input.keys_pressed&(UI_ENTER|UI_SPACE))){
+            // An activation is a semantic click, not a synthetic mouse event.
+            // A simultaneous pointer gesture keeps ownership of this event.
+            if(!input.left_down&&!input.left_pressed&&!input.left_released&&!t->active.generation)
+                t->records[n].interaction->clicked=true;
         }else result.keyboard_target=t->focused;
     }
     if(route)*route=result;
