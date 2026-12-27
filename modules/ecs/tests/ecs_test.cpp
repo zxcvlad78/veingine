@@ -1,4 +1,5 @@
 #include "veingine/ecs/component.hpp"
+#include "veingine/ecs/sparse_view.hpp"
 #include "veingine/ecs/access.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/query.hpp"
@@ -686,7 +687,57 @@ static void read_phase(){
     ecs_destroy(w);
 }
 
+static void sparse_read_view(){
+    constexpr uint32_t count=2050;
+    auto *w=ecs_create({count,8,8});check(w,"sparse view world");
+    const auto dense=component(w,sizeof(uint32_t),alignof(uint32_t),ECS_ARCHETYPE);
+    const auto sparse=component(w,sizeof(uint32_t),alignof(uint32_t),ECS_SPARSE);
+    const auto tag=component(w,0,1,ECS_SPARSE);
+    auto *entities=static_cast<EcsEntity *>(malloc(size_t(count)*sizeof(EcsEntity)));
+    check(entities&&ecs_spawn_many(w,{},count,entities)==ECS_OK,"sparse view rows across pages");
+    EcsSparseReadView view{};
+    check(ecs_sparse_read_begin(w,sparse,&view)&&!view.count&&!ecs_sparse_read_at(view,entities[0]),"empty sparse borrow");
+    const uint32_t value=41,changed=87;
+    const uint32_t indices[]{0,1024,2049};
+    for(auto i:indices)check(ecs_add(w,entities[i],sparse,&value)==ECS_OK,"real sparse members");
+    const auto bytes=ecs_stats(w).allocated_bytes;
+    check(ecs_sparse_read_begin(w,sparse,&view)&&view.count==3&&view.stride==sizeof(uint32_t)&&
+          ecs_stats(w).allocated_bytes==bytes,"borrow index/payload without allocation");
+    for(uint32_t i=0;i<count;++i){
+        const auto *borrowed=ecs_sparse_read_at(view,entities[i]);
+        check(borrowed==ecs_get_const(w,entities[i],sparse),"view parity on three index pages");
+    }
+    check(!ecs_sparse_read_at(view,{UINT32_MAX,1})&&!ecs_sparse_read_at(view,{entities[0].index,0}),"invalid handles");
+    check(ecs_set(w,entities[1024],sparse,&changed)==ECS_OK&&
+          *static_cast<const uint32_t *>(ecs_sparse_read_at(view,entities[1024]))==changed,"same view observes live value");
+    check(!ecs_sparse_read_begin(w,dense,&view)&&!view.count&&!ecs_sparse_read_at(view,entities[0]),"wrong storage clears view");
+    check(!ecs_sparse_read_begin(w,UINT32_MAX,&view)&&!ecs_sparse_read_begin(w,sparse,nullptr),"invalid view input");
+#ifdef VEINGINE_ECS_CHECK_ACCESS
+    const EcsAccess missing[]{{dense,EcsAccessMode::Read}};
+    EcsAccessScope scope{};
+    check(ecs_lock_structure(w)&&ecs_access_begin(&scope,w,missing,1),"checked sparse view scope");
+    check(!ecs_sparse_read_begin(w,sparse,&view)&&!ecs_access_end(&scope),"undeclared sparse view read rejected");
+    ecs_unlock_structure(w);
+    const EcsAccess declared[]{{sparse,EcsAccessMode::Read}};
+    check(ecs_lock_structure(w)&&ecs_access_begin(&scope,w,declared,1),"declared sparse view read");
+    check(ecs_sparse_read_begin(w,sparse,&view)&&ecs_sparse_read_at(view,entities[0])&&ecs_access_end(&scope),"declared read access");
+    ecs_unlock_structure(w);
+#endif
+    const auto stale=entities[1024];EcsEntity reused{};
+    check(ecs_despawn(w,stale)==ECS_OK&&ecs_spawn(w,{},&reused)==ECS_OK&&
+          reused.index==stale.index&&reused.generation!=stale.generation&&
+          ecs_add(w,reused,sparse,&changed)==ECS_OK&&ecs_sparse_read_begin(w,sparse,&view)&&
+          !ecs_sparse_read_at(view,stale)&&*static_cast<const uint32_t *>(ecs_sparse_read_at(view,reused))==changed,
+          "refreshed sparse view rejects recycled generation");
+    check(ecs_add(w,entities[0],tag,nullptr)==ECS_OK&&ecs_sparse_read_begin(w,tag,&view)&&view.count==1&&
+          !ecs_sparse_read_at(view,entities[0]),"zero-sized sparse tag has no payload");
+    check(ecs_remove(w,entities[0],sparse)==ECS_OK&&ecs_remove(w,reused,sparse)==ECS_OK&&
+          ecs_remove(w,entities[2049],sparse)==ECS_OK&&ecs_sparse_read_begin(w,sparse,&view)&&!view.count&&
+          !ecs_sparse_read_at(view,entities[0]),"refreshed emptied sparse pool");
+    free(entities);ecs_destroy(w);
+}
 int main(int argc, char **argv) {
+    sparse_read_view();
     if (argc == 2 && !strcmp(argv[1], "--benchmark")) {
         benchmark();
         return 0;

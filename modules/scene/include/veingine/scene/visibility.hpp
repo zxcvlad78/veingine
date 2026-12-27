@@ -1,6 +1,7 @@
 #pragma once
 #include "veingine/scene/transform.hpp"
 #include "veingine/ecs/query.hpp"
+#include "veingine/ecs/sparse_view.hpp"
 namespace veingine::scene {
 struct Visibility {
     bool visible = true;
@@ -10,12 +11,14 @@ struct Visibility {
 bool scene_visible(const ecs::EcsWorld *, ecs::EcsEntity, const SceneComponents &);
 // Borrow the actual validated dense Parent column for one immutable archetype
 // batch. Same lifetime as ecs_batch_column_const: no structural mutation or
-// world destruction during use; fields read-only to callers. No state cache.
+// world destruction during use; fields read-only to callers. Sparse payload
+// and index are borrowed in the same declared access scope as Parent.
 struct VisibilityBatch {
     const ecs::EcsWorld *world;
     const ecs::EcsEntity *entities;
     const Parent *parents;
-    ecs::EcsComponent visibility, parent;
+    ecs::EcsSparseReadView visibility;
+    ecs::EcsComponent visibility_component, parent;
     uint32_t count;
 };
 bool scene_visibility_batch(const ecs::EcsBatch &,const SceneComponents &,VisibilityBatch *);

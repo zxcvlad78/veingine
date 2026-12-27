@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V207 — finite XY plane projection (27.12.2026). Ранее записанные
+Текущий проверенный срез: V208 — borrowed sparse ECS read view (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -26,6 +26,47 @@
 - Последний verified build: 97/97 CPU, 97/97 ASan/UBSan с actual .NET;
   16/16 Veinbash transport tests (TCP/TLS, 8/16/32 seats),
   3/3 реальный SDL/Mesa GL. Видеокарта владельца и текущий бинарник не затронуты.
+
+### 27 декабря — V208: borrowed sparse ECS read view and scene visibility
+
+- Реальный hot path: scene visibility repeated checked sparse requests for
+  every entity and ancestor. Two experiments that only skipped the empty
+  optional pool regressed nonempty traversal; both discarded. Instead a
+  generic `EcsSparseReadView` borrows the actual sparse pages, dense entity
+  identities and payload, with one checked acquisition per structural phase.
+  One index helper shared with the ECS pool; bounds, exact generation,
+  tag and empty pool handled. Existing payload writes remain visible; no
+  allocation or copied per-entity state. Borrow invalid across structural /
+  capacity mutation, scope exit and world destruction (like dense columns).
+- Scene batch borrows both Parent and Visibility under declared Read access,
+  requires the same world version, preserves direct query results, stale
+  handles/cycles/parent traversal. Tests cover 2050 rows across three sparse
+  pages, empty/tag/wrong kind, stale/reused generation, access scope, payload
+  mutation and no allocation; scene parity and invalidation tested.
+- Actual 100001 rows, five paired pinned single-core processes, four warmups
+  and 48 measurements per mode. Median p50/p95 milliseconds, baseline→V208:
+  roots empty .489/.631→.247/.315; roots1% hidden .497/.633→.322/.440;
+  parented empty 1.630/1.876→1.163/1.476; parented1% hidden
+  1.637/1.929→1.419/1.597. Exact visible counts 100001/99001 and unchanged ECS
+  bytes 13201736/13611740. Isolated p50 -49.5/-35.2/-28.7/-13.3%.
+- Actual 100k visible software GL render (five paired two-core processes,
+  ten warmups/15 frames). Median submit p50/p95 ms: 2D 39.024/44.026→
+  38.217/40.726; 3D 65.599/71.787→64.915/71.355; shadow
+  53.699/64.834→52.849/58.522. Complete p50/p95 2D 43.341/48.767→
+  42.315/44.767, 3D 66.631/72.726→66.141/72.825, shadow
+  56.725/67.674→55.646/62.515. Only small end-to-end improvements,
+  variable tails; no 60Hz or general gameplay FPS claim. Same scratch,
+  draw counts, visibility and texture/mesh lookups.
+- Debug Werror 97/97 (17.75s), ASan/UBSan 97/97 (23.61s), actual Jolt /
+  Bullet / Box2D / .NET, actual local network/TLS 16/16 (46.61s). SDL/Mesa
+  2D/3D raster 24/24 (6.32s), eight exact baseline color/depth captures.
+  Actual SDL/Mesa GL3/3 (0.24s), 11 skin RGBA images identical, menu
+  17/614400 and game 67/1024000 differing RGB pixels versus V207.
+  Actual harvest9 timber/27.70 simulated seconds, cargo/skinning/fog,
+  particles/audio timing pass; 121 starts min456.734ms software GL,
+  cap60 retained. Dedicated60 ticks2405 dropped0.
+  No owner GPU or stable binary replacement. See [ECS](docs/ecs.md)
+  and [scene](docs/scene.md) for view and lifetime contract.
 
 ### 27 декабря — V207: finite XY plane projection in 2D extraction
 

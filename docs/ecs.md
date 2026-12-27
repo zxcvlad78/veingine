@@ -134,6 +134,17 @@ must remain live. A query allocates no heap memory:
   returns its contiguous dense sparse pool, including tag entity lists.
   Only that component's data column is directly available from the batch;
   use entity handles to look up other storage.
+- For repeated reads of one optional sparse component against arbitrary
+  entity handles, `ecs_sparse_read_begin` acquires an `EcsSparseReadView`
+  (header `veingine/ecs/sparse_view.hpp`), then `ecs_sparse_read_at`
+  reads the borrowed index and values with exact generational membership.
+  Empty pools short-circuit; zero-sized tags have no payload. The read
+  declaration is checked at acquisition, with no mutable pointer or
+  allocation. The borrow is valid only within the acquiring access scope
+  and before structural/capacity mutation or world destruction, like raw
+  dense columns. Do not retain across a mutation; acquire again. Existing
+  permitted value changes are observed through the view. Invalid storage
+  or undeclared access rejects acquisition and clears the output.
 - Mixed required sparse queries iterate the smallest required sparse pool
   and test remaining components; the current table match is cached and the
   driver itself is not looked up again. Matching entities are singleton table

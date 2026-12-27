@@ -3,6 +3,7 @@
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/query.hpp"
+#include "veingine/ecs/sparse_view.hpp"
 #include "veingine/ecs/world.hpp"
 #include <stdlib.h>
 #include <string.h>
@@ -13,6 +14,12 @@ namespace veingine::ecs {
 inline constexpr uint32_t none = UINT32_MAX;
 // 4 KiB sparse index pages; only touched pages are committed.
 inline constexpr uint32_t page_rows = 4096 / sizeof(uint32_t);
+inline constexpr uint32_t page_shift = []{
+    uint32_t shift=0;
+    for(uint32_t n=page_rows;n>1;n>>=1)++shift;
+    return shift;
+}();
+static_assert((uint32_t(1)<<page_shift)==page_rows);
 
 struct Location {
     uint32_t generation, table, row; // row doubles as free-list next when table == none.
@@ -181,10 +188,7 @@ inline bool valid_types(const EcsWorld *w, EcsTypes types) {
 }
 inline size_t page_count(const EcsWorld *w) { return (size_t(w->config.max_entities) - 1) / page_rows + 1; }
 inline uint32_t sparse_index(const Pool &p, uint32_t id) {
-    if (!p.pages)
-        return 0;
-    const auto *page = p.pages[id / page_rows];
-    return page ? page[id % page_rows] : 0;
+    return detail::sparse_index_at(p.pages,id,page_shift,page_rows-1);
 }
 inline uint32_t &index_ref(Pool &p, uint32_t id) { return p.pages[id / page_rows][id % page_rows]; }
 inline bool mutable_world(const EcsWorld *w) { return allowed_world(w)&&!w->structure_locked&&w->version!=UINT64_MAX; }

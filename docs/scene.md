@@ -84,9 +84,14 @@ taskset -c 1 build/modules/scene/veingine_scene_test --benchmark
 
 ## ECS 2D submission benchmark
 
-The 2D renderer borrows the dense scene Parent column per archetype batch
-through the same visibility API as 3D, retaining ancestor visibility and
-fail-closed fallback for malformed composition. The last exact AssetHandle
+The 2D renderer borrows the dense scene Parent column and a read-only
+sparse Visibility view per archetype batch through the same visibility API
+as 3D and directional shadow extraction. The view directly resolves exact
+generational membership, short-circuits empty pools, and retains the
+existing ancestor life/cycle checks and fail-closed malformed-composition
+fallback. No additional per-node state or allocation. Visibility payload
+changes to existing components remain visible within the structural borrow;
+acquisition requires declared read access. See [ECS query borrowing](ecs.md). The last exact AssetHandle
 (owner, slot, generation) is resolved at most once while consecutive sprites
 use it. Both ready and unavailable results can be reused during that one
 exclusive draw; the cache is discarded at frame end, not a second asset

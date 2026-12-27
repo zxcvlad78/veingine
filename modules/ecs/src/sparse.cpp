@@ -2,6 +2,19 @@
 
 namespace veingine::ecs {
 
+bool ecs_sparse_read_begin(const EcsWorld *w,EcsComponent type,EcsSparseReadView *out){
+    if(!out)return false;
+    *out={};
+    if(!w||!allowed(w,type,EcsAccessMode::Read)||type>=w->component_count||
+       w->components[type].desc.storage!=ECS_SPARSE)return false;
+    const auto &c=w->components[type];
+    const auto &p=c.sparse;
+    *out={p.pages,p.dense.entities,static_cast<const unsigned char *>(p.values),c.stride,w->version,
+          w->config.max_entities,p.dense.count,page_shift,page_rows-1};
+    return true;
+}
+
+
 static EcsStatus resize_pool(Component &c, uint32_t capacity) {
     auto &p = c.sparse;
     if (capacity <= p.dense.capacity)

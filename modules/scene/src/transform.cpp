@@ -33,13 +33,14 @@ static bool visibility_ids(const ecs::EcsWorld *w,const SceneComponents &ids){
     return ecs::ecs_component_matches(w,ids.visibility,{sizeof(Visibility),alignof(Visibility),ecs::ECS_SPARSE})&&
            ecs::ecs_component_matches(w,ids.parent,{sizeof(Parent),alignof(Parent),ecs::ECS_ARCHETYPE});
 }
-static bool visibility_chain(const ecs::EcsWorld *w,ecs::EcsEntity e,ecs::EcsComponent visibility,ecs::EcsComponent parent_id){
+static bool visibility_chain(const ecs::EcsWorld *w,ecs::EcsEntity e,ecs::EcsComponent visibility,ecs::EcsComponent parent_id,const ecs::EcsSparseReadView *view=nullptr){
     // Inherit visibility along the actual ECS hierarchy. Brent cycle
     // detection fails closed for malformed hierarchies without scratch.
     auto checkpoint=e; uint64_t power=1, distance=0;
     for(;;){
         if(!ecs::ecs_alive(w,e))return false;
-        const auto *v=static_cast<const Visibility *>(ecs::ecs_get_const(w,e,visibility));
+        const auto *v=static_cast<const Visibility *>(view?ecs::ecs_sparse_read_at(*view,e):
+                                                         ecs::ecs_get_const(w,e,visibility));
         if(v&&!v->visible)return false;
         const auto *parent=static_cast<const Parent *>(ecs::ecs_get_const(w,e,parent_id));
         if(!parent||!parent->entity.generation)return true;
@@ -58,17 +59,20 @@ bool scene_visibility_batch(const ecs::EcsBatch &batch,const SceneComponents &id
     size_t stride{};
     const auto *parents=static_cast<const Parent *>(ecs::ecs_batch_column_const(&batch,ids.parent,&stride));
     if(!parents||stride!=sizeof(Parent))return false;
-    *out={batch.world,batch.entities,parents,ids.visibility,ids.parent,batch.count};
+    ecs::EcsSparseReadView visibility{};
+    if(!ecs::ecs_sparse_read_begin(batch.world,ids.visibility,&visibility)||visibility.version!=batch.version)
+        return false;
+    *out={batch.world,batch.entities,parents,visibility,ids.visibility,ids.parent,batch.count};
     return true;
 }
 bool scene_visible_at(const VisibilityBatch &batch,uint32_t row){
     if(!batch.world||!batch.entities||!batch.parents||row>=batch.count)return false;
     // The verified live row owns its Parent. Only ancestors need arbitrary
     // entity liveness/Parent lookup and cycle detection.
-    const auto *v=static_cast<const Visibility *>(ecs::ecs_get_const(batch.world,batch.entities[row],batch.visibility));
+    const auto *v=static_cast<const Visibility *>(ecs::ecs_sparse_read_at(batch.visibility,batch.entities[row]));
     if(v&&!v->visible)return false;
     const auto parent=batch.parents[row].entity;
-    return !parent.generation||visibility_chain(batch.world,parent,batch.visibility,batch.parent);
+    return !parent.generation||visibility_chain(batch.world,parent,batch.visibility_component,batch.parent,&batch.visibility);
 }
 static bool finite(Vec3 v) { return isfinite(v.x) && isfinite(v.y) && isfinite(v.z); }
 bool transform_matrix(const Transform &t, Matrix4 *out) {

@@ -241,11 +241,11 @@ static void batch_transactions() {
     hierarchy_destroy(h);
     ecs_destroy(w);
 }
-static void visibility_batch_parity(EcsWorld *w,const SceneComponents &ids){
+static void visibility_batch_parity(EcsWorld *w,const SceneComponents &ids,bool empty=true){
     EcsQuery q{};check(ecs_query_begin(w,{&ids.parent,1},{},&q)==ECS_OK,"visibility batch query");
     EcsBatch batch{};EcsStatus status{};uint32_t count=0;
     while((status=ecs_query_next(&q,&batch))==ECS_OK){
-        VisibilityBatch view{};check(scene_visibility_batch(batch,ids,&view),"borrow validated parent column");
+        VisibilityBatch view{};check(scene_visibility_batch(batch,ids,&view)&&(view.visibility.count==0)==empty,"borrow validated parent column and pool presence");
         for(uint32_t i=0;i<batch.count;++i){
             check(scene_visible_at(view,i)==scene_visible(w,batch.entities[i],ids),"borrowed visibility parity");++count;
         }
@@ -290,8 +290,25 @@ int main(int argc, char **argv) {
     check(ecs_add(w, e, ids.visibility, &hidden) == ECS_OK && !scene_visible(w, e, ids) && !scene_visible(w, child, ids) &&
               ecs_remove(w, e, ids.visibility) == ECS_OK && scene_visible(w, e, ids) && scene_visible(w, child, ids),
           "visibility toggles");
-    check(ecs_add(w,e,ids.visibility,&hidden)==ECS_OK,"hidden batch");visibility_batch_parity(w,ids);
+    check(ecs_add(w,e,ids.visibility,&hidden)==ECS_OK,"hidden batch");visibility_batch_parity(w,ids,false);
     check(ecs_remove(w,e,ids.visibility)==ECS_OK,"restore visibility");
+    visibility_batch_parity(w,ids,true);
+    // A nonempty pool can change existing payload without structural change.
+    // The prepared path must read actual current local/ancestor visibility.
+    const Visibility shown{true};check(ecs_add(w,e,ids.visibility,&shown)==ECS_OK,"present visible value");
+    EcsQuery live_query{};EcsBatch live_batch{};bool saw_child=false;
+    check(ecs_query_begin(w,{&ids.parent,1},{},&live_query)==ECS_OK,"present pool query");
+    while(ecs_query_next(&live_query,&live_batch)==ECS_OK){
+        VisibilityBatch view{};check(scene_visibility_batch(live_batch,ids,&view)&&view.visibility.count>0,"nonempty pool borrow");
+        for(uint32_t row=0;row<live_batch.count;++row)if(live_batch.entities[row]==child){
+            check(scene_visible_at(view,row)&&ecs_set(w,e,ids.visibility,&hidden)==ECS_OK&&
+                  !scene_visible_at(view,row)&&ecs_set(w,e,ids.visibility,&shown)==ECS_OK&&scene_visible_at(view,row),
+                  "same borrow observes current ancestor payload");
+            saw_child=true;
+        }
+    }
+    check(saw_child&&ecs_remove(w,e,ids.visibility)==ECS_OK,"empty pool restored");
+    visibility_batch_parity(w,ids,true);
 #ifdef VEINGINE_ECS_CHECK_ACCESS
     const EcsAccess access[]{{ids.local,EcsAccessMode::Read},{ids.global,EcsAccessMode::Write},{ids.parent,EcsAccessMode::Read}};
     EcsAccessScope scope{};
@@ -306,6 +323,11 @@ int main(int argc, char **argv) {
     const EcsAccess wrong[]{{ids.visibility,EcsAccessMode::Read}};
     check(ecs_lock_structure(w)&&ecs_access_begin(&scope,w,wrong,1),"unapproved parent read scope");
     check(!scene_visibility_batch(vb,ids,&vv)&&!ecs_access_end(&scope),"undeclared parent read rejected");ecs_unlock_structure(w);
+    const EcsAccess missing_visibility[]{{ids.parent,EcsAccessMode::Read}};
+    check(ecs_lock_structure(w)&&ecs_access_begin(&scope,w,missing_visibility,1),"undeclared visibility scope");
+    check(!scene_visibility_batch(vb,ids,&vv)&&!scene_visible_at(vv,0)&&!ecs_access_end(&scope),
+          "empty sparse pool still requires declared visibility read at borrow");
+    ecs_unlock_structure(w);
 #else
     check(hierarchy_update(h, w, ids) == HIERARCHY_OK, "hierarchy update");
 #endif
