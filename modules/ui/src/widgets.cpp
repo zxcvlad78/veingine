@@ -111,7 +111,11 @@ static UiEditResult edit_text(UiContext *c,UiId id,UiRect r,const UiFont &font,c
     const bool focused=c->focus==id;
     if(focused)c->focus_seen=true;
     const auto &s=c->config.style;
-    if(!detail::text_edit(c->edit,inset(r,s.padding),font,1,fmaxf(1,s.border_width),buffer,cap,c->input,
+    UiInput in=c->input;
+    // A simultaneous pointer press outside the old field must not grant its
+    // clipboard action before the actual target has been routed.
+    if(in.left_pressed&&!pressed)in.keys_pressed&=~(UI_COPY|UI_CUT|UI_PASTE);
+    if(!detail::text_edit(c->edit,inset(r,s.padding),font,1,fmaxf(1,s.border_width),buffer,cap,in,
          focused,same,pressed,c->active==id&&(c->input.left_down||c->input.left_released),length,&result))
         detail::fail(c,UI_INVALID);
     return result;

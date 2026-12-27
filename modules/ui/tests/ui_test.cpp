@@ -1,3 +1,4 @@
+#include "clipboard_fixture.hpp"
 #include "veingine/ui/context.hpp"
 #include "veingine/ui/draw.hpp"
 #include "veingine/ui/interaction.hpp"
@@ -170,6 +171,46 @@ static void interaction() {
               ui_scroll_begin(c, {0, 0, 50, 50}, 200, 20, &scroll, &content) && scroll == 150 &&
               content.y == -150 && ui_scroll_end(c) && ui_end(c) == UI_OK,
           "scroll bounds");
+    ui_destroy(c);
+}
+static void clipboard_editing(){
+    using namespace clipboard_fixture;
+    auto *c=ui_create({4096,128,8,1,fixture_style});
+    check(c,"clipboard context");
+    const auto id=ui_id("clipboard");
+    const UiRect viewport{0,0,100,100},box{0,0,80,30};
+    char text[8]="A\xD0\x90";
+    State state{};auto clip=adapter(state);
+    auto run=[&](uint32_t keys,const UiClipboard *provider){
+        auto in=input(0,0,false,false,false,keys);
+        in.clipboard=provider;
+        check(ui_begin(c,viewport,in)==UI_OK,"clipboard begin");
+        const auto r=ui_text_input(c,id,box,font,text,sizeof(text));
+        check(ui_end(c)==UI_OK,"clipboard end");return r;
+    };
+    check(run(UI_PASTE,&clip).clipboard==UiClipboardResult::None&&!state.reads,"unfocused no paste");
+    check(ui_text_focus(c,id)==UI_OK&&run(UI_SELECT_ALL|UI_COPY,&clip).clipboard==UiClipboardResult::Copied&&
+          state.written_bytes==3&&!memcmp(state.written,text,3)&&!strcmp(text,"A\xD0\x90")&&state.writes==1,"copy exact selection");
+    state.refuse_write=true;
+    check(run(UI_CUT,&clip).clipboard==UiClipboardResult::Failed&&!strcmp(text,"A\xD0\x90"),"failed cut preserves text");
+    state.refuse_write=false;state.throw_write=true;
+    check(run(UI_CUT,&clip).clipboard==UiClipboardResult::Failed&&!strcmp(text,"A\xD0\x90"),"throwing cut preserves text");
+    state.throw_write=false;
+    const auto cut=run(UI_CUT,&clip);
+    check(cut.clipboard==UiClipboardResult::Cut&&cut.changed&&!strlen(text)&&state.writes==4,"successful cut");
+    state.source="A\n\xD0\x90\xff" "B\xF0\x9F\x98\x80";state.source_bytes=strlen(state.source);
+    const auto paste=run(UI_PASTE|UI_ENTER,&clip);
+    check(paste.clipboard==UiClipboardResult::Pasted&&paste.changed&&!paste.submitted&&
+          !strcmp(text,"A\xD0\x90" "B")&&state.reads==1&&state.releases==1,"bounded paste does not submit");
+    check(run(UI_SELECT_ALL|UI_PASTE,nullptr).clipboard==UiClipboardResult::Unavailable&&strlen(text)==4,"no provider");
+    state.refuse_read=true;check(run(UI_PASTE,&clip).clipboard==UiClipboardResult::Failed&&state.releases==1,"failed read no release");
+    state.refuse_read=false;state.throw_read=true;check(run(UI_PASTE,&clip).clipboard==UiClipboardResult::Failed&&state.releases==1,"throw no release");
+    state.throw_read=false;state.oversize=true;check(run(UI_PASTE,&clip).clipboard==UiClipboardResult::Failed&&state.releases==2&&strlen(text)==4,"oversized provider released");
+    state.oversize=false;state.source=text;state.source_bytes=strlen(text);
+    check(run(UI_PASTE,&clip).clipboard==UiClipboardResult::Failed&&state.releases==3&&strlen(text)==4,"aliased provider rejected");
+    state.source="\n\xff";state.source_bytes=2;
+    check(run(UI_PASTE,&clip).clipboard==UiClipboardResult::Empty&&strlen(text)==4&&state.releases==4,"filtered clipboard preserves selection");
+    check(run(UI_COPY|UI_CUT,&clip).clipboard==UiClipboardResult::Failed&&strlen(text)==4&&state.writes==4,"ambiguous action rejected");
     ui_destroy(c);
 }
 static void paste_and_scroll() {
@@ -419,7 +460,7 @@ int main(int argc, char **argv) {
     check(argc == 1, "args");
     lifecycle();projected_primitives();atlas_frame();
     interaction();
-    paste_and_scroll();
+    paste_and_scroll();clipboard_editing();
     custom_control();
     utf8();
     malformed_font_metrics();

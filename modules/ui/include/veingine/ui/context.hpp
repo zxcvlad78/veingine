@@ -26,7 +26,21 @@ enum UiKey : uint32_t {
     UI_TAB = 1u << 10,
     UI_SPACE = 1u << 11,
     UI_UP = 1u << 12,
-    UI_DOWN = 1u << 13
+    UI_DOWN = 1u << 13,
+    UI_COPY = 1u << 14,
+    UI_CUT = 1u << 15,
+    UI_PASTE = 1u << 16
+};
+// Caller-owned clipboard adapter, invoked only for an explicit focused
+// text edit action. A successful read borrows disjoint bytes until release;
+// never return more than max_bytes. False reads own their own cleanup.
+// Write must consume exactly the selected UTF-8 bytes synchronously.
+struct UiClipboardText { const char *bytes{}; size_t length{}; };
+struct UiClipboard {
+    void *user{};
+    bool (*write)(void *,const char *,size_t){};
+    bool (*read)(void *,size_t max_bytes,UiClipboardText *){};
+    void (*release)(void *,UiClipboardText) noexcept{};
 };
 struct UiInput {
     UiPoint mouse;
@@ -38,6 +52,7 @@ struct UiInput {
     size_t text_bytes;
     uint64_t time_ns{}; // caller monotonic timestamp; stationary pointer snapshots advance hover
     bool pointer_available=true; // hover hint availability: false on window focus/pointer loss or cancellation
+    const UiClipboard *clipboard{}; // borrowed through consuming frame/event
 };
 struct UiStats {
     uint32_t vertices, commands;

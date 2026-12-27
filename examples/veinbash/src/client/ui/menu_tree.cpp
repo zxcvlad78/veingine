@@ -1,3 +1,4 @@
+#include "ui_clipboard.hpp"
 #include "client/ui/menu_tree.hpp"
 #include "client/app/util.hpp"
 #include "veingine/ecs/query.hpp"
@@ -161,7 +162,7 @@ MenuIntent menu_tree_event(MenuTree &m,const SDL_Event &ev){
     }
     if(ev.type==SDL_EVENT_WINDOW_FOCUS_GAINED){m.window_focused=true;return {};}
     if(ev.type==SDL_EVENT_WINDOW_MOUSE_ENTER){m.pointer_inside=true;return {};}
-    auto &in=m.input;in.left_pressed=in.left_released=false;in.keys_pressed=0;in.text=nullptr;in.text_bytes=0;in.wheel_y=0;
+    auto &in=m.input;in.left_pressed=in.left_released=false;in.keys_pressed=0;in.text=nullptr;in.text_bytes=0;in.clipboard=nullptr;in.wheel_y=0;
     in.time_ns=SDL_GetTicksNS();
     if(ev.type==SDL_EVENT_WINDOW_MOUSE_LEAVE){
         m.pointer_inside=false;in.pointer_available=false;
@@ -179,7 +180,7 @@ MenuIntent menu_tree_event(MenuTree &m,const SDL_Event &ev){
         in.wheel_y=ev.wheel.direction==SDL_MOUSEWHEEL_FLIPPED?-ev.wheel.y:ev.wheel.y;
         if(in.left_down)return {}; // capture already suppresses the hint
     }else if(ev.type==SDL_EVENT_KEY_DOWN){
-        switch(ev.key.scancode){
+        if(!ui_clipboard_shortcut(in,ev.key))switch(ev.key.scancode){
         case SDL_SCANCODE_LEFT:in.keys_pressed=ui::UI_LEFT;break;
         case SDL_SCANCODE_RIGHT:in.keys_pressed=ui::UI_RIGHT;break;
         case SDL_SCANCODE_HOME:in.keys_pressed=ui::UI_HOME;break;
@@ -191,17 +192,19 @@ MenuIntent menu_tree_event(MenuTree &m,const SDL_Event &ev){
         case SDL_SCANCODE_SPACE:if(ev.key.repeat)return {};in.keys_pressed=ui::UI_SPACE;break;
         case SDL_SCANCODE_UP:in.keys_pressed=ui::UI_UP;break;
         case SDL_SCANCODE_DOWN:in.keys_pressed=ui::UI_DOWN;break;
-        case SDL_SCANCODE_A:if(!(ev.key.mod&SDL_KMOD_CTRL))return {};in.keys_pressed=ui::UI_SELECT_ALL;break;
         default:return {};
         }
         if(ev.key.mod&SDL_KMOD_SHIFT)in.keys_pressed|=ui::UI_SHIFT;
+        // The menu keeps focus through window deactivation for navigation,
+        // but a stale event must never reach the OS clipboard.
+        if(!m.window_focused)in.clipboard=nullptr;
     }else if(ev.type==SDL_EVENT_TEXT_INPUT){
         if(!ev.text.text)return {};
         in.text=ev.text.text;in.text_bytes=strlen(ev.text.text);
     }else return MenuIntent{};
     in.pointer_available=m.window_focused&&m.pointer_inside;
     const auto chosen=pointer(m,in);
-    in.text=nullptr;in.text_bytes=0;return chosen;
+    in.text=nullptr;in.text_bytes=0;in.clipboard=nullptr;return chosen;
 }
 bool menu_tree_render(MenuTree &m,Client &c){
     gfx::target_bind(nullptr);glDisable(GL_SCISSOR_TEST);glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);

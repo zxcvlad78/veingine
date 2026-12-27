@@ -58,6 +58,13 @@ Attach optional `Frame` via `ids.frame` to draw a textured center, repeated hori
 
 Layout traverses data in bounded reusable records, sorts only when sibling/root ordering requires it, runs intrinsic size bottom-up and positions top-down; no allocations in layout/interact/draw after setup. Commands merge through the original UI draw stream. Optional layout/control components are collected from their ECS dense sparse-set pools after indexing the Node rows. Empty pools need no per-node probes; each present member is mapped by the full generational handle. If a pool is larger than the tree, scan only its Node rows. Non-node members are ignored, and all borrowed pointers are reacquired on each layout. Validation still precedes geometry publication. No extra per-node storage or allocation is required.
 
+When input grants a focused enabled `TextField`, the shared clipboard
+reducer handles `UI_COPY`, `UI_CUT`, or `UI_PASTE` through the caller's
+optional `UiClipboard` adapter. `UiTreeRoute.clipboard` reports that single
+action. Stale layouts, disabled fields, modal exclusion, and Tab routing
+cannot access the clipboard. Clipboard paste does not submit a field.
+See [UI lifetime and editing contract](ui.md#lifetime-data-and-extension).
+
 ## Scope
 
 This is a native subset, not a complete port of Bevy/Taffy: single-line flex, explicitly declared grid tracks with spans and automatic cell placement. No flex-wrap, implicit grid tracks, CSS minmax, baseline alignment, transforms/independent z-index, automatic dirty tracking or full text shaping. Hit testing and clipping are rectangular, even with rounded visuals. Sibling order determines paint and hit order. Text uses existing UTF-8 glyph metrics. Unchanged layout can be reused by caller; automatic invalidation is not implemented.

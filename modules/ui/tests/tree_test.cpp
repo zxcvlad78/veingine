@@ -1,3 +1,4 @@
+#include "clipboard_fixture.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/world.hpp"
@@ -532,6 +533,39 @@ static void retained_label_overflow(){
     check(clipped,"ellipsis clips its glyph bearings even on otherwise visible overflow");
     ui_destroy(ctx);ui_tree_destroy(tree);ecs_destroy(w);
 }
+static void retained_clipboard(){
+    using namespace clipboard_fixture;
+    auto *w=ecs_create({16,ui_component_count(),16});UiComponents ids{};
+    auto *tree=ui_tree_create({16,4,0});
+    check(w&&tree&&ui_register_components(w,&ids)==ECS_OK,"retained clipboard world");
+    const UiGlyph glyphs[]{{63,4,8,0,8,5,{0,0,.1f,.1f}}};
+    const UiFont font{glyphs,1,10,8,1,63,10};const TextFont tf{&font,10};
+    Node n{};n.position_type=PositionType::Absolute;n.width=px(40);n.height=px(30);
+    auto a=spawn(w,ids,n);n.left=px(50);auto b=spawn(w,ids,n);
+    char first[16]="first",second[16]="second";
+    const TextField sa{first,sizeof(first)},sb{second,sizeof(second)};
+    check(ecs_add(w,a,ids.text_font,&tf)==ECS_OK&&ecs_add(w,a,ids.text_field,&sa)==ECS_OK&&
+          ecs_add(w,b,ids.text_font,&tf)==ECS_OK&&ecs_add(w,b,ids.text_field,&sb)==ECS_OK,"two retained fields");
+    State state{};state.source="\xD0\x90";state.source_bytes=2;const auto clip=adapter(state);
+    UiTreeRoute route{};
+    auto run=[&](uint32_t keys){UiInput in{};in.keys_pressed=keys;in.clipboard=&clip;return ui_tree_interact(tree,in,&route);};
+    auto layout=[&]{return ui_tree_layout(tree,w,ids,{0,0,120,100});};
+    check(layout()==TREE_OK&&run(UI_PASTE)==TREE_OK&&!state.reads,"no focus no read");
+    check(ui_tree_focus(tree,a)==TREE_OK&&run(UI_SELECT_ALL|UI_COPY)==TREE_OK&&route.clipboard==UiClipboardResult::Copied&&
+          route.keyboard_consumed&&!route.keyboard_target.generation&&state.writes==1&&state.written_bytes==5&&
+          !memcmp(state.written,"first",5),"retained copy routes exactly once");
+    check(run(UI_CUT)==TREE_OK&&route.clipboard==UiClipboardResult::Cut&&!strlen(first)&&!strcmp(second,"second"),"retained cut only focus");
+    check(run(UI_TAB|UI_PASTE)==TREE_OK&&route.focused==b&&!state.reads&&route.clipboard==UiClipboardResult::None,"Tab consumes clipboard action");
+    check(run(UI_SELECT_ALL|UI_PASTE)==TREE_OK&&route.clipboard==UiClipboardResult::Pasted&&
+          !strcmp(second,"\xD0\x90")&&state.reads==1&&state.releases==1,"paste only newly focused field");
+    Disabled disabled{true};check(ecs_add(w,b,ids.disabled,&disabled)==ECS_OK&&layout()==TREE_OK&&
+          run(UI_PASTE)==TREE_OK&&state.reads==1&&route.clipboard==UiClipboardResult::None,"disabled field no read");
+    const auto popup=spawn(w,ids,n);Popup modal{};modal.modal=true;modal.open=true;
+    check(ecs_add(w,popup,ids.popup,&modal)==ECS_OK&&layout()==TREE_OK&&ui_tree_focus(tree,a)==TREE_INVALID&&
+          run(UI_COPY|UI_PASTE)==TREE_OK&&state.reads==1&&state.writes==2,"modal blocks outside clipboard");
+    check(ecs_despawn(w,popup)==ECS_OK&&run(UI_PASTE)==TREE_STALE&&state.reads==1,"stale tree no read");
+    ui_tree_destroy(tree);ecs_destroy(w);
+}
 static void retained_text_field(){
     auto *w=ecs_create({32,ui_component_count(),16});UiComponents ids{};
     check(w&&ui_register_components(w,&ids)==ECS_OK,"text field registry");
@@ -690,6 +724,6 @@ int main(int argc, char **argv) {
     popup_interaction();
     retained_slider();
     retained_label_overflow();
-    retained_text_field();
+    retained_text_field();retained_clipboard();
     puts("ECS UI tests passed");
 }

@@ -88,6 +88,8 @@
 - [x] UI: sparse capability collection from actual ECS pools, bounded alternate
   traversal, unchanged memory and visible geometry, measured layout improvement
   plus real menu/inventory/console/widget checks.
+- [x] UI text editing: common explicit clipboard adapter for immediate/ECS fields,
+  reliable copy/cut/paste, shared SDL shortcut bridge and actual isolated SDL test.
 - [ ] UI: improve retained layout, focus, editing, sliders, popup, drag/drop,
   keyboard/accessibility, shaping, themes and usability; editor features
   explicitly deferred until stable engine APIs.

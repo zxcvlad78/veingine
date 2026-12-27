@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V205 — ECS UI sparse capability collection (27.12.2026). Ранее записанные
+Текущий проверенный срез: V206 — shared UI clipboard editing (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -26,6 +26,60 @@
 - Последний verified build: 97/97 CPU, 97/97 ASan/UBSan с actual .NET;
   16/16 Veinbash transport tests (TCP/TLS, 8/16/32 seats),
   3/3 реальный SDL/Mesa GL. Видеокарта владельца и текущий бинарник не затронуты.
+
+### 27 декабря — V206: common clipboard editing for immediate/retained UI
+
+- Реальный пробел QoL: Ctrl+A уже поддерживался, но C/X/V не имели
+  общего редуктора и платформенного адаптера. Добавлены
+  `UiClipboard`, `UI_COPY/CUT/PASTE`, typed `UiClipboardResult`.
+  Одна реализация для immediate и ECS TextField. Core не зависит от SDL
+  и не владеет clipboard; caller предоставляет adapter на время
+  события. Clipboard read только при явном paste и разрешённом focus.
+  Никаких запросов из draw/network/script и чтений на idle.
+- Copy/cut пишет выбранные точные UTF-8 bytes; cut удаляет их только
+  после success callback. Borrowed read bounded field capacity minus
+  terminator, rejects oversized/aliased/null nonempty result and
+  releases once after every successful read. Existing UTF-8 scalar
+  filtering and bounded insertion shared with ordinary text input.
+  Empty selection copy/cut, full unselected paste do not call backend.
+  Failure/unavailable/empty preserves text; ordinary native read/write
+  exceptions reported, read failure owns cleanup, release noexcept.
+  Multiple clipboard bits rejected, clipboard gesture never also
+  submits (including console) or inserts unrelated raw text.
+- UiTreeRoute only grants to focused enabled TextField after modal,
+  Tab and stale checks. Old immediate field cannot access clipboard
+  during simultaneous pointer press outside it. One shared SDL
+  shortcut adapter in examples/ui_clipboard.hpp, reused in UI demo,
+  Veinbash menu/console/inventory quantity. Ctrl/Cmd+A/C/X/V, repeat
+  and AltGr suppressed; menu deactivated window cannot access OS
+  clipboard. OS allocations only on explicit gesture, UI core
+  allocation unchanged except +8B per immediate UI context for input
+  adapter pointer, no per-node storage.
+- Actual fixture tests exact UTF-8 selection, copy/cut refusal/throw,
+  release counts, bounded paste/invalid alias/oversize/filtered input,
+  no submission, missing provider, ambiguous gestures, no focus,
+  other/disabled/modal/Tab/stale TextField. Standalone Release Werror7/7.
+  Isolated Cloud SDL offscreen test real SDL_Get/SetClipboardText,
+  exact UTF-8 copy/cut/paste, replacement, repeat/AltGr/no focus.
+  This tests local SDL clipboard, not another app/compositor on owner PC.
+- Matched ordinary text input Release benchmark (V205 text sources
+  SHA-identical to linked baseline), 5 interleaved pinned single-core
+  runs, 16 warmups/256 measured events each, exact bytes checked:
+  8B median p50/p95 .351/.361→.351/.361µs, 2048B
+  53.260/126.207→53.199/93.926µs (variable tails, no speedup claim).
+  UI context reserve135336→135344B; no new per-event core heap.
+- Complete Debug Werror97/97 (18.23s), ASan/UBSan97/97 (24.51s),
+  real Jolt/Bullet/Box2D/.NET; server/TCP/TLS16/16 (46.25s).
+  SDL/Mesa GL3/3 plus actual UI runtime12/12 (26.34s): old demo
+  UTF-8 selection, menu/seed/settings, console/debug, legacy inventory
+  popup and drag, save. These are regressions, not separate interactive
+  owner clipboard QA. Menu identical, game66/1024000 RGB pixels differ,
+  11 skin RGBA identical; actual9 timber/27.70 simulated seconds,
+  cap60 retained, 121 starts min511.054ms software GL. Dedicated60
+  ticks2405 dropped0. Screenshots inspected. Owner clipboard/GPU and
+  stable binaries unchanged, no public WAN/Windows/macOS/new art claim.
+- [UI clipboard contract](docs/ui.md#lifetime-data-and-extension).
+  Continue engine QoL/performance/core stabilization; editor deferred.
 
 ### 27 декабря — V205: ECS UI sparse capability collection
 

@@ -48,18 +48,19 @@ System libraries are not necessarily instrumented.
 - Dedicated headless local transport or transport-disabled tests do not
   establish public WAN availability, authentication or attack resistance.
 
-## Latest measured engine snapshot (V205, 27 December 2026)
+## Latest measured engine snapshot (V206, 27 December 2026)
 
 | Check | Result |
 |---|---|
-| CPU aggregate, warnings as errors, Bullet + Box2D + Jolt + real .NET | 97/97 (18.10 s) |
-| Same selection ASan/UBSan | 97/97 (24.85 s); Jolt SDK instrumented, CoreCLR not instrumented; LSan not verified |
+| CPU aggregate, warnings as errors, Bullet + Box2D + Jolt + real .NET | 97/97 (18.23 s) |
+| Same selection ASan/UBSan | 97/97 (24.51 s); Jolt SDK instrumented, CoreCLR not instrumented; LSan not verified |
 | Previous standalone Jolt-only physics / comparison demo (V195) | 9/9 and 29/29 |
 | Standalone RPC (V200) | 2/2 TLS-enabled, 1/1 TLS-disabled |
 | Previous standalone ECSDB (V199) | 8/8 without .NET, 9/9 with .NET; actual scoped Lua ScriptSystem and C# V1/V2/V3 |
 | Actual native/managed demos (V198) | 2/2; 1,000,000 managed ticks = 1,000,000 ECS counter |
 | Previous standalone LuaJIT module (V185) | 3/3 |
-| Actual SDL/Mesa GL (V205) | 3/3; 11 skin RGBA images identical to V204 |
+| Actual SDL/Mesa GL (V206) | 3/3; 11 skin RGBA images identical to V205 |
+| UI clipboard/runtime (V206) | 7/7 Release Werror, actual isolated SDL clipboard fixture and 12/12 SDL/Mesa UI regressions (26.34 s) |
 | UI standalone/runtime (V205) | 7/7 Release Werror; actual SDL/Mesa UI 12/12 (25.91 s); dark/light demo screenshots identical to V204 |
 | Standalone Jobs/Schedule (V204) | 1/1 each Release Werror, 20 repeats each Debug/Release, targeted TSan both exit0 |
 | Standalone schema (V203) | 3/3 Release Werror, targeted TSan bundle fixture exit0 |
@@ -67,11 +68,23 @@ System libraries are not necessarily instrumented.
 | Previous standalone AssetServer (V202) | 12/12 Release Werror, callback failure lifecycle |
 | Actual Veinbash smoke | 9 timber / 27.70 simulated seconds; harvest, cargo, skin, fog, audio timing; cap60 retained |
 | Dedicated server | 60 ticks, 2,405 entities, zero dropped time; transport disabled |
-| Actual Veinbash transport regressions (V205) | 16/16 (46.26 s), local TCP/TLS and 8/16/32 authenticated principals |
+| Actual Veinbash transport regressions (V206) | 16/16 (46.25 s), local TCP/TLS and 8/16/32 authenticated principals |
 
 V197 restored the official SHA-512 verified .NET SDK 10.0.405 / CoreCLR
 10.0.16 and reran real managed tests on the unchanged V196 code. Windows/macOS
 and owner-GPU performance are not validated; no owner binary replaced.
+
+V206 adds a caller-owned clipboard adapter shared by immediate and
+retained text editors. Only explicit admitted focused input actions access
+it. Copy/cut use exact selected UTF-8 bytes; cut waits for successful write.
+Bounded paste reuses scalar insertion, releases borrowed data once, rejects
+invalid provider results and cannot also submit a console command. Real
+isolated SDL offscreen copy/cut/paste and ordinary UI regression suites
+passed; owner clipboard and cross-application compositor interoperability
+were not tested. Matched normal 8B/2048B edit benchmarks were comparable,
+with 8B additional UI context reserve and no per-node or per-edit core
+allocation. Exact measurements and limitations are in
+[PROGRESS.md](../PROGRESS.md).
 
 V205 indexes actual Node rows once and collects twenty optional sparse
 capabilities through their existing dense ECS pools. Larger pools use

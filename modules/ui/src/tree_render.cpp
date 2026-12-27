@@ -269,7 +269,7 @@ TreeStatus ui_tree_interact(UiTree *t,const UiInput &input,UiTreeRoute *route){
     const bool keys_allowed=!tab&&!(escape&&modal);
     if(pointer_field!=none&&pointer_field==n){
         auto &r=t->records[n];
-        if(!tree_detail::text_field_input(t,r,input,tree_detail::same(previous_focus,r.entity),true,keys_allowed))return TREE_INVALID;
+        if(!tree_detail::text_field_input(t,r,input,tree_detail::same(previous_focus,r.entity),true,keys_allowed,&result.clipboard))return TREE_INVALID;
     }
     if(keys_allowed){
         if(n!=none&&t->records[n].slider){
@@ -278,7 +278,7 @@ TreeStatus ui_tree_interact(UiTree *t,const UiInput &input,UiTreeRoute *route){
             if(n!=pointer_slider&&!tree_detail::slider_input(t,t->records[n],input,false))return TREE_INVALID;
         }else if(n!=none&&t->records[n].text_field){
             auto &r=t->records[n];
-            if(n!=pointer_field&&!tree_detail::text_field_input(t,r,input,tree_detail::same(previous_focus,r.entity),false,true))return TREE_INVALID;
+            if(n!=pointer_field&&!tree_detail::text_field_input(t,r,input,tree_detail::same(previous_focus,r.entity),false,true,&result.clipboard))return TREE_INVALID;
         }else if(n!=none&&(t->records[n].checkbox||t->records[n].radio||t->records[n].combo)){
             if(pointer_choice==none){
                 if(t->records[n].radio&&(input.keys_pressed&(UI_LEFT|UI_UP|UI_RIGHT|UI_DOWN)))

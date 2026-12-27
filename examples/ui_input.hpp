@@ -1,5 +1,6 @@
 #pragma once
 #include "veingine/ui/context.hpp"
+#include "ui_clipboard.hpp"
 #include <SDL3/SDL.h>
 #include <string.h>
 
@@ -97,8 +98,7 @@ inline UiEventKind ui_event(UiEventState &state, const SDL_Event &event, ui::UiI
         *out = ui_snapshot(state);
         if(event.key.repeat&&(event.key.key==SDLK_SPACE||event.key.key==SDLK_RETURN))return UiEventKind::ignored;
         out->keys_pressed |= ui_key(event.key.key);
-        if (event.key.key == SDLK_A && (event.key.mod & SDL_KMOD_CTRL))
-            out->keys_pressed |= ui::UI_SELECT_ALL;
+        ui_clipboard_shortcut(*out,event.key);
         return UiEventKind::input;
     case SDL_EVENT_TEXT_INPUT:
         *out = ui_snapshot(state);

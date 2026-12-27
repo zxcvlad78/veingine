@@ -337,7 +337,7 @@ if(VEINBASH_CLIENT AND (PROJECT_IS_TOP_LEVEL OR TARGET veingine::renderer3d))
     target_compile_features(veinbash_client PRIVATE cxx_std_20)
     set_target_properties(veinbash_client PROPERTIES CXX_EXTENSIONS OFF)
     target_compile_options(veinbash_client PRIVATE -Wall -Wextra -Wpedantic)
-    target_include_directories(veinbash_client PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/remote/src" "${CMAKE_CURRENT_SOURCE_DIR}/tests/support")
+    target_include_directories(veinbash_client PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/remote/src" "${CMAKE_CURRENT_SOURCE_DIR}/tests/support" "${CMAKE_CURRENT_SOURCE_DIR}/..")
     target_link_libraries(veinbash_client PRIVATE veinbash_remote_service veinbash_sim veinbash_view veingine::platform veingine::renderer3d
         veingine::ui veingine::ui_gl veingine::loop veingine::audio veingine::console veingine::algorithm)
     if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))

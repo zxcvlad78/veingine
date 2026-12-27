@@ -1,3 +1,4 @@
+#include "ui_clipboard.hpp"
 #include "client/ui/inventory_popup.hpp"
 #include "client/ui/inventory_model.hpp"
 #include "client/ui/inventory_grid_view.hpp"
@@ -529,12 +530,11 @@ bool route(Client &c,InventoryPopup &o,const SDL_Event &e){
     }else if(e.type==SDL_EVENT_MOUSE_WHEEL){in.mouse={e.wheel.mouse_x,e.wheel.mouse_y};in.wheel_y=e.wheel.direction==SDL_MOUSEWHEEL_FLIPPED?-e.wheel.y:e.wheel.y;}
     else if(e.type==SDL_EVENT_KEY_DOWN){
         in.keys_pressed=keys(e.key.scancode,e.key.mod);
-        if(o.quantity.active)switch(e.key.scancode){
+        if(o.quantity.active&&!ui_clipboard_shortcut(in,e.key))switch(e.key.scancode){
         case SDL_SCANCODE_LEFT:in.keys_pressed|=ui::UI_LEFT;break;
         case SDL_SCANCODE_RIGHT:in.keys_pressed|=ui::UI_RIGHT;break;
         case SDL_SCANCODE_BACKSPACE:in.keys_pressed|=ui::UI_BACKSPACE;break;
         case SDL_SCANCODE_DELETE:in.keys_pressed|=ui::UI_DELETE;break;
-        case SDL_SCANCODE_A:if(e.key.mod&SDL_KMOD_CTRL)in.keys_pressed|=ui::UI_SELECT_ALL;break;
         default:break;
         }
     }else if(o.quantity.active&&e.type==SDL_EVENT_TEXT_INPUT&&e.text.text){in.text=e.text.text;in.text_bytes=strlen(e.text.text);}

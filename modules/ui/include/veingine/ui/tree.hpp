@@ -40,6 +40,7 @@ struct UiTreeRoute {
     bool pointer_consumed{},wheel_consumed{},keyboard_consumed{},layout_required{};
     UiDragEndpoint drag_started{};
     UiDragDrop drop{}; // single completed release; caller revalidates authoritative action
+    UiClipboardResult clipboard{}; // focused TextField action only
 
 };
 // Frontmost visible pickable node wins; popup layers use the same paint order.

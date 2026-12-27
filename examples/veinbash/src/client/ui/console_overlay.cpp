@@ -1,3 +1,4 @@
+#include "ui_clipboard.hpp"
 #include "client/ui/console_overlay.hpp"
 #include "client/app/save_slots.hpp"
 #include "client/app/world_runtime.hpp"
@@ -105,7 +106,6 @@ uint32_t key_bits(SDL_Scancode key,SDL_Keymod mod){
         case SDL_SCANCODE_DELETE:return bits|ui::UI_DELETE;
         case SDL_SCANCODE_RETURN:case SDL_SCANCODE_KP_ENTER:return bits|ui::UI_ENTER;
         case SDL_SCANCODE_ESCAPE:return bits|ui::UI_ESCAPE;
-        case SDL_SCANCODE_A:return bits|((mod&SDL_KMOD_CTRL)?uint32_t(ui::UI_SELECT_ALL):0);
         default:return bits;
     }
 }
@@ -161,6 +161,7 @@ bool route_event(Client &c,ConsoleOverlay &o,const SDL_Event &e,bool *consumed){
     }else if(e.type==SDL_EVENT_KEY_DOWN){
         o.suppress_toggle_text=false;
         in.keys_pressed=key_bits(e.key.scancode,e.key.mod);
+        ui_clipboard_shortcut(in,e.key);
     }else if(e.type==SDL_EVENT_TEXT_INPUT){
         if(!e.text.text)return true;
         if(o.suppress_toggle_text&&strcmp(e.text.text,"`")==0){o.suppress_toggle_text=false;return true;}

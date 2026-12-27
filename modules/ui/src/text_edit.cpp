@@ -57,6 +57,73 @@ static bool erase_selection(UiTextEditState &state, char *buffer, size_t &length
     state.cursor = state.anchor = from;
     return true;
 }
+bool insert_text(UiTextEditState &state,char *buffer,size_t cap,size_t &length,const char *text,size_t bytes) {
+    // A paste may contain many UTF-8 scalars. Count the accepted prefix
+    // first, then move the trailing text once instead of once per scalar.
+    const size_t selected = state.anchor > state.cursor ? state.anchor - state.cursor : state.cursor - state.anchor;
+    const size_t room = cap - 1 - (length - selected);
+    size_t accepted = 0, consumed = 0;
+    for (size_t i = 0; i < bytes;) {
+        const size_t start = i;
+        const uint32_t cp = ui_utf8_next(text, bytes, &i);
+        const size_t n = i - start;
+        if (insertable(cp, n)) {
+            if (n > room - accepted)
+                break;
+            accepted += n;
+        }
+        consumed = i;
+    }
+    if (accepted) {
+        erase_selection(state, buffer, length);
+        memmove(buffer + state.cursor + accepted, buffer + state.cursor, length - state.cursor + 1);
+        size_t written = 0;
+        for (size_t i = 0; i < consumed;) {
+            const size_t start = i;
+            const uint32_t cp = ui_utf8_next(text, consumed, &i);
+            const size_t n = i - start;
+            if (insertable(cp, n)) {
+                memcpy(buffer + state.cursor + written, text + start, n);
+                written += n;
+            }
+        }
+        state.cursor += accepted;
+        state.anchor = state.cursor;
+        length += accepted;
+        return true;
+    }
+    return false;
+}
+UiClipboardResult clipboard_edit(UiTextEditState &state,char *buffer,size_t cap,size_t &length,const UiInput &in,bool &changed) {
+    const uint32_t action=in.keys_pressed&(UI_COPY|UI_CUT|UI_PASTE);
+    if(action!=UI_COPY&&action!=UI_CUT&&action!=UI_PASTE)return UiClipboardResult::Failed;
+    const auto *clip=in.clipboard;
+    if(action==UI_PASTE){
+        if(!clip||!clip->read||!clip->release)return UiClipboardResult::Unavailable;
+        const size_t selected=state.anchor>state.cursor?state.anchor-state.cursor:state.cursor-state.anchor;
+        if(length-selected==cap-1)return UiClipboardResult::Empty;
+        UiClipboardText value{};
+        const size_t limit=cap-1;
+        try {
+            if(!clip->read(clip->user,limit,&value))return UiClipboardResult::Failed;
+        }catch(...){return UiClipboardResult::Failed;}
+        const auto src=reinterpret_cast<uintptr_t>(value.bytes),dst=reinterpret_cast<uintptr_t>(buffer);
+        const bool overlaps=value.length&&(src>=dst?src-dst<cap:dst-src<value.length);
+        const bool valid=value.length<=limit&&(!value.length||value.bytes)&&!overlaps;
+        if(valid&&value.length)changed=insert_text(state,buffer,cap,length,value.bytes,value.length);
+        clip->release(clip->user,value);
+        return !valid?UiClipboardResult::Failed:changed?UiClipboardResult::Pasted:UiClipboardResult::Empty;
+    }
+    const size_t first=state.cursor<state.anchor?state.cursor:state.anchor;
+    const size_t last=state.cursor>state.anchor?state.cursor:state.anchor;
+    if(first==last)return UiClipboardResult::Empty;
+    if(!clip||!clip->write)return UiClipboardResult::Unavailable;
+    try {
+        if(!clip->write(clip->user,buffer+first,last-first))return UiClipboardResult::Failed;
+    }catch(...){return UiClipboardResult::Failed;}
+    if(action==UI_CUT){changed=erase_selection(state,buffer,length);return UiClipboardResult::Cut;}
+    return UiClipboardResult::Copied;
+}
 float position(const UiFont &font,const char *buffer,size_t length,float scale){
     return ui_measure_text(font,buffer,length).x*scale;
 }
@@ -114,51 +181,25 @@ bool detail::text_edit(UiTextEditState &state,UiRect inner,const UiFont &font,fl
             if (!(keys & UI_SHIFT))
                 state.anchor = state.cursor;
         }
-        if (keys & UI_BACKSPACE) {
-            if (state.anchor == state.cursor)
-                state.anchor = previous(buffer, state.cursor);
-            result->changed |= erase_selection(state, buffer, length);
-        }
-        if (keys & UI_DELETE) {
-            if (state.anchor == state.cursor)
-                state.anchor = next(buffer, length, state.cursor);
-            result->changed |= erase_selection(state, buffer, length);
-        }
-        // A paste may contain many UTF-8 scalars. Count the accepted prefix
-        // first, then move the trailing text once instead of once per scalar.
-        const size_t selected = state.anchor > state.cursor ? state.anchor - state.cursor : state.cursor - state.anchor;
-        const size_t room = cap - 1 - (length - selected);
-        size_t accepted = 0, consumed = 0;
-        for (size_t i = 0; i < in.text_bytes;) {
-            const size_t start = i;
-            const uint32_t cp = ui_utf8_next(in.text, in.text_bytes, &i);
-            const size_t n = i - start;
-            if (insertable(cp, n)) {
-                if (n > room - accepted)
-                    break;
-                accepted += n;
+        if(keys&(UI_COPY|UI_CUT|UI_PASTE)){
+            // One explicit clipboard action. Never also submit a console or
+            // insert another event's text in the same snapshot.
+            result->clipboard=clipboard_edit(state,buffer,cap,length,in,result->changed);
+            result->focused=true;
+        }else{
+            if (keys & UI_BACKSPACE) {
+                if (state.anchor == state.cursor)
+                    state.anchor = previous(buffer, state.cursor);
+                result->changed |= erase_selection(state, buffer, length);
             }
-            consumed = i;
-        }
-        if (accepted) {
-            erase_selection(state, buffer, length);
-            memmove(buffer + state.cursor + accepted, buffer + state.cursor, length - state.cursor + 1);
-            size_t written = 0;
-            for (size_t i = 0; i < consumed;) {
-                const size_t start = i;
-                const uint32_t cp = ui_utf8_next(in.text, consumed, &i);
-                const size_t n = i - start;
-                if (insertable(cp, n)) {
-                    memcpy(buffer + state.cursor + written, in.text + start, n);
-                    written += n;
-                }
+            if (keys & UI_DELETE) {
+                if (state.anchor == state.cursor)
+                    state.anchor = next(buffer, length, state.cursor);
+                result->changed |= erase_selection(state, buffer, length);
             }
-            state.cursor += accepted;
-            state.anchor = state.cursor;
-            length += accepted;
-            result->changed = true;
+            result->changed |= insert_text(state,buffer,cap,length,in.text,in.text_bytes);
+            result->submitted=(keys&UI_ENTER)!=0;result->focused=true;
         }
-        result->submitted=(keys&UI_ENTER)!=0;result->focused=true;
         if(!reveal(state,inner,font,buffer,length,scale,width))return false;
     }
     *out_length=length;return true;
