@@ -426,3 +426,22 @@ with 9 extraction events/99 particles; frame cap60 sequencing passed
 from V217 at 66 of 1,024,000 RGB pixels, visually unchanged.
 See [measured CPU preparation](scene.md#3d-particle-ordering) for performance
 and capacity arithmetic. No owner GPU FPS or full game throughput claim.
+
+## V219 shared scoped alpha-state regression
+
+The prior V218 particle draw actually failed to preserve another draw
+buffer in GL4.5 core, GL3.3 ARB and GL3.3 with the indexed factor extension
+disabled. The fixture uses opposite buffer-zero/one enable states, distinct
+indexed factors/equations when supported, a nonopaque destination, and an
+actual incomplete framebuffer error after drawing state has been captured.
+After the fix all three profiles preserve the unrelated buffer, restore
+blend/depth/cull on success/error, keep the original draw error, and retain
+destination alpha. Complete 257-particle RGBA frames equal V218 on all
+three profiles. Nine prior PBR ECS captures equal the actual new captures
+on each of the three profiles. Release Werror39/39 (7.57s), core-profile
+ASan/UBSan11/11 (6.13s). Final header-only cleanup reran Werror5/5 (2.65s) and
+actual ASan/UBSan particle draw on all three profiles, each exact RGBA.
+Real default game 9 timber/27.70 simulated seconds, 9 extraction events
+and 99 particles, 121 starts/minimum 531.735 ms with cap60; final screenshot
+differs at 65 of 1,024,000 RGB pixels from V218 and was visually inspected.
+No actual owner GPU or LSan claim.

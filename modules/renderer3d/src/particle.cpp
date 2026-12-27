@@ -1,5 +1,6 @@
 #include "veingine/renderer3d/particle.hpp"
 #include "particle_order.hpp"
+#include "alpha_pass.hpp"
 #include "veingine/graphics/detail/gl.hpp"
 #include "veingine/graphics/shader.hpp"
 #include <limits.h>
@@ -45,27 +46,20 @@ void main(){
 static_assert(sizeof(ParticleSprite)==14*sizeof(float));
 bool finite(Vec3 p){return isfinite(p.x)&&isfinite(p.y)&&isfinite(p.z);}
 struct State {
-    GLint program{},vao{},array{},active{},texture{},depth_func{},src_rgb{},dst_rgb{},src_a{},dst_a{},eq_rgb{},eq_a{};
-    GLboolean blend{},depth{},cull{},write{};
+    GLint program{},vao{},array{},active{},texture{},depth_func{};
+    GLboolean cull{};
 };
 void capture(State &s){
     glGetIntegerv(GL_CURRENT_PROGRAM,&s.program);glGetIntegerv(GL_VERTEX_ARRAY_BINDING,&s.vao);
     glGetIntegerv(GL_ARRAY_BUFFER_BINDING,&s.array);glGetIntegerv(GL_ACTIVE_TEXTURE,&s.active);
     glActiveTexture(GL_TEXTURE0);glGetIntegerv(GL_TEXTURE_BINDING_2D,&s.texture);
-    glGetIntegerv(GL_DEPTH_FUNC,&s.depth_func);glGetBooleanv(GL_DEPTH_WRITEMASK,&s.write);
-    glGetIntegerv(GL_BLEND_SRC_RGB,&s.src_rgb);glGetIntegerv(GL_BLEND_DST_RGB,&s.dst_rgb);
-    glGetIntegerv(GL_BLEND_SRC_ALPHA,&s.src_a);glGetIntegerv(GL_BLEND_DST_ALPHA,&s.dst_a);
-    glGetIntegerv(GL_BLEND_EQUATION_RGB,&s.eq_rgb);glGetIntegerv(GL_BLEND_EQUATION_ALPHA,&s.eq_a);
-    s.blend=glIsEnabled(GL_BLEND);s.depth=glIsEnabled(GL_DEPTH_TEST);s.cull=glIsEnabled(GL_CULL_FACE);
+    glGetIntegerv(GL_DEPTH_FUNC,&s.depth_func);s.cull=glIsEnabled(GL_CULL_FACE);
 }
-void enable(GLenum c,GLboolean v){if(v)glEnable(c);else glDisable(c);}
 void restore(const State &s){
     glUseProgram(GLuint(s.program));glBindVertexArray(GLuint(s.vao));glBindBuffer(GL_ARRAY_BUFFER,GLuint(s.array));
     glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,GLuint(s.texture));glActiveTexture(GLenum(s.active));
-    glDepthFunc(GLenum(s.depth_func));glDepthMask(s.write);
-    glBlendEquationSeparate(GLenum(s.eq_rgb),GLenum(s.eq_a));
-    glBlendFuncSeparate(GLenum(s.src_rgb),GLenum(s.dst_rgb),GLenum(s.src_a),GLenum(s.dst_a));
-    enable(GL_BLEND,s.blend);enable(GL_DEPTH_TEST,s.depth);enable(GL_CULL_FACE,s.cull);
+    glDepthFunc(GLenum(s.depth_func));
+    if(s.cull)glEnable(GL_CULL_FACE);else glDisable(GL_CULL_FACE);
 }
 }
 struct ParticlePass {
@@ -140,9 +134,8 @@ bool particle_pass_draw(ParticlePass *p,const graphics::Texture &atlas,const Vie
         return render_fail(error,"invalid particle sprite or depth");
     if(!gl_begin(error))return false;
     State old{};capture(old);
-    glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LESS);glDepthMask(GL_FALSE);glDisable(GL_CULL_FACE);
-    glEnable(GL_BLEND);glBlendEquationSeparate(GL_FUNC_ADD,GL_FUNC_ADD);
-    glBlendFuncSeparate(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA,GL_ZERO,GL_ONE);
+    detail::AlphaBlendState alpha{};detail::alpha_blend_begin(alpha,GL_ZERO,GL_ONE);
+    glDepthFunc(GL_LESS);glDisable(GL_CULL_FACE);
     glUseProgram(p->program);glBindVertexArray(p->vao);glBindBuffer(GL_ARRAY_BUFFER,p->vbo);
     glBufferSubData(GL_ARRAY_BUFFER,0,GLsizeiptr(size_t(count)*sizeof(ParticleSprite)),upload);
     glBindTexture(GL_TEXTURE_2D,atlas.id);glUniform1i(p->sheet,0);
@@ -151,7 +144,7 @@ bool particle_pass_draw(ParticlePass *p,const graphics::Texture &atlas,const Vie
     glUniform3f(p->up,orientation.values[1],orientation.values[5],orientation.values[9]);
     glDrawArraysInstanced(GL_TRIANGLE_STRIP,0,4,GLsizei(count));
     const bool ok=gl_ok(error,"particle draw");restore(old);
-    const bool restored=gl_ok(error,"particle restore");
+    const bool restored=detail::alpha_blend_end(alpha,ok?error:nullptr);
     if(ok&&restored)p->submitted=count;
     return ok&&restored;
 }

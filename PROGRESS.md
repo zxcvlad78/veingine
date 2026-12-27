@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V218 — компактная сортировка частиц (27.12.2026). Ранее записанные
+Текущий проверенный срез: V219 — изоляция alpha-pass состояния (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -29,6 +29,36 @@
   V216 revalidated 99/99 CPU (21.87s) and 99/99 ASan/UBSan (32.31s)
   with explicitly non-profiling official Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V219: единый scoped alpha-pass
+
+- Реальный baseline V218 во всех трёх SDL/Mesa профилях (GL4.5 core,
+  GL3.3+ARB, GL3.3 shared) воспроизвёл повреждение соседнего draw buffer:
+  ParticlePass вызывал global blend setters/enables и восстанавливал только
+  buffer0. Даже shared factors не означают shared indexed enables.
+- Вынесен ранее проверенный PBR alpha capture/restore в общий приватный
+  `alpha_pass.cpp/.hpp` (SRP). Native core/ARB capability и explicit
+  indexed buffer0; shared factor fallback по actual context. RGB source-over;
+  PBR alpha source-over, particle alpha сохраняет destination. Particle
+  depth function/cull/program/VAO/array/texture ownership прежние, общие
+  depth enable/write и blend восстанавливаются общим кодом. No public ABI,
+  per-sprite memory/state или geometry change; capability queried once per
+  contiguous scope, no performance improvement claim.
+- 3/3 baseline fixtures failed at other buffer state. Fixed actual profiles
+  3/3: both patterns of independent indexed enables, distinct equations and
+  factors where supported, nonopaque destination alpha .25, actual incomplete
+  framebuffer submission failure after capture (not preflight), original GL
+  error retained, blend/depth/cull restored, submitted=0. 257 repeated-depth
+  sprites actual complete RGBA exactly equal V218 in all 3 profiles.
+- Release Werror39/39 (7.57s), ASan/UBSan11/11 (6.13s), and 9 prior V216 PBR
+  ECS RGBA captures exactly equal across each of the 3 actual profiles.
+  After final header cleanup: Werror5/5 (2.65s), actual sanitizer
+  profiles 3/3 including ARB/shared; same exact RGBA SHA.
+  Actual default Veinbash SDL/Mesa: 9 timber/27.70s, 9 events/99 particles,
+  cap60 121 starts/minimum 531.735ms software GL. Actual final image
+  differs 65/1024000 RGB pixels vs V218; inspected, art unchanged.
+  No owner GPU, native Win/macOS, full 267-test rerun or leak-free assertion.
+  Stable user binary not replaced.
 
 ### 27 декабря — V218: компактная сортировка частиц 3D
 

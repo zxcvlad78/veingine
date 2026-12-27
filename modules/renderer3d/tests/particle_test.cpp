@@ -22,6 +22,72 @@ static int compare_depth(const void *a,const void *b){
 static void check(bool valid,const char *label){
     if(!valid){fprintf(stderr,"Particle GPU: %s (%s)\n",label,error.message);exit(1);}
 }
+// Query actual driver state, not the implementation's shadow state.
+enum class BlendApi {shared,core,arb};
+static BlendApi blend_api(){
+    GLint major{};glGetIntegerv(GL_MAJOR_VERSION,&major);
+    if(major>=4&&glBlendEquationSeparatei&&glBlendFuncSeparatei)return BlendApi::core;
+    if(glBlendEquationSeparateiARB&&glBlendFuncSeparateiARB&&glewGetExtension("GL_ARB_draw_buffers_blend"))return BlendApi::arb;
+    return BlendApi::shared;
+}
+struct BlendSample {GLint values[6];GLboolean enabled;};
+static BlendSample blend_sample(BlendApi api,uint32_t index){
+    BlendSample result{};
+    const GLenum names[]{GL_BLEND_SRC_RGB,GL_BLEND_DST_RGB,GL_BLEND_SRC_ALPHA,GL_BLEND_DST_ALPHA,GL_BLEND_EQUATION_RGB,GL_BLEND_EQUATION_ALPHA};
+    for(size_t i=0;i<6;++i){if(api==BlendApi::shared)glGetIntegerv(names[i],&result.values[i]);else glGetIntegeri_v(names[i],index,&result.values[i]);}
+    result.enabled=glIsEnabledi(GL_BLEND,index);return result;
+}
+static bool same_blend(const BlendSample &a,const BlendSample &b){
+    return a.enabled==b.enabled&&!memcmp(a.values,b.values,sizeof(a.values));
+}
+static void different_blend(BlendApi api){
+    glBlendEquationSeparate(GL_FUNC_SUBTRACT,GL_FUNC_ADD);
+    glBlendFuncSeparate(GL_ONE,GL_ZERO,GL_DST_ALPHA,GL_ONE_MINUS_DST_ALPHA);
+    glDisablei(GL_BLEND,0);glEnablei(GL_BLEND,1);
+    if(api==BlendApi::core){
+        glBlendEquationSeparatei(1,GL_FUNC_REVERSE_SUBTRACT,GL_MAX);
+        glBlendFuncSeparatei(1,GL_ZERO,GL_ONE,GL_ONE,GL_ZERO);
+    }else if(api==BlendApi::arb){
+        glBlendEquationSeparateiARB(1,GL_FUNC_REVERSE_SUBTRACT,GL_MAX);
+        glBlendFuncSeparateiARB(1,GL_ZERO,GL_ONE,GL_ONE,GL_ZERO);
+    }
+}
+static void test_indexed_blend(r::ParticlePass *pass,const g::Texture &atlas,const r::View3D &view,const r::Matrix4 &vp,
+                               const r::ParticleSprite *sprites,const g::RenderTarget &target){
+    GLint buffers{};glGetIntegerv(GL_MAX_DRAW_BUFFERS,&buffers);check(buffers>=2,"two actual native draw-buffer states");
+    const auto api=blend_api();const char *profile=api==BlendApi::core?"core":api==BlendApi::arb?"ARB":"shared";
+    printf("Particle actual GL %s blend profile: %s\n",glGetString(GL_VERSION),profile);
+    if(const char *required=getenv("VEINGINE_EXPECT_BLEND_API"))check(!strcmp(profile,required),"actual advertised profile");
+    different_blend(api);
+    const auto a=blend_sample(api,0),b=blend_sample(api,1);
+    check(a.enabled!=b.enabled&&(api==BlendApi::shared||memcmp(a.values,b.values,sizeof(a.values))),"distinct native state before draw");
+    check(glGetError()==GL_NO_ERROR,"valid indexed fixture");
+    glClearColor(0,0,0,.25f);glClearDepth(1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    check(r::particle_pass_draw(pass,atlas,view,vp,sprites,2,&error),"actual draw with separate blend state");
+    check(same_blend(a,blend_sample(api,0)),"restore draw buffer zero");
+    check(same_blend(b,blend_sample(api,1)),"preserve other draw-buffer blend state");
+    uint8_t rgba[4]{};check(g::read_rgba({32,32,1,1},rgba,sizeof(rgba),&error)&&rgba[0]>=60&&rgba[0]<=68&&
+        rgba[2]>=124&&rgba[2]<=132&&rgba[3]>=63&&rgba[3]<=64,"preserve nonopaque destination alpha");
+    glEnablei(GL_BLEND,0);glDisablei(GL_BLEND,1);
+    glEnable(GL_DEPTH_TEST);glDepthFunc(GL_GEQUAL);glDepthMask(GL_FALSE);glDisable(GL_CULL_FACE);
+    const auto c=blend_sample(api,0),d=blend_sample(api,1);
+    check(r::particle_pass_draw(pass,atlas,view,vp,sprites,2,&error)&&
+          same_blend(c,blend_sample(api,0))&&same_blend(d,blend_sample(api,1)),"inverse indexed enable state preserved");
+    // Force a real GL submission error after the state capture, not an input rejection.
+    GLuint incomplete{};glGenFramebuffers(1,&incomplete);glBindFramebuffer(GL_FRAMEBUFFER,incomplete);
+    check(glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE,"incomplete framebuffer fixture");
+    check(!r::particle_pass_draw(pass,atlas,view,vp,sprites,2,&error)&&!r::particle_pass_submitted(pass),"actual draw error");
+    check(same_blend(c,blend_sample(api,0))&&same_blend(d,blend_sample(api,1)),"blend state restored after actual GL error");
+    GLint depth_function{};GLboolean depth_write{};glGetIntegerv(GL_DEPTH_FUNC,&depth_function);glGetBooleanv(GL_DEPTH_WRITEMASK,&depth_write);
+    check(glIsEnabled(GL_DEPTH_TEST)&&depth_function==GL_GEQUAL&&!depth_write&&!glIsEnabled(GL_CULL_FACE),"depth and culling state restored after actual error");
+    check(strstr(error.message,"particle draw")!=nullptr,"original GL draw failure retained");
+    check(glGetError()==GL_NO_ERROR,"draw error consumed and restore clean");
+    g::target_bind(&target);glDeleteFramebuffers(1,&incomplete);
+    glDisablei(GL_BLEND,0);glDisablei(GL_BLEND,1);glDisable(GL_DEPTH_TEST);glDepthFunc(GL_LESS);glDepthMask(GL_TRUE);glEnable(GL_CULL_FACE);
+    glBlendEquationSeparate(GL_FUNC_ADD,GL_FUNC_ADD);
+    glBlendFuncSeparate(GL_ONE,GL_ZERO,GL_ONE,GL_ZERO);glClearColor(0,0,0,1);
+    puts("Particle indexed blend, nonopaque destination alpha and actual draw failure PASS");
+}
 int main(){
     p::Window window{};p::WindowError we{};
     check(p::window_open(&window,{"Particle regression",64,64,3,3,0,true,false},&we),we.message);
@@ -48,6 +114,7 @@ int main(){
     uint8_t rgba[4]{};
     check(g::read_rgba({32,32,1,1},rgba,sizeof(rgba),&error)&&rgba[0]>=60&&rgba[0]<=68&&
               rgba[1]==0&&rgba[2]>=124&&rgba[2]<=132&&rgba[3]==255,"correct back-to-front translucent blend");
+    test_indexed_blend(pass,atlas,view,vp,sprites,target);
     // Opaque scene depth hides the sprites, and particles never overwrite it.
     glClearDepth(.1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
     check(r::particle_pass_draw(pass,atlas,view,vp,sprites,2,&error),"occluded sprite draw");

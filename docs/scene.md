@@ -795,6 +795,8 @@ straight source-over alpha (`tint.a * albedo.a`), linear color output, depth
 test enabled and depth writes disabled. Direct draws restore their caller's
 blend/depth state; ECS captures lazily once for its contiguous blended run,
 then restores on success or error without affecting other indexed draw buffers.
+Particles use the same private scope, differing only in destination-alpha
+policy (preserve instead of accumulate). Both use source-over RGB.
 Actual GL major/advertised ARB_draw_buffers_blend plus valid entry points choose
 indexed vs shared factors; experimental GLEW symbol exposure alone is not a
 capability guarantee ([GLEW initialization](https://glew.sourceforge.net/basic.html)). Do not combine with `alpha_cutoff`, layered terrain or manual
@@ -862,3 +864,14 @@ at 256 or 1,024 records some median/p95 values regressed, e.g. 256 tied
 9.117 → 9.596 µs. No generalized mesh speedup is claimed. The initial
 separate difference pass caused modest costs; final key encoding merges
 that calculation back into the existing traversal.
+
+V219 unified PBR and particle alpha-state preservation. Prior global particle
+setters clobbered another draw buffer even though buffer-zero restoration
+succeeded. Actual GL4.5 core, GL3.3 ARB and GL3.3 shared-factor profiles
+all reproduced the defect. The common private scope selects actual indexed
+capability, captures buffer zero and depth state, and restores them on both
+a successful draw and a GL submission error. Shared factors still have
+independent indexed enables. PBR composites alpha; particles leave the
+destination alpha unchanged, including a nonopaque .25 target. Particle
+program, VAO, array buffer, texture units, depth function and culling remain
+scoped locally. No new per-particle allocation, public ABI or draw policy.

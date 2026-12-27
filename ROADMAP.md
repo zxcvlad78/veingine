@@ -111,6 +111,8 @@
   regression; 2000 spurious transitions eliminated per 1000 distant frames.
 - [x] 3D particles: shared compact stable depth ordering, direct already-ordered
   upload, 56B GPU instance stride, exact alpha frames and 100k CPU comparison.
+- [x] 3D: shared scoped alpha state for mesh and particle draws, actual indexed
+  core/ARB/shared state restoration, destination alpha and real error path.
 - [ ] 3D: further LOD/particles and advanced material/lighting features.
 - [ ] 2D/3D: advance batching, materials, lighting/shadows, culling, animated
   assets, transparent rendering, particles, LOD/streaming, profiling actual

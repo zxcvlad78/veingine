@@ -16,7 +16,9 @@ struct ParticlePass;
 ParticlePass *particle_pass_create(uint32_t max_sprites, graphics::RenderError *);
 void particle_pass_destroy(ParticlePass *);
 // One depth-tested, back-to-front instanced draw into the caller's framebuffer.
-// Uses an authored RGBA atlas (linear or sRGB), preserves depth and GL state.
+// Uses an authored RGBA atlas (linear or sRGB); RGB blends source-over,
+// destination alpha and scene depth are preserved. Restores touched GL state,
+// including draw-buffer-zero blend state, without changing indexed peers.
 // No allocation, no GL submission for count==0; caller retains atlas.
 // No CPU physics or gameplay state is owned by renderer.
 bool particle_pass_draw(ParticlePass *, const graphics::Texture &, const View3D &, const Matrix4 &vp,
