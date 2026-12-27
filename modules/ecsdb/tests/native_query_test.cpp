@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#include <pthread.h>
+#include "veingine/threading/thread.hpp"
 
 namespace d=veingine::ecsdb;
 namespace e=veingine::ecs;
@@ -112,8 +112,8 @@ void correctness(const char *plugin){
     check(w.score!=p.score,"native ids differ from sorted registry ids");
     const auto *api=vng_ecsdb_api_as_v2(p.api);check(api,"actual v2 projection table");
     check(api->query(api->base.context,nullptr,unused_visit,nullptr)==VNG_BAD_STATE,"API outside callback");
-    QueryWorker worker{api,VNG_OK};pthread_t thread{};
-    check(pthread_create(&thread,nullptr,foreign_thread,&worker)==0&&pthread_join(thread,nullptr)==0&&worker.result==VNG_BAD_STATE,
+    QueryWorker worker{api,VNG_OK};veingine::threading::Thread thread{};
+    check(veingine::threading::thread_start(&thread, foreign_thread, &worker)==0&&veingine::threading::thread_join(&thread)==0&&worker.result==VNG_BAD_STATE,
         "wrong thread query rejected");
     prepare(w,p,QUERY_PROJECT);
     auto *schedule=veingine::schedule::schedule_create(w.ecs,nullptr,{1,4,0});check(schedule,"native query schedule");

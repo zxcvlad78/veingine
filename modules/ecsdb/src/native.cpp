@@ -33,7 +33,7 @@ vng_status open_failure(NativeSession *s,vng_status status,char *error,size_t ca
 void detail::native_error_copy(char *out,size_t cap,const char *message){
     if(out&&cap)snprintf(out,cap,"%s",message);
 }
-bool detail::owner(const NativeSession *s){return s&&pthread_equal(s->owner,pthread_self());}
+bool detail::owner(const NativeSession *s){return s&&threading::same_thread(s->owner,threading::current_thread());}
 namespace {
 bool valid_query_grants(uint32_t caps){
     return (!(caps&VNG_ECSDB_QUERY)||(caps&VNG_ECSDB_READ))&&
@@ -62,7 +62,7 @@ vng_status detail::native_session_open_owned(const Database *db,const vng_native
     auto *s=static_cast<NativeSession *>(calloc(1,sizeof(NativeSession)));
     if(!s){native_error_copy(error,capacity,"native session allocation failed");
         return release_native_code(&owned,user)==VNG_OK?VNG_MEMORY:VNG_BACKEND_ERROR;}
-    *s={};s->db=db;s->owner=pthread_self();s->id=algorithm::next_identity(session_counter);
+    *s={};s->db=db;s->owner=threading::current_thread();s->id=algorithm::next_identity(session_counter);
     s->module=module;s->user=user;s->owned=owned;
     if(!s->id)return open_failure(s,VNG_LIMIT,error,capacity,"native session identities exhausted");
     if(granted&VNG_ECSDB_COMPOSE){

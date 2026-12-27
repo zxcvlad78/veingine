@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V238 — AssetServer native workers (27.12.2026). Ранее записанные
+Текущий проверенный срез: V239 — shared script/session thread identity (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -29,6 +29,31 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V239: shared script/session thread identity
+
+- LuaJIT VM and native ECSDB session owner IDs and checks use the existing
+  native threading layer, private declared dependencies. Public owner-thread
+  and live creating-thread ownership contracts explicit; no native ABI
+  table, per-entity data or scripting behavior changes intended.
+- Existing six real cross-thread tests migrated to common native thread
+  creation/join. Managed host process mutex still separate, pending actual
+  SDK verification; no false full Windows/macOS support.
+- Linux Werror root69/69 (14.99s), ASan/UBSan69/69 (16.57s), independent
+  no-pkgconfig script3/3 and ECSDB8/8. Actual MinGW x64 cross-compile of
+  both changed native translation units with LuaJIT headers (COFF only).
+- Seven alternating pairs of 100k actual Lua callbacks, same checksum and
+  peak tracked Lua bytes. Restricted median32.306→29.905ms, trusted
+  15.093→13.422ms; timing ranges overlap, no general speedup claim.
+- Standalone game54/54 (3.83s), focused ASan5/5 (1.44s), actual100k
+  Release/ASan exact simple and dense fog/movement hashes, stock, health,
+  moved count and tracked bytes. Dedicated60 ticks/2405 entities/dropped0
+  and SDL/Mesa GL renderer2/2 (1.32s),196 pack verified. Packed client
+  delivered9 timber/27.7s,9 events/99 particles,756/25 draws,121 starts
+  min574.232ms (60FPS cap). Inspected frame1280×800 differs in 48/1024000
+  RGB pixels from V238; no intentional art change.
+- Next: consolidate repeated atomic identity allocation and remaining
+  native atomic/worker dependencies. No owner GPU/build/push/binary.
 
 ### 27 декабря — V238: AssetServer native workers
 

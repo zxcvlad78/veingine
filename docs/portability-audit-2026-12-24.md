@@ -44,6 +44,9 @@ callback-exception/resource consumption semantics retained. Linux standalone
 invariant diagnostic is now used by jobs/assets. AssetServer native Windows
 file confinement/atomics and script/tools remaining POSIX threading, native
 file/socket dependencies are not yet ported.
+V239: native LuaJIT VM and ECSDB session identity migrated to shared
+ThreadId, actual independent Linux tests plus MinGW COFF compilation. The optional managed host process mutex, tools worker
+lifecycle, portable atomics and native build/runtime verification remain.
 
 ## Ordered changes
 

@@ -4,7 +4,7 @@
 #include "veingine/script/vm.hpp"
 
 #include <limits.h>
-#include <pthread.h>
+#include "veingine/threading/thread.hpp"
 #include <stdlib.h>
 #include <string.h>
 extern "C" {
@@ -32,7 +32,7 @@ enum BudgetFailure : uint8_t { BUDGET_NONE, BUDGET_INSTRUCTIONS, BUDGET_NATIVE_W
 
 struct ScriptVm {
     lua_State *state;
-    pthread_t owner;
+    threading::ThreadId owner;
     uint64_t id;
     ScriptLimits limits;
     size_t used;
@@ -52,7 +52,7 @@ struct ScriptVm {
     uint32_t active_references;
 };
 
-bool script_is_owner(const ScriptVm *vm) { return vm && pthread_equal(vm->owner, pthread_self()); }
+bool script_is_owner(const ScriptVm *vm) { return vm && threading::same_thread(vm->owner, threading::current_thread()); }
 bool script_is_restricted(const ScriptVm *vm) { return script_is_owner(vm)&&vm->limits.policy==SCRIPT_RESTRICTED; }
 
 static void write_error(char *out, size_t capacity, const char *message) {
@@ -281,7 +281,7 @@ ScriptVm *script_create(ScriptLimits limits, char *error, size_t capacity) {
         write_error(error, capacity, "script state allocation failed");
         return nullptr;
     }
-    vm->owner = pthread_self();
+    vm->owner = threading::current_thread();
     vm->id = algorithm::next_identity(next_vm_id);
     if (!vm->id) {
         free(vm);

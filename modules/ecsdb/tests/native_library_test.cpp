@@ -2,7 +2,7 @@
 #include "native_test_support.hpp"
 #include "veingine/ecsdb/native_plugin.h"
 #include "veingine/loop/core.hpp"
-#include <pthread.h>
+#include "veingine/threading/thread.hpp"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -85,8 +85,8 @@ void c_lifecycle(Fixture &f,const char *path){
 #if defined(__linux__)
     dlerror();check(!dlsym(RTLD_DEFAULT,VNG_NATIVE_PLUGIN_ENTRY_V1),"RTLD_LOCAL entry not exported globally");dlerror();
 #endif
-    Worker worker{session};pthread_t thread{};
-    check(pthread_create(&thread,nullptr,other_thread,&worker)==0&&pthread_join(thread,nullptr)==0&&worker.tick==VNG_BAD_STATE&&
+    Worker worker{session};veingine::threading::Thread thread{};
+    check(veingine::threading::thread_start(&thread, other_thread, &worker)==0&&veingine::threading::thread_join(&thread)==0&&worker.tick==VNG_BAD_STATE&&
         worker.close==VNG_BAD_STATE&&!p.destroyed&&!p.state.ticks,"wrong thread cannot tick or unload library");
     constexpr uint64_t step_ns=16666667;
     auto *schedule=sch::schedule_create(f.ecs,nullptr,{1,1,0});check(schedule,"actual fixed schedule");

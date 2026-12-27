@@ -2,7 +2,7 @@
 #include "veingine/ecsdb/native.hpp"
 #include "veingine/ecsdb/native_plugin.h"
 #include "query_internal.hpp"
-#include <pthread.h>
+#include "veingine/threading/thread.hpp"
 
 namespace veingine::ecsdb {
 namespace detail {
@@ -20,7 +20,7 @@ struct NativeSession {
     detail::QueryProjection *query_columns{};
     uint32_t *query_fields{};
     size_t query_column_capacity{},query_field_capacity{};
-    pthread_t owner{};
+    threading::ThreadId owner{};
     uint64_t id{};
     vng_native_module_v1 module{};
     vng_ecsdb_api_v3 api{};

@@ -8,7 +8,7 @@
 #include "veingine/assets/pack.hpp"
 #include "veingine/ecs/world.hpp"
 #include <stdio.h>
-#include <pthread.h>
+#include "veingine/threading/thread.hpp"
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -210,8 +210,8 @@ void run(){
     check(s::asset_reference_release(ca,&wrong_type)==a::ASSET_INVALID&&same(wrong_type.handle,la.handle),
           "same owner wrong native type cannot release actual reference");
     ForeignThread attempt{};attempt.catalog=ca;attempt.lease=la;attempt.db=da;
-    pthread_t thread{};
-    check(!pthread_create(&thread,nullptr,foreign_thread,&attempt)&&!pthread_join(thread,nullptr),
+    veingine::threading::Thread thread{};
+    check(!veingine::threading::thread_start(&thread, foreign_thread, &attempt)&&!veingine::threading::thread_join(&thread),
           "nonowner mutation thread joined");
     check(attempt.requested.status==Status::request_failed&&attempt.requested.asset.status==a::ASSET_BUSY&&
           attempt.native_requested.status==Status::request_failed&&attempt.native_requested.asset.status==a::ASSET_BUSY&&

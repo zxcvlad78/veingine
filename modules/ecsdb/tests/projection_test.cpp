@@ -4,7 +4,7 @@
 #include "veingine/ecs/entity.hpp"
 #include "veingine/loop/core.hpp"
 #include <math.h>
-#include <pthread.h>
+#include "veingine/threading/thread.hpp"
 #include <string.h>
 #include <time.h>
 
@@ -140,8 +140,8 @@ void correctness(const char *plugin){
     w.sum-=uint64_t(w.expected[old.index].value)+w.expected[old.index].mark;--w.matches;
     first=spawn(w,21);check(first.index==old.index&&first.generation!=old.generation,"generation reuse");
     p.capacity=2;run(session,p,PROJECT_SELECTED);check(p.visited==w.matches&&p.sum==w.sum,"reused identity exact");
-    Foreign f{p.api};pthread_t thread{};
-    check(!pthread_create(&thread,nullptr,foreign,&f)&&!pthread_join(thread,nullptr)&&f.status==VNG_BAD_STATE,"foreign owner refusal");
+    Foreign f{p.api};veingine::threading::Thread thread{};
+    check(!veingine::threading::thread_start(&thread, foreign, &f)&&!veingine::threading::thread_join(&thread)&&f.status==VNG_BAD_STATE,"foreign owner refusal");
     check(d::native_session_close(session)==VNG_OK&&p.detached==1,"V3 static close");
     p=probe(w,2);ProjectionProbe *configuration=&p;
     check(d::native_session_open_library(w.db,plugin,VNG_ECSDB_CAPS_V3,&configuration,sizeof(configuration),&session)==VNG_OK&&

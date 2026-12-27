@@ -2,7 +2,7 @@
 #include "veingine/script/reference.hpp"
 #include "veingine/script/vm.hpp"
 #include <limits.h>
-#include <pthread.h>
+#include "veingine/threading/thread.hpp"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -270,8 +270,8 @@ static void thread_owner_test() {
     check(script_load_ref(vm, "owner", source, sizeof(source) - 1, &probe.reference, error, sizeof(error)) ==
               SCRIPT_OK,
           "owner callback", error);
-    pthread_t thread{};
-    check(pthread_create(&thread, nullptr, foreign_vm, &probe) == 0 && pthread_join(thread, nullptr) == 0,
+    veingine::threading::Thread thread{};
+    check(veingine::threading::thread_start(&thread, foreign_vm, &probe) == 0 && veingine::threading::thread_join(&thread) == 0,
           "probe thread");
     check(!probe.entered && script_references_used(vm) == 1 &&
               script_call_ref(vm, probe.reference, nullptr, 0, nullptr, nullptr, error, sizeof(error)) ==

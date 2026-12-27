@@ -5,7 +5,9 @@
 namespace veingine::ecsdb {
 struct NativeSession;
 // Owner-thread exclusive. Registry, ECS world and callback code/user state
-// must outlive session. The table is copied; native code is not sandboxed.
+// must outlive session, as must its creating thread. Close the session on
+// that thread while it is alive; caller synchronizes lifetime. The table is
+// copied; native code is not sandboxed.
 // Explicit granted capabilities must cover the module's required capabilities.
 // Output unchanged on failure. Error buffer is optional and caller-owned.
 vng_status native_session_open(const Database *,const vng_native_module_v1 &,

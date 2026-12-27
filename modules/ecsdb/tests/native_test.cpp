@@ -1,7 +1,7 @@
 #include "native_fixture.h"
 #include "native_test_support.hpp"
 #include "veingine/loop/core.hpp"
-#include <pthread.h>
+#include "veingine/threading/thread.hpp"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -103,8 +103,8 @@ int main(){
     check(d::native_session_open(f.db,module,VNG_ECSDB_CAPS_V1,&state,&session,error,sizeof(error))==VNG_OK&&session&&
         state.attached==1&&!e::ecs_stats(f.ecs).entities,"actual C attach, no world mutation");
     check(state.api->draft_reset(state.api->context)==VNG_BAD_STATE,"API outside callback forbidden");
-    Worker worker{session,VNG_OK};pthread_t thread{};
-    check(pthread_create(&thread,nullptr,other_thread,&worker)==0&&pthread_join(thread,nullptr)==0&&worker.result==VNG_BAD_STATE&&!state.ticks,
+    Worker worker{session,VNG_OK};veingine::threading::Thread thread{};
+    check(veingine::threading::thread_start(&thread, other_thread, &worker)==0&&veingine::threading::thread_join(&thread)==0&&worker.result==VNG_BAD_STATE&&!state.ticks,
         "wrong owner thread rejected");
     // Run the real C callback through the engine's fixed scheduler/loop.
     constexpr uint64_t step_ns=16666667;

@@ -1265,3 +1265,45 @@ min610.951ms cap60, normal exit. Inspected1280×800 frame differed in
 No owner machine build/GPU/thermal settings or stable binary changes;
 no push/LSan/Windows/macOS runtime claim; full asset file/atomic/other
 native portability and dense20Hz still open.
+
+
+## V239 — shared native script/session owner identity
+
+The VM and native ECSDB session use `threading::ThreadId` and native equality
+instead of direct POSIX calls. Explicit private CMake dependencies make
+standalone and installed SDK linking independent of transitive pthread
+flags. Six real foreign-thread regression tests use the native Thread API
+without changing their refusal/checksum/ownership assertions. The public
+native table is unchanged; creating-thread lifetime is part of the existing
+exclusive ownership contract. The optional managed host mutex remains
+separate and .NET was not re-tested in this slice.
+
+Root Linux Werror69/69 (14.99s), ASan/UBSan69/69 (16.57s), no-pkgconfig,
+including installed SDK and local TLS/RPC. Standalone script3/3 (.01s) and
+ECSDB8/8 (.03s). Actual MinGW x64 COFF compilation of script.cpp and
+native.cpp using genuine LuaJIT headers, Werror; neither a complete
+Windows link nor native Windows/macOS runtime.
+
+Seven strict alternating pairs of 100,000 Lua calls after 10,000 warm-up,
+the actual pre-change executable and identically built candidate. Verified
+checksum in every run, Lua peak bytes restricted27078/27102 (both builds),
+trusted38854 exact. Times in milliseconds:
+
+| Mode | Old median (min–max) | New median (min–max) |
+| --- | ---: | ---: |
+| Restricted | 32.306 (27.121–36.884) | 29.905 (27.603–33.143) |
+| Trusted JIT | 15.093 (12.897–23.700) | 13.422 (11.904–18.750) |
+
+Overlapping ranges; no claim that shared identity is a speedup or changes
+game FPS. Standalone Veinbash54/54 (3.83s), focused ASan5/5 (1.44s).
+Actual100k simple/dense Release/ASan exact moved1986024/1905792,
+fog/movement hashes f3a44f497f6312e8/8445c45a9c9a042c and
+b87acbab1d0aadb6/8bcbb2879a4797a7, stock0+3+0=3, health81,20 gather and
+combat ticks, exact tracked ECS/spatial/route/terrain/fog bytes versus
+V238. Dense active p50/p95 45.596/129.844 ms (not stable20Hz).
+Actual SDL/Mesa renderer2/2 (1.32s), dedicated60 ticks/2405 entities
+dropped0 (transport disabled),196 packed assets verified. Packed client
+9 timber/27.7s,9 events/99 particles,756/25 draws,121 draw starts
+minimum574.232ms cap60, normal exit. Inspected1280×800 frame differed in
+48/1024000 RGB pixels versus V238 (no intentional visual change).
+No owner build, GPU, binary, push or leak-free assertion.

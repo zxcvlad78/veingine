@@ -1,5 +1,6 @@
 #include "native_internal.hpp"
 #include "veingine/ecsdb/managed.hpp"
+#include <pthread.h>
 #include <hostfxr.h>
 #include <coreclr_delegates.h>
 #include <stdio.h>

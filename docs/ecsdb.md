@@ -84,7 +84,9 @@ table. Native modules implement a versioned `vng_native_module_v1` with
 with `native_session_open` on a bound ECSDB registry. Version, exact table
 size, required and granted capability flags, and all callbacks are checked
 before attach. It copies the module table, but borrows the registry, world,
-user state and native executable code; those outlive the session. A host
+user state and native executable code; those outlive the session. The
+creating thread must likewise remain alive until owner-thread close. Native
+owner checks use the same platform ThreadId API as LuaJIT and AssetServer. A host
 can stamp a live existing entity with `native_session_entity`. The
 `vng_entity` handle carries session identity, index and generation, and
 is rejected if stale or from another session. Session identity never

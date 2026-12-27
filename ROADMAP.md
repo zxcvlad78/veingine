@@ -168,6 +168,10 @@
   synchronization; Linux fault-injection startup/shutdown and metadata
   accounting, TSan/ASan/UBSan verified. Filesystem confinement and portable
   atomics remain separate blockers to full native Windows/macOS support.
+- [x] Shared LuaJIT VM/native ECSDB owner identity and actual foreign-thread
+  tests; independent CMake builds/installed SDK plus MinGW COFF compile.
+  Managed process mutex, other tool workers, atomics and native Windows/
+  macOS linkage/runtime remain.
 - [ ] Versioned public release docs, dependency graph/header checks, CI,
   Windows/macOS actual build/runtime,
   fuzzing, TSan/LSan where supported and reproducible performance checks.

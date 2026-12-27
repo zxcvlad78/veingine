@@ -4,10 +4,12 @@ The `veingine::script` module is independent of the game and has no knowledge of
 simulation ticks, graphics, or game Lua APIs. The application owns the VM and
 all native callback contexts. A VM has one owner thread; callbacks may not
 reenter it, destroy it, or throw C++ exceptions through Lua. Public VM and
-ScriptSystem entry points enforce the creation thread (`script_is_owner`);
+ScriptSystem entry points enforce the creation thread (`script_is_owner`)
+using the shared native `threading::ThreadId` and comparison primitives;
 foreign-thread requests reject before reading mutable VM/system state, queries
 return zero and destruction is a no-op. The owner must still synchronize
-lifetime against all outstanding callers. Raw `lua_State*` functions are only
+lifetime against all outstanding callers and destroy the VM before the
+creating thread exits. Raw `lua_State*` functions are only
 for trusted native callbacks on that owner thread. ScriptSystem accepts a
 callback AssetServer type only when both the schema token and loader context
 match the exact VM; it must outlive the loader and ScriptSystem. Native Lua C API
@@ -198,16 +200,14 @@ ctest --test-dir out/standalone-script --output-on-failure
 ```
 
 The module's CMake target owns its dependencies (LuaJIT, schedule, assets and
-algorithm), and registers VM, native-work budget and real ECS callback asset
+algorithm, threading), and registers VM, native-work budget and real ECS callback asset
 tests. Latest measurements are in [progress](../PROGRESS.md).
 
 ### Callback boundary benchmark
 
 ```sh
-c++ -O2 -std=c++20 -Wall -Wextra -Wpedantic -Werror -Imodules/script/include \
-  $(pkg-config --cflags luajit) modules/script/src/script.cpp modules/script/tests/script_test.cpp \
-  $(pkg-config --libs luajit) -pthread -o /tmp/veingine_script_test
-timeout 15 /tmp/veingine_script_test --benchmark
+cmake --build out/standalone-script -j1 --target veingine_script_test
+timeout 15 out/standalone-script/veingine_script_test --benchmark
 ```
 
 Both modes invoke the same pinned closure 100,000 times after 10,000 warm-up
