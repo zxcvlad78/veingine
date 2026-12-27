@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V217 — retained attachment LOD (27.12.2026). Ранее записанные
+Текущий проверенный срез: V218 — компактная сортировка частиц (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -29,6 +29,40 @@
   V216 revalidated 99/99 CPU (21.87s) and 99/99 ASan/UBSan (32.31s)
   with explicitly non-profiling official Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V218: компактная сортировка частиц 3D
+
+- Старый ParticlePass сортировал полные 72B Record (56B payload + depth,
+  index и padding) собственной heap sort, затем отправлял все поля в GL.
+  Теперь mesh alpha и particles используют единый compact stable index
+  ordering: binary64 LSD radix, comparison для малых наборов/portable
+  fallback. Particle source неизменен, сортируется только 4B индекс; один
+  gather payload для unordered, ordered передаётся прямо из caller buffer.
+- CPU scratch на native binary64 остаётся 72B/sprite (56+8+2*4), три
+  bounded allocations на весь pass вместо одной; per-frame allocations
+  отсутствуют. GPU instance stride/upload 72→56B (−22.2%, 1.6MB на 100k),
+  без изменения shader, alpha/depth/geometry или дополнительных entities.
+- Два сравнения с извлечённой из exact V217 фактической CPU preparation
+  (31 alternating samples, все выходные sprites совпадают, forced fallback
+  exact). 100k random p50 23.608→5.802ms и 23.843→5.899ms (4.04–4.07×),
+  ordered 12.113→1.277ms и 12.060→1.290ms (9.35–9.49×), ties
+  20.161→3.270ms и 21.060→3.496ms; reverse 3.42–3.54×. 99 sprites random
+  3.386→2.433µs и 3.394→2.393µs. Small p95 varies, some regressions;
+  isolated CPU preparation, no full-game FPS claim.
+- Actual 257 overlapping tinted/rotated sprites: 1157 changed pixels,
+  exact independent reference + before/after RGBA SHA, input immutable.
+  CPU exact 1,222,032 complete particle payloads (native+forced fallback),
+  existing mesh 3,220,290 complete records. Release Werror39/39 (7.64s);
+  ASan/UBSan11/11 (5.82s), actual SDL/Mesa GL; RGBA byte-identical to V217.
+  LSan unavailable in Cloud. Actual default Veinbash SDL/Mesa: 9 timber/27.70s,
+  9 extraction events/99 particles, 121 starts/minimum 489.696ms cap60,
+  final screenshot differs 66/1024000 RGB pixels vs V217; inspected, art
+  unchanged.
+  No owner GPU, native Win/macOS, full 267-test rerun or actual 100k full-game
+  validation. Stable owner binary not replaced.
+  Mesh shared sort: 100k random 4.595→4.544ms / 4.602→4.580ms;
+  99 random 4.388→1.751µs (first run). Some larger-small data p95/median
+  regressions recorded; no broad mesh FPS improvement claim.
 
 ### 27 декабря — V217: сохранение LOD модульных частей
 

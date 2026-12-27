@@ -65,6 +65,7 @@ See [AssetServer](assets.md) for native mesh/texture loading and tested hot relo
 - [Frustum culling diagnostics](#frustum-culling-diagnostics)
 - [Perspective and orthographic cameras](#perspective-and-orthographic-cameras)
 - [Shared mesh LOD hysteresis](#shared-mesh-lod-hysteresis)
+- [3D particle ordering](#3d-particle-ordering)
 - [Optional cascaded directional shadow atlas](#optional-cascaded-directional-shadow-atlas)
 - [Variable-duration atlas animation (optional renderer2d binding)](#variable-duration-atlas-animation-optional-renderer2d-binding)
   - [Portable authored sprite and atlas source binding](#portable-authored-sprite-and-atlas-source-binding)
@@ -808,7 +809,8 @@ transformed mesh bounds center (origin if unbounded). Equal depths follow
 extraction order. The physical tail begins in reverse extraction order; if it
 is already depth-ordered, reverse once. Otherwise use stable LSD byte sorting
 of compact source indices on exact finite binary64 keys (signed zeros canonical,
-uniform bytes skipped); non-native layout uses exact comparison with slot ties.
+uniform bytes skipped); small sets below one byte histogram and non-native
+layout use exact comparison with slot ties.
 Apply one source-to-destination permutation to whole records after sorting.
 Both ranges sort before reusing upload staging; depth, sortable keys and two
 index arrays fit within existing staging (at most 24 bytes per visible slot),
@@ -822,3 +824,41 @@ This is object sorting, not an order-independent or per-triangle compositor;
 intersecting or self-overlapping transparent geometry can still have artifacts.
 Callers must supply the valid target/depth configuration used for opaque draws.
 Veinbash visual material definitions accept optional boolean `alpha_blend`.
+
+## 3D particle ordering
+
+`ParticlePass` owns only bounded render scratch and native GL resources; the
+caller provides the simulation's camera-facing sprites and owns the typed
+atlas. It shares the 3D transparent mesh indirect depth sorter but uses
+forward caller order for equal depth. Signed zeros compare equal. Native
+binary64 keys use stable LSD byte distribution, comparison for small sets;
+non-binary64 uses exact double comparison and caller-index ties. A valid
+already back-to-front batch uploads its original immutable sprite array; an
+unordered batch gathers once from the sorted indices. No heap activity per
+frame. Native binary64 CPU scratch remains 72 bytes per capacity element
+(56-byte payload, 8-byte key, two 4-byte indices); GPU stride and upload
+are 56 bytes instead of the previous 72. At capacity 100,000 this removes
+1,600,000 requested GPU buffer bytes and the same upload bytes per full
+batch, without changing particle geometry, alpha or depth behavior. The
+GL driver may allocate additional storage.
+
+Two 31-sample alternating CPU preparation benchmarks on the same host
+used the exact V217 extraction/heap and V218 production order helper. Every
+complete ordered sprite was identical; portable comparison was tested too.
+Representative 100,000 random sprites p50/p95 were 23.608/27.067 ms →
+5.802/7.634 ms and 23.843/25.214 ms → 5.899/6.454 ms. Already ordered
+12.113/13.405 → 1.277/1.595 ms and 12.060/13.972 → 1.290/1.618 ms;
+repeated depths 20.161/21.800 → 3.270/3.776 ms and 21.060/24.542 →
+3.496/4.426 ms. These are isolated CPU preparation timings, not GL or game
+FPS. At 99 random sprites p50 improved by about 1.3–1.4×, while small
+p95 samples vary and some regress. Actual overlap and scene-depth tests
+validate pixels independently, not only sorted data.
+
+The shared mesh-tail sort was also measured against the exact V217 helper
+with complete 80-byte payload records. Two 100,000 random runs were
+4.595/6.453 → 4.544/5.662 ms and 4.602/5.068 → 4.580/4.891 ms (p50/p95).
+Small 99 random indices improved 4.388 → 1.751 µs in the first run;
+at 256 or 1,024 records some median/p95 values regressed, e.g. 256 tied
+9.117 → 9.596 µs. No generalized mesh speedup is claimed. The initial
+separate difference pass caused modest costs; final key encoding merges
+that calculation back into the existing traversal.

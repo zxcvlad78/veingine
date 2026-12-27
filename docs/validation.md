@@ -408,3 +408,21 @@ with 15 resolved sets and no optional policies, 121 draw starts/minimum
 555.141 ms in software GL. Both images were inspected.
 No general performance guarantee, new full aggregate count or owner GPU
 validation follows from the targeted test suite.
+
+## V218 particle ordering
+
+Actual old and new GL draws of 257 overlapping rotated/tinted sprites with
+repeated depths match the independently ordered reference exactly (1,157
+non-black pixels), preserve source data and match across Release/ASan/UBSan.
+Real scene occlusion, zero submission, overflow and invalid input remain
+covered. CPU reference fixture covers 1,222,032 complete sprite records,
+both native radix and forced comparison paths, already-ordered bypass and
+scratch sentinels. Existing 3,220,290 complete mesh-record permutations were
+retested using the shared sorter. Release Werror 39/39 (7.64s) and
+ASan/UBSan 11/11 (5.82s) with actual SDL/Mesa OpenGL.
+Real default Veinbash game delivered 9 timber in 27.70 simulated seconds,
+with 9 extraction events/99 particles; frame cap60 sequencing passed
+(121 starts, minimum 489.696 ms software GL). Final evaluated image differs
+from V217 at 66 of 1,024,000 RGB pixels, visually unchanged.
+See [measured CPU preparation](scene.md#3d-particle-ordering) for performance
+and capacity arithmetic. No owner GPU FPS or full game throughput claim.

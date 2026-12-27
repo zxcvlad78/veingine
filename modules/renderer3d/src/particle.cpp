@@ -1,4 +1,5 @@
 #include "veingine/renderer3d/particle.hpp"
+#include "particle_order.hpp"
 #include "veingine/graphics/detail/gl.hpp"
 #include "veingine/graphics/shader.hpp"
 #include <limits.h>
@@ -41,24 +42,8 @@ void main(){
     output_color=vec4(texel.rgb*color.rgb,a);
 }
 )GLSL";
-struct Record {ParticleSprite sprite; double depth; uint32_t index;};
 static_assert(sizeof(ParticleSprite)==14*sizeof(float));
 bool finite(Vec3 p){return isfinite(p.x)&&isfinite(p.y)&&isfinite(p.z);}
-bool less(const Record &a,const Record &b){return a.depth!=b.depth?a.depth<b.depth:a.index>b.index;}
-void swap(Record &a,Record &b){const auto tmp=a;a=b;b=tmp;}
-void sort(Record *a,uint32_t n){
-    // Build min heap and extract nearer records to the end. Exact tie-break
-    // preserves caller order; no libc allocation or unstable alpha ordering.
-    auto sift=[&](uint32_t root,uint32_t count){
-        while(root<count/2){uint32_t child=root*2+1;
-            if(child+1<count&&less(a[child+1],a[child]))++child;
-            if(!less(a[child],a[root]))break;
-            swap(a[root],a[child]);root=child;
-        }
-    };
-    for(uint32_t i=n/2;i;--i)sift(i-1,n);
-    for(uint32_t i=n;i>1;--i){swap(a[0],a[i-1]);sift(0,i-1);}
-}
 struct State {
     GLint program{},vao{},array{},active{},texture{},depth_func{},src_rgb{},dst_rgb{},src_a{},dst_a{},eq_rgb{},eq_a{};
     GLboolean blend{},depth{},cull{},write{};
@@ -83,7 +68,14 @@ void restore(const State &s){
     enable(GL_BLEND,s.blend);enable(GL_DEPTH_TEST,s.depth);enable(GL_CULL_FACE,s.cull);
 }
 }
-struct ParticlePass {Record *records;uint32_t max,submitted,program,vao,vbo;GLint vp,right,up,sheet;};
+struct ParticlePass {
+    ParticleSprite *sprites;
+    void *keys;
+    uint32_t *indices;
+    uint32_t max,submitted,program,vao,vbo;
+    GLint vp,right,up,sheet;
+    bool binary64;
+};
 bool particle_sprite_valid(const ParticleSprite &p){
     if(!finite(p.center)||!isfinite(p.width)||!isfinite(p.height)||p.width<=0||p.height<=0||!isfinite(p.rotation))return false;
     for(float v:p.uv)if(!isfinite(v)||v<0||v>1)return false;
@@ -92,26 +84,34 @@ bool particle_sprite_valid(const ParticleSprite &p){
     return p.color[3]<=1;
 }
 ParticlePass *particle_pass_create(uint32_t max,graphics::RenderError *error){
-    if(!max||max>INT_MAX||size_t(max)>size_t(PTRDIFF_MAX)/sizeof(Record))
+    const bool binary64=detail::native_binary64();
+    const size_t key_size=binary64?sizeof(uint64_t):sizeof(double);
+    if(!max||max>INT_MAX||size_t(max)>size_t(PTRDIFF_MAX)/sizeof(ParticleSprite)||
+       size_t(max)>size_t(PTRDIFF_MAX)/key_size||size_t(max)>size_t(PTRDIFF_MAX)/(2*sizeof(uint32_t)))
         {render_fail(error,"invalid particle capacity");return nullptr;}
     if(!gl_begin(error))return nullptr;
     auto *p=static_cast<ParticlePass *>(calloc(1,sizeof(ParticlePass)));
     if(!p){render_fail(error,"particle allocation failed");return nullptr;}
-    p->max=max;p->records=static_cast<Record *>(malloc(size_t(max)*sizeof(Record)));
-    if(!p->records||!graphics::shader_link_source(vertex,fragment,&p->program,error)){
+    p->max=max;p->binary64=binary64;
+    p->sprites=static_cast<ParticleSprite *>(malloc(size_t(max)*sizeof(ParticleSprite)));
+    p->keys=malloc(size_t(max)*key_size);
+    p->indices=static_cast<uint32_t *>(malloc(size_t(max)*2*sizeof(uint32_t)));
+    if(!p->sprites||!p->keys||!p->indices){
+        render_fail(error,"particle scratch allocation failed");particle_pass_destroy(p);return nullptr;}
+    if(!graphics::shader_link_source(vertex,fragment,&p->program,error)){
         particle_pass_destroy(p);return nullptr;}
     p->vp=glGetUniformLocation(p->program,"vp");p->right=glGetUniformLocation(p->program,"camera_right");
     p->up=glGetUniformLocation(p->program,"camera_up");p->sheet=glGetUniformLocation(p->program,"sheet");
     if(p->vp<0||p->right<0||p->up<0||p->sheet<0){render_fail(error,"particle shader uniforms");particle_pass_destroy(p);return nullptr;}
     GLint vao{},array{};glGetIntegerv(GL_VERTEX_ARRAY_BINDING,&vao);glGetIntegerv(GL_ARRAY_BUFFER_BINDING,&array);
     glGenVertexArrays(1,&p->vao);glGenBuffers(1,&p->vbo);glBindVertexArray(p->vao);glBindBuffer(GL_ARRAY_BUFFER,p->vbo);
-    glBufferData(GL_ARRAY_BUFFER,GLsizeiptr(size_t(max)*sizeof(Record)),nullptr,GL_STREAM_DRAW);
+    glBufferData(GL_ARRAY_BUFFER,GLsizeiptr(size_t(max)*sizeof(ParticleSprite)),nullptr,GL_STREAM_DRAW);
     const size_t offsets[]{offsetof(ParticleSprite,center),offsetof(ParticleSprite,width),
                            offsetof(ParticleSprite,uv),offsetof(ParticleSprite,color)};
     const GLint widths[]{3,3,4,4};
     for(GLuint i=0;i<4;++i){
-        glEnableVertexAttribArray(i);glVertexAttribPointer(i,widths[i],GL_FLOAT,GL_FALSE,sizeof(Record),
-            reinterpret_cast<const void *>(offsetof(Record,sprite)+offsets[i]));glVertexAttribDivisor(i,1);
+        glEnableVertexAttribArray(i);glVertexAttribPointer(i,widths[i],GL_FLOAT,GL_FALSE,sizeof(ParticleSprite),
+            reinterpret_cast<const void *>(offsets[i]));glVertexAttribDivisor(i,1);
     }
     glBindVertexArray(GLuint(vao));glBindBuffer(GL_ARRAY_BUFFER,GLuint(array));
     if(!p->vao||!p->vbo||!gl_ok(error,"particle buffer setup")){particle_pass_destroy(p);return nullptr;}
@@ -121,7 +121,7 @@ void particle_pass_destroy(ParticlePass *p){
     if(!p)return;
     if(p->vao)glDeleteVertexArrays(1,&p->vao);
     if(p->vbo)glDeleteBuffers(1,&p->vbo);
-    graphics::shader_destroy(&p->program);free(p->records);free(p);
+    graphics::shader_destroy(&p->program);free(p->indices);free(p->keys);free(p->sprites);free(p);
 }
 uint32_t particle_pass_submitted(const ParticlePass *p){return p?p->submitted:0;}
 bool particle_pass_draw(ParticlePass *p,const graphics::Texture &atlas,const View3D &view,const Matrix4 &vp,
@@ -135,22 +135,16 @@ bool particle_pass_draw(ParticlePass *p,const graphics::Texture &atlas,const Vie
     for(float v:vp.values)if(!isfinite(v))return render_fail(error,"invalid particle VP");
     Matrix4 orientation{};
     if(!view_look_at(&orientation,view.eye,view.target,view.up))return render_fail(error,"invalid particle camera");
-    for(uint32_t i=0;i<count;++i){
-        if(!particle_sprite_valid(sprites[i]))return render_fail(error,"invalid particle sprite");
-        const auto &c=sprites[i].center;
-        const double depth=-(double(orientation.values[2])*(double(c.x)-view.eye.x)+
-            double(orientation.values[6])*(double(c.y)-view.eye.y)+double(orientation.values[10])*(double(c.z)-view.eye.z));
-        if(!isfinite(depth))return render_fail(error,"particle depth overflow");
-        p->records[i]={sprites[i],depth,i};
-    }
-    sort(p->records,count);
+    const ParticleSprite *upload{};
+    if(!detail::particle_order(sprites,count,view.eye,orientation,p->binary64,p->keys,p->indices,p->sprites,&upload))
+        return render_fail(error,"invalid particle sprite or depth");
     if(!gl_begin(error))return false;
     State old{};capture(old);
     glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LESS);glDepthMask(GL_FALSE);glDisable(GL_CULL_FACE);
     glEnable(GL_BLEND);glBlendEquationSeparate(GL_FUNC_ADD,GL_FUNC_ADD);
     glBlendFuncSeparate(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA,GL_ZERO,GL_ONE);
     glUseProgram(p->program);glBindVertexArray(p->vao);glBindBuffer(GL_ARRAY_BUFFER,p->vbo);
-    glBufferSubData(GL_ARRAY_BUFFER,0,GLsizeiptr(size_t(count)*sizeof(Record)),p->records);
+    glBufferSubData(GL_ARRAY_BUFFER,0,GLsizeiptr(size_t(count)*sizeof(ParticleSprite)),upload);
     glBindTexture(GL_TEXTURE_2D,atlas.id);glUniform1i(p->sheet,0);
     glUniformMatrix4fv(p->vp,1,GL_FALSE,vp.values);
     glUniform3f(p->right,orientation.values[0],orientation.values[4],orientation.values[8]);

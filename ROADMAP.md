@@ -109,6 +109,8 @@
 - [x] Veinbash presentation: preserve native attachment/section mesh LOD across
   animation updates, optional authored hysteresis, exact handle and stale
   regression; 2000 spurious transitions eliminated per 1000 distant frames.
+- [x] 3D particles: shared compact stable depth ordering, direct already-ordered
+  upload, 56B GPU instance stride, exact alpha frames and 100k CPU comparison.
 - [ ] 3D: further LOD/particles and advanced material/lighting features.
 - [ ] 2D/3D: advance batching, materials, lighting/shadows, culling, animated
   assets, transparent rendering, particles, LOD/streaming, profiling actual
