@@ -1,3 +1,4 @@
+#include "veingine/assets/file_io.hpp"
 #include "veingine/assets/file_metadata.hpp"
 #include "admission.hpp"
 #include "security_config.hpp"
@@ -28,8 +29,7 @@ bool decode_hex(const char *text,size_t n,uint8_t (&out)[admission_token_bytes])
     return true;
 }
 bool read_exact(int fd,void *data,size_t bytes){
-    auto *p=static_cast<uint8_t *>(data);size_t pos=0;
-    while(pos<bytes){const auto n=read(fd,p+pos,bytes-pos);if(n<0&&errno==EINTR)continue;if(n<=0)return false;pos+=size_t(n);}
+    if(!assets::file_read_exact(fd,data,bytes))return false;
     uint8_t extra{};ssize_t n;do n=read(fd,&extra,1);while(n<0&&errno==EINTR);
     net::net_secure_clear(&extra,sizeof(extra));return n==0;
 }

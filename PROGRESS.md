@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V268 — shared native file metadata comparisons (28.12.2026). Ранее записанные
+Текущий проверенный срез: V269 — bounded native descriptor transfers (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -31,6 +31,54 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 28 декабря — V269: общие exact descriptor transfers
+
+- AssetServer worker, vngpck, native PCM, Schema, MatchSave and the
+  existing admission file reader shared duplicated read/pread/pwrite
+  loops. New small public `assets/file_io.hpp` and native
+  `file_io.cpp` own exact transfers; one compile-time loop, no
+  dynamic dispatch, extra allocation or syscall. Native signed offset
+  and span preflight, bounded count, EINTR retry, short positive transfer,
+  early EOF/zero write progress EIO, native errno unchanged on failure.
+  Immediate success after a complete positive transfer avoids additional
+  loop work. Zero byte operations are no-ops; null nonempty buffers
+  fail EINVAL. Caller retains descriptors, file/type/path/security checks,
+  byte budgets, snapshot and atomic publication logic. Existing admission
+  EOF check, PCM memory path and caller error policies retained. Not
+  transactional I/O or a native Windows/macOS backend.
+- Actual private regular-file regression exercises partial read/write,
+  EINTR once, exact offsets and current-position preservation, native EOF,
+  injected mid-transfer errors and zero progress, prefix contents,
+  EOVERFLOW/EINVAL before I/O, native EBADF. No network/external test.
+- Cloud GCC Release CPU1, five paired AB/BA runs of final candidate:
+  100k actual 64-byte packed reads p50 55.052→55.503ms (+0.82%),
+  p95 56.835→59.174ms (+4.12%), exact digest and 227 B metadata.
+  Native WAV numerical fixture decoding (no game audio asset):
+  128-frame stereo ×1000 loads p50 3.906→3.785ms,
+  p95 4.116→4.095; one million stereo frames p50 3.333→2.825ms,
+  p95 6.469→4.984; exact decoded sample values/digests
+  f9a095831c30a325 and 7d5d1a3dc0e2a725.
+  First generalized loop candidate had pack +6.18% and small PCM
+  +17.21% p50; measured final near parity and improved PCM medians
+  after immediate full-transfer completion path. Mixed VM timings,
+  no universal performance claim.
+- Broad Level V3 exact-format regression, three paired runs
+  4096 schema /100k load p50 293.199→262.004ms,
+  p95 333.524→299.527; exact wire 38,450,024 B,
+  digest6f0b5779b88f43d6, world56,805,196 B.
+  Not attributed to the file transfer kernel (Level uses stdio).
+- Root Werror Release actual optional Bullet/Jolt5.7.0/Box2D3.1.1,
+  SDL/Mesa render/audio/TLS/examples/client ON, editor ON for
+  existing integration only: 256/256 CPU (48.53s), relocated SDK12/12;
+  standalone Debug Werror ASan/UBSan assets15/15, schema3/3,
+  Level4/4 (22/22; LSan disabled). Actual SDL/Mesa GL9/9 (131.91s),
+  including inventory, native combat/replacement and MatchSave reload,
+  client and existing editor smokes. Owner GPU and installed binaries
+  not tested or modified.
+- [Exact native descriptor transfer contract](docs/assets.md#exact-native-descriptor-transfers).
+  Next: measure and optimize actual UI glyph lookup without extra
+  per-frame allocations or changing custom font/fallback semantics.
 
 ### 28 декабря — V268: единые native file metadata comparisons
 

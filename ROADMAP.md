@@ -157,8 +157,12 @@
   metadata handling; preserve the distinct chosen/confined file contracts.
   All production timestamp comparisons share one native helper; 10
   consumers built, native nanoseconds, exact field and GPU smoke checks.
-- [ ] Consolidate exact native descriptor read/positioned read/write
+- [x] Consolidate exact native descriptor read/positioned read/write
   loops; preserve partial progress, EINTR, bounded spans and error mapping.
+  Native fault and true file tests, actual pack/PCM paired results,
+  no file ownership/publication changes or platform portability claim.
+- [ ] Optimize actual UI glyph lookup while retaining sorted custom-font
+  first-match, missing-glyph fallback and exact layout geometry.
 - [x] Level V3 load/staging: bounded actual decoded custom ordinals,
   shared native insertion, dense and legacy/history fallback, atomic
   replacement and stable parents. Actual 100k authored/4096 custom

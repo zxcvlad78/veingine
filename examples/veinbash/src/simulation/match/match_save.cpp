@@ -1,3 +1,4 @@
+#include "veingine/assets/file_io.hpp"
 #include "veingine/assets/file_metadata.hpp"
 #include "simulation/actors/mobility.hpp"
 #include "simulation/match/match_save.hpp"
@@ -242,8 +243,7 @@ MatchSaveStatus read_buffer(const char *path,Buffer &b,MatchSaveLimits l){
         else{
             b.size=b.capacity=size_t(before.st_size);b.data=static_cast<uint8_t *>(malloc(b.size));
             if(!b.data)status=MATCH_SAVE_LIMIT;
-            else{size_t read_bytes=0;while(read_bytes<b.size){const ssize_t got=read(fd,b.data+read_bytes,b.size-read_bytes);if(got<0&&errno==EINTR)continue;if(got<=0)break;read_bytes+=size_t(got);}
-                if(read_bytes==b.size&&fstat(fd,&after)==0&&assets::file_same_snapshot(before,after))status=MATCH_SAVE_OK;}
+            else if(assets::file_read_exact(fd,b.data,b.size)&&fstat(fd,&after)==0&&assets::file_same_snapshot(before,after))status=MATCH_SAVE_OK;
         }
     }
     close(fd);return status;

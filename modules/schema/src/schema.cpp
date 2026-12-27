@@ -1,3 +1,4 @@
+#include "veingine/assets/file_io.hpp"
 #include "veingine/assets/file_metadata.hpp"
 #include "veingine/algorithm/utf8.hpp"
 #include "veingine/schema/schema.hpp"
@@ -648,17 +649,8 @@ bool read_source(const char *path, char **source) {
     size_t n = ok ? size_t(before.st_size) : 0;
     auto *buf = ok ? static_cast<char *>(malloc(n + 1)) : nullptr;
     ok = buf != nullptr;
-    size_t pos = 0;
-    while (ok && pos < n) {
-        const ssize_t got = read(fd, buf + pos, n - pos);
-        if (got < 0 && errno == EINTR)
-            continue;
-        if (got <= 0) {
-            ok = false;
-            break;
-        }
-        pos += size_t(got);
-    }
+    if (ok)
+        ok = assets::file_read_exact(fd, buf, n);
     if (ok)
         ok = fstat(fd, &after) == 0 && assets::file_same_size_and_times(before, after) && !memchr(buf, 0, n);
     close(fd);

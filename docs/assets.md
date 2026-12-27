@@ -13,6 +13,7 @@ registered with its own decode/finalize/destroy functions.
 - [Custom types](#custom-types)
 - [Mesh and file catalog](#mesh-and-file-catalog)
 - [Native file metadata comparisons](#native-file-metadata-comparisons)
+- [Exact native descriptor transfers](#exact-native-descriptor-transfers)
 - [Atomic chosen-path writer (V266)](#atomic-chosen-path-writer-v266)
 - [Build and verification](#build-and-verification)
   - [Raw-byte sources](#raw-byte-sources)
@@ -232,6 +233,28 @@ inline comparisons do not open, close or read any file, perform no
 allocation or extra syscall, and are not byte-content equality or
 filesystem transactions. Native Linux stat fields are centralized;
 native macOS/Windows file I/O remains unimplemented/unverified.
+
+## Exact native descriptor transfers
+
+`assets/file_io.hpp` provides `file_read_exact`, `file_read_exact_at`
+and `file_write_exact_at`. A single native loop retries EINTR, advances
+after positive short transfers, and returns immediately when all bytes
+have transferred. Each request stays within the native signed count;
+the positioned operations reject an unrepresentable signed offset/span
+with EOVERFLOW before issuing I/O. Empty transfers are no-ops; null
+nonempty buffers report EINVAL; premature EOF or zero write progress
+reports EIO. Native syscall failures remain in errno.
+
+The caller retains descriptor ownership, type/path checks, source limits,
+snapshot verification and publication. A failed transfer may have moved
+a prefix and does not roll back file or buffer contents. The atomic writer
+is still the separate publication mechanism; positioned writes require a
+descriptor without append semantics. Worker/schema/MatchSave and the
+existing admission file reader share exact sequential I/O; admission's
+separate end-of-file check remains. PCM's memory path stays a bounded
+direct copy; native WAV and vngpck share positioned transfers. No extra
+resident memory, allocations or syscalls. This is native POSIX descriptor
+I/O, not a fully implemented Windows/macOS filesystem backend.
 
 ## Atomic chosen-path writer (V266)
 

@@ -1,3 +1,4 @@
+#include "veingine/assets/file_io.hpp"
 #include "veingine/assets/file_metadata.hpp"
 #include "veingine/assets/pack.hpp"
 #include "veingine/assets/file.hpp"
@@ -60,22 +61,6 @@ bool limits_valid(const PackLimits &l){
            l.max_package_bytes>=header_size&&l.max_package_bytes<=uint64_t(INT64_MAX);
 }
 bool snapshot(int fd,const struct stat &saved){struct stat now{};return fstat(fd,&now)==0&&file_same_snapshot(saved,now);}
-bool read_at(int fd,uint64_t pos,void *out,size_t size){
-    auto *p=static_cast<uint8_t *>(out);
-    while(size){const size_t n=size>size_t(SSIZE_MAX)?size_t(SSIZE_MAX):size;const ssize_t got=pread(fd,p,n,off_t(pos));
-        if(got<0&&errno==EINTR)continue;
-        if(got<=0)return false;
-        p+=got;pos+=uint64_t(got);size-=size_t(got);
-    }return true;
-}
-bool write_at(int fd,uint64_t pos,const void *in,size_t size){
-    auto *p=static_cast<const uint8_t *>(in);
-    while(size){const size_t n=size>size_t(SSIZE_MAX)?size_t(SSIZE_MAX):size;const ssize_t got=pwrite(fd,p,n,off_t(pos));
-        if(got<0&&errno==EINTR)continue;
-        if(got<=0)return false;
-        p+=got;pos+=uint64_t(got);size-=size_t(got);
-    }return true;
-}
 bool canonical(const char *key,size_t size,char *scratch,size_t cap){
     // Strict wire paths, unlike AssetServer caller aliases, cannot contain
     // redundant components. A terminator must be inside the validated span.
@@ -104,7 +89,7 @@ AssetError asset_pack_open(const char *path,const PackLimits &l,AssetPack **out)
     if(p->fd<0||fstat(p->fd,&p->file)!=0)return fail(ASSET_IO);
     if(p->file.st_size<0||uint64_t(p->file.st_size)>l.max_package_bytes)return fail(ASSET_LIMIT);
     const uint64_t total=uint64_t(p->file.st_size);uint8_t h[header_size]{};
-    if(total<header_size||!read_at(p->fd,0,h,sizeof(h))||memcmp(h,magic,8)||read_u32_le(h+8)!=0)return fail(ASSET_DECODE);
+    if(total<header_size||!file_read_exact_at(p->fd,0,h,sizeof(h))||memcmp(h,magic,8)||read_u32_le(h+8)!=0)return fail(ASSET_DECODE);
     const uint32_t count=read_u32_le(h+12);const uint64_t start=u64(h+16),length=u64(h+24);
     if(count>l.max_entries||length>l.max_table_bytes||length>SIZE_MAX||count>SIZE_MAX/sizeof(PackEntry))return fail(ASSET_LIMIT);
     if(start<header_size||start>total||length!=total-start||count>length/(record_size+2)||read_u32_le(h+36)!=0)return fail(ASSET_DECODE);
@@ -114,7 +99,7 @@ AssetError asset_pack_open(const char *path,const PackLimits &l,AssetPack **out)
     if(count)p->entries=static_cast<PackEntry *>(calloc(count,sizeof(PackEntry)));
     auto *scratch=count?static_cast<char *>(malloc(l.max_path_bytes)):nullptr;
     if((length&&!p->table)||(count&&(!p->entries||!scratch))){free(scratch);return fail(ASSET_MEMORY);}
-    if(!read_at(p->fd,start,p->table,p->table_size)||crc(p->table,p->table_size)!=read_u32_le(h+32)){free(scratch);return fail(ASSET_DECODE);}
+    if(!file_read_exact_at(p->fd,start,p->table,p->table_size)||crc(p->table,p->table_size)!=read_u32_le(h+32)){free(scratch);return fail(ASSET_DECODE);}
     size_t cursor=0,key_bytes=0;uint64_t payload=header_size;bool valid=true;
     for(uint32_t i=0;i<count&&valid;++i){
         if(p->table_size-cursor<record_size){valid=false;break;}
@@ -150,7 +135,7 @@ AssetError asset_pack_open(const char *path,const PackLimits &l,AssetPack **out)
 namespace {
 AssetError read_payload(const AssetPack *p,const PackEntry &e,void *output,size_t size){
     if(size!=e.size||(size&&!output))return {ASSET_INVALID,0};
-    if(!snapshot(p->fd,p->file)||!read_at(p->fd,e.offset,output,size)||!snapshot(p->fd,p->file))return {ASSET_IO,EAGAIN};
+    if(!snapshot(p->fd,p->file)||!file_read_exact_at(p->fd,e.offset,output,size)||!snapshot(p->fd,p->file))return {ASSET_IO,EAGAIN};
     return crc(output,size)==e.crc?AssetError{ASSET_OK,0}:AssetError{ASSET_DECODE,0};
 }
 }
@@ -220,7 +205,7 @@ AssetError asset_pack_write(const char *root,const char *dest,const char *const 
             uint64_t read=0;uint32_t sum=UINT32_MAX;bool ok=true;
             while(read<size){
                 const size_t part=size-read>sizeof(buffer)?sizeof(buffer):size_t(size-read);
-                if(!read_at(source,read,buffer,part)||!write_at(fd,payload+read,buffer,part)){ok=false;break;}
+                if(!file_read_exact_at(source,read,buffer,part)||!file_write_exact_at(fd,payload+read,buffer,part)){ok=false;break;}
                 sum=crc_update(sum,buffer,part);read+=part;
             }
             ok=ok&&snapshot(source,before);close(source);
@@ -231,7 +216,7 @@ AssetError asset_pack_write(const char *root,const char *dest,const char *const 
         }
         uint8_t h[header_size]{};memcpy(h,magic,8);write_u32_le(h+12,w.count);
         put64(h+16,payload);put64(h+24,w.table_size);write_u32_le(h+32,crc(w.table,w.table_size));
-        if(!write_at(fd,0,h,sizeof(h))||!write_at(fd,payload,w.table,w.table_size))return fail(ASSET_IO,errno);
+        if(!file_write_exact_at(fd,0,h,sizeof(h))||!file_write_exact_at(fd,payload,w.table,w.table_size))return fail(ASSET_IO,errno);
         return true;
     },&context);
     const int error=errno;

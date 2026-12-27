@@ -1,3 +1,4 @@
+#include "veingine/assets/file_io.hpp"
 #include "veingine/assets/file_metadata.hpp"
 #include "veingine/assets/pcm.hpp"
 #include "veingine/assets/file.hpp"
@@ -132,22 +133,7 @@ static bool read_at(const WaveInput &in, uint64_t offset, void *out, size_t byte
         memcpy(out, in.bytes + static_cast<size_t>(offset), bytes);
         return true;
     }
-    auto *p = static_cast<uint8_t *>(out);
-    while (bytes) {
-        const off_t position = static_cast<off_t>(offset);
-        if (position < 0 || static_cast<uint64_t>(position) != offset)
-            return false;
-        const ssize_t n = pread(in.fd, p, bytes, position);
-        if (n < 0 && errno == EINTR)
-            continue;
-        if (n <= 0)
-            return false;
-        const size_t count = static_cast<size_t>(n);
-        p += count;
-        offset += count;
-        bytes -= count;
-    }
-    return true;
+    return file_read_exact_at(in.fd, offset, out, bytes);
 }
 static bool parse_wave(const WaveInput &in, WaveFormat *w) {
     uint8_t header[12];

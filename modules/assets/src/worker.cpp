@@ -1,3 +1,4 @@
+#include "veingine/assets/file_io.hpp"
 #include "veingine/assets/file_metadata.hpp"
 #include "internal.hpp"
 #include <errno.h>
@@ -64,19 +65,10 @@ static AssetError read_file(AssetServer *s, Work &work, const char *path) {
         }
         work.input_size = size;
     }
-    size_t pos = 0;
-    while (pos < size) {
-        const size_t remaining = size - pos;
-        const size_t count = remaining > size_t(SSIZE_MAX) ? size_t(SSIZE_MAX) : remaining;
-        const ssize_t n = read(fd, work.input + pos, count);
-        if (n < 0 && errno == EINTR)
-            continue;
-        if (n <= 0) {
-            const int error = n < 0 ? errno : EIO;
-            close(fd);
-            return {ASSET_IO, error};
-        }
-        pos += size_t(n);
+    if (!file_read_exact(fd, work.input, size)) {
+        const int error = errno;
+        close(fd);
+        return {ASSET_IO, error};
     }
     const int rc = fstat(fd, &after);
     const int error = errno;
