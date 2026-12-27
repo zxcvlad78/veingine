@@ -4,7 +4,6 @@
 #include "veingine/threading/thread.hpp"
 #include "veingine/threading/sync.hpp"
 #include <errno.h>
-#include <stdio.h>
 #include <stdlib.h>
 
 namespace veingine::jobs {
@@ -36,9 +35,7 @@ static JobResult result(JobStatus status, int error = 0) { return {status, error
 // Resource creation and join errors have explicit recovery. A broken native
 // synchronization invariant after admission cannot safely continue mutating a
 // shared queue or release storage that may still have waiters.
-static void sync_or_abort(int error){
-    if(error){fprintf(stderr,"veingine jobs: native synchronization invariant failed (%d)\n",error);abort();}
-}
+static void sync_or_abort(int error){threading::require_sync(error,"jobs");}
 
 static bool execute(JobRangeFn fn, void *context, JobRange range) {
     const bool previous = inside_callback;

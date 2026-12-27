@@ -12,6 +12,7 @@ elseif(UNIX)
 else()
     message(FATAL_ERROR "Veingine threading requires a native POSIX or Windows backend")
 endif()
+target_sources(veingine_threading PRIVATE src/sync.cpp)
 target_compile_features(veingine_threading PUBLIC cxx_std_20)
 set_target_properties(veingine_threading PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(veingine_threading PUBLIC

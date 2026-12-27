@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V237 — native threading and jobs ownership (27.12.2026). Ранее записанные
+Текущий проверенный срез: V238 — AssetServer native workers (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -29,6 +29,40 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V238: AssetServer native workers
+
+- AssetServer owner ID/worker handles/mutex/condition now use the same
+  native `threading` module as jobs, private CMake dependency. Shared
+  fail-stop diagnostic for unrecoverable admitted synchronization invariants.
+  Worker joins checked before freeing any worker-visible memory, invoking
+  resident cleanup or closing captured root/pack. Ordinary resource-create
+  failures still unwind; failed native join in raw-pointer consuming teardown
+  or partial startup rollback diagnoses and fails-stop, preserving existing
+  callback-exception consumption and ASSET_BUSY/INVALID contracts. No fake
+  Windows file portability: confined file APIs and atomics unchanged.
+- Actual Linux failure matrix10 allocation/1 mutex/1 condition/3 worker
+  acquisition failures all recover; child negative controls inject failed
+  join during partial creation and resident destruction (sentinel) and
+  require SIGABRT before release. Werror standalone assets12/12 (.35s),
+  ASan/UBSan12/12 (.45s), TSan12/12 (.61s). Root no-pkgconfig CPU
+  Werror69/69 (19.63s), ASan/UBSan69/69 (25.62s).
+- 20k real asynchronous memory resources, 7 alternating pairs in one
+  worker+caller, before/after exact digest81dc3b59951b5532, payload1268890B,
+  metadata4102736→4102744 (+8B per worker, no extra per asset). Total median
+  19.535→20.247ms (regression), request15.447→16.067, drain.480→.472,
+  get/release1.470→1.398, destroy.629→.651. No performance gain claim.
+- Standalone Werror game54/54 (8.07s), focused ASan5/5 (6.28s), actual
+  100k simple/dense Release and ASan exact fog/movement/stock/health/moved
+  and tracked bytes. Windows threading/jobs cross-build updated for shared
+  sync diagnostic; full AssetServer Windows still blocked by file/atomic APIs.
+- Actual SDL/Mesa GL renderer2/2 (2.70s), dedicated60 ticks/2405 entities
+  dropped0 (transport disabled),196 packed assets verified. Packed client
+  delivered9 timber/27.7s,9 extraction events/99 particles,756/25 draws,
+  121 draw starts min610.951ms (60FPS cap). Inspected frame1280×800 differs
+  in 88/1024000 RGB pixels versus V237; no intentional art change.
+- Next: portable owner identity/atomics; no owner binary/build/push or native
+  Windows AssetServer runtime claim.
 
 ### 27 декабря — V237: native threading and jobs ownership
 

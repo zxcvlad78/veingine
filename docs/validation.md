@@ -1201,3 +1201,67 @@ No owner machine build/GPU/thermal settings or stable binary changes;
 no push, no Windows/macOS native engine runtime, no LSan, optional physics
 or .NET rerun. Next migrate AssetServer's native worker and owner lifecycle;
 filesystem/atomic port separate.
+
+
+## V238 AssetServer native worker ownership
+
+AssetServer now uses shared `threading::ThreadId`, native `Thread`,
+`Mutex`/`Condition`, and native identity comparison. No asset-specific
+thread trampoline or duplicate synchronization failure diagnostics; jobs
+and assets share `threading::require_sync`. Private module dependency,
+internal tests explicitly link the real dependency. Worker handle array is
+zero-initialized, metadata accounting uses exact native wrapper size.
+Linux worker +8B, no added per-asset allocation; root confined file reads,
+atomic payload accounting, callback exceptions and owner policy unchanged.
+
+Ordinary acquisition failure still releases all partially acquired state.
+Consuming owning raw-pointer teardown (including startup rollback) cannot
+safely lose a native join error and free worker-visible memory, so a failed
+native synchronization invariant is diagnosed and fails-stop before
+releasing any resident resource or source/arena buffer. Unlike JobPool's
+explicit retryable owning-handle API, there is no new AssetServer BUSY
+contract after shutdown has started; ASSET_BUSY/INVALID still mean no
+teardown and callback-exception status consumes on completion as before.
+Actual native Linux failure injection covers 10 allocations, 1 mutex,
+1 condition and 3 workers, all successful retries. Two child negative
+controls induce join failure during partial creation and resident teardown
+and verify SIGABRT; resident cleanup sentinel must not run when join was
+not proven. Existing foreign/reentrant refusal and running decode shutdown
+retain actual test coverage.
+
+20,000 actual asynchronous memory-backed registered RawBytes resources,
+one worker+caller, seven strictly serial alternating baseline/candidate
+pairs, exact same external driver, digest81dc3b59951b5532. Metadata
+4,102,736→4,102,744 B (+8B), payload1,268,890 B exact, all resources ready
+and individually verified, released, destroyed. Median milliseconds:
+
+| Phase | Before | After |
+| --- | ---: | ---: |
+| Create | 1.141017 | 1.160394 |
+| Request | 15.447313 | 16.066582 |
+| Drain | .479719 | .472305 |
+| Get/release | 1.469684 | 1.398250 |
+| Destroy | .628908 | .650819 |
+| Total | 19.534661 | 20.246627 |
+
+Total regression (~3.6%); no broad speedup claim. Reliability improvement,
+no per-asset memory growth. Werror standalone assets12/12 (.35s),
+ASan/UBSan12/12 (.45s), TSan12/12 (.61s); root Linux CPU-only Werror69/69
+(19.63s), ASan/UBSan69/69 (25.62s), no-pkgconfig and real local TLS/RPC,
+SDK/procedural/module/dependency checks. Windows threading/jobs real x64
+MinGW PE cross-build updated with shared sync diagnostic; full AssetServer
+Windows native build remains blocked by distinct file/atomic APIs.
+
+Standalone Veinbash54/54 (8.07s), focused ASan5/5 (6.28s), actual100k
+Release/ASan simple and dense exact moved1986024/1905792, hashes
+f3a44f497f6312e8/8445c45a9c9a042c and b87acbab1d0aadb6/8bcbb2879a4797a7,
+stock0+3+0=3, health81 and 20 gather/combat ticks, exact tracked bytes.
+Actual SDL/Mesa GL renderer2/2 (2.70s); dedicated60 ticks,2405 entities,
+zero dropped ns (transport disabled);196 packed assets verified; packed
+client9 timber/27.7s,9 events/99 particles,756/25 draws,121 starts
+min610.951ms cap60, normal exit. Inspected1280×800 frame differed in
+88/1024000 RGB pixels versus V237 (no intentional visual change).
+
+No owner machine build/GPU/thermal settings or stable binary changes;
+no push/LSan/Windows/macOS runtime claim; full asset file/atomic/other
+native portability and dense20Hz still open.

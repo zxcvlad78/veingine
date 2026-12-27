@@ -4,6 +4,9 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <signal.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 using namespace veingine::assets;
@@ -16,6 +19,7 @@ Failure failed;
 size_t attempts{};
 size_t live_threads{}, live_mutexes{}, live_conditions{};
 bool armed{};
+unsigned fail_join_countdown{};
 
 void check(bool valid, const char *label) {
     if (!valid) {
@@ -114,6 +118,7 @@ int __wrap_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(
     return result;
 }
 int __wrap_pthread_join(pthread_t thread, void **result_ptr) {
+    if(fail_join_countdown&&--fail_join_countdown==0)return EAGAIN;
     const int result = __real_pthread_join(thread, result_ptr);
     check(!result && live_threads, "join started worker exactly once");
     --live_threads;
@@ -121,6 +126,31 @@ int __wrap_pthread_join(pthread_t thread, void **result_ptr) {
 }
 }
 
+static void destroy_must_not_run(void *,void *){_exit(5);}
+static void rejected_join(const AssetConfig &config,size_t acquisition_count,bool during_create){
+    const pid_t child=fork();check(child>=0,"fork join invariant negative control");
+    if(!child){
+        const rlimit no_core{0,0};if(setrlimit(RLIMIT_CORE,&no_core))_exit(3);
+        if(during_create){
+            // The final acquired resource is the third worker. The two
+            // already started workers cannot be released on a failed join.
+            attempts=0;failed=None;fail_at=acquisition_count;armed=true;fail_join_countdown=1;
+            asset_server_create(config);_exit(2);
+        }
+        auto *s=asset_server_create(config);if(!s)_exit(3);
+        AssetTypeId type{};AssetHandle handle{};const uint8_t input=42;
+        if(asset_register(s,{decode,nullptr,destroy_must_not_run,nullptr},&type)!=ASSET_OK||
+           asset_request_memory(s,type,"join-invariant",0,&input,sizeof(input),&handle)!=ASSET_OK)_exit(3);
+        while(asset_stats(s).pending){asset_pump(s,config.max_pending);usleep(100);}
+        if(!asset_get(s,handle,type))_exit(3);
+        fail_join_countdown=1;
+        // If destroy ignored join error it would reach the sentinel resident
+        // callback (exit5), even though worker exit was not proven.
+        asset_server_destroy(s);_exit(2);
+    }
+    int status{};check(waitpid(child,&status,0)==child&&WIFSIGNALED(status)&&WTERMSIG(status)==SIGABRT,
+        "unproven worker join must fail-stop before freeing or destroying resources");
+}
 int main() {
     char root[] = "/tmp/veingine-assets-failure-XXXXXX";
     check(mkdtemp(root) != nullptr, "create root directory");
@@ -177,6 +207,8 @@ int main() {
     }
     for (size_t i = 1; i < FailureCount; ++i)
         check(covered[i] == expected[i], "every observed acquisition failed deterministically");
+    rejected_join(config,total,true);
+    rejected_join(config,total,false);
     check(rmdir(root) == 0, "remove temporary root directory");
     printf("AssetServer create cleanup: %zu allocation, %zu mutex, %zu condition, %zu worker failures; all "
            "retries passed\n",

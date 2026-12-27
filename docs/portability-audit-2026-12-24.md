@@ -35,9 +35,15 @@ its private dependency and preserves public dispatch semantics. Actual
 native creation/join, mutex, condition and lifecycle tests on Linux,
 real Windows x64 MinGW PE cross-build, no native Windows execution claim.
 `threading`/`jobs` added to the native three-OS CI matrix, pending the next
-authorized push. See [threading](threading.md) and [jobs](jobs.md). AssetServer,
-script, tools and remaining atomics/OS file/socket dependencies are not yet
-ported.
+authorized push. See [threading](threading.md) and [jobs](jobs.md).
+V238 migrates actual AssetServer worker handles, owner identity and native
+mutex/condition lifecycle to shared threading, including checked join before
+consuming raw owning-server teardown and partial startup rollback. Existing
+callback-exception/resource consumption semantics retained. Linux standalone
+12/12 Release, ASan/UBSan and TSan, root69/69 Werror and ASan/UBSan. Shared
+invariant diagnostic is now used by jobs/assets. AssetServer native Windows
+file confinement/atomics and script/tools remaining POSIX threading, native
+file/socket dependencies are not yet ported.
 
 ## Ordered changes
 

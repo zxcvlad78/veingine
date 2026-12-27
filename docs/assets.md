@@ -83,7 +83,9 @@ Read-only parallel asset_get/info are allowed while owner is not mutating
 and handles are retained. Loader settings/user data outlive server, immutable
 or thread-safe when accessed by workers. Finalizers and destructors are
 nonreentrant owner-thread callbacks. Destroy server after users and before
-GPU context, Lua VM, mixer or loader context; shutdown joins active workers.
+GPU context, Lua VM, mixer or loader context; shutdown joins active workers. AssetServer now uses the shared native [threading](threading.md) module
+for owner identity, native worker handles, mutex and condition variable;
+root-confined file I/O and data semantics remain unchanged and Linux-specific.
 
 Decode uses a monotonic AssetArena, copies retained bytes from borrowed input.
 Failed decode scratch is released by its worker immediately, rather than held
@@ -117,7 +119,15 @@ cleanup diagnostics instead of retrying a stale release.
 threw during completed teardown (pointer is no longer valid); ASSET_BUSY /
 ASSET_INVALID perform no teardown. The server joins workers and attempts
 remaining resident destructors even after one throws. Existing normal
-destroy callers can ignore ASSET_OK.
+destroy callers can ignore ASSET_OK. If a valid initialized synchronization
+operation or worker join unexpectedly fails after shutdown has begun, the
+shared native invariant handler diagnoses the error and fails-stop before
+any worker-visible allocation or resident destructor is released. This
+includes failed create rollback, which has no public owning server handle
+to retry. ASSET_BUSY/INVALID semantics and callback exception consumption
+remain unchanged. This is different from ordinary acquisition failures:
+allocation, mutex/condition initialization and worker startup failures
+still unwind resource ownership and permit a normal retry.
 
 These are containment rules for ordinary C++ exceptions that propagate to
 the callback boundary, not noexcept termination, signals, abort, nonlocal

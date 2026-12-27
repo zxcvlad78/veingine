@@ -164,6 +164,10 @@
   integration, explicit join retry and fail-stop synchronization invariants,
   native Linux tests and actual Windows PE cross-build; SDK and native CI
   matrix prepared. Other engine POSIX threading/atomic consumers remain open.
+- [x] AssetServer uses shared native worker/owner lifecycle and checked
+  synchronization; Linux fault-injection startup/shutdown and metadata
+  accounting, TSan/ASan/UBSan verified. Filesystem confinement and portable
+  atomics remain separate blockers to full native Windows/macOS support.
 - [ ] Versioned public release docs, dependency graph/header checks, CI,
   Windows/macOS actual build/runtime,
   fuzzing, TSan/LSan where supported and reproducible performance checks.

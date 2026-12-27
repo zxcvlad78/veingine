@@ -1,7 +1,8 @@
 #pragma once
 #include "veingine/assets/server.hpp"
 #include "veingine/assets/pack.hpp"
-#include <pthread.h>
+#include "veingine/threading/thread.hpp"
+#include "veingine/threading/sync.hpp"
 
 namespace veingine::assets {
 
@@ -42,7 +43,7 @@ struct Queue {
 struct AssetServer {
     AssetConfig config;
     uint64_t owner;
-    pthread_t owner_thread;
+    threading::ThreadId owner_thread;
     int root_fd;
     AssetPack *pack;
     Slot *slots;
@@ -54,10 +55,10 @@ struct AssetServer {
     Work *work;
     uint32_t free_work;
     Queue jobs, completed;
-    pthread_t *workers;
+    threading::Thread *workers;
     uint32_t started;
-    pthread_mutex_t mutex;
-    pthread_cond_t available;
+    threading::Mutex mutex;
+    threading::Condition available;
     bool mutex_ready, cond_ready, stopping, callback;
     size_t payload_bytes, payload_peak, metadata_bytes;
     uint32_t entries, pending, ready, failed;
@@ -65,6 +66,7 @@ struct AssetServer {
 };
 namespace detail {
 inline constexpr uint32_t none = UINT32_MAX;
+inline void sync_or_abort(int error){threading::require_sync(error,"assets");}
 inline const char *metadata_key(const Metadata &m){return m.borrowed?m.entry->key:m.key;}
 bool normalize_path(const char *,char *,size_t,size_t *);
 bool valid_path_utf8(const char *);

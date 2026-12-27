@@ -26,4 +26,9 @@ inline int condition_wait(Condition *c,Mutex *m){return c&&m?pthread_cond_wait(c
 inline int condition_signal(Condition *c){return c?pthread_cond_signal(c):EINVAL;}
 inline int condition_broadcast(Condition *c){return c?pthread_cond_broadcast(c):EINVAL;}
 #endif
+// Use after an invariant-protected operation when its failure leaves no
+// safe synchronization or ownership state to continue with. Recoverable
+// errors must instead be propagated before committing dependent work.
+[[noreturn]] void synchronization_failure(int error,const char *owner);
+inline void require_sync(int error,const char *owner){if(error)synchronization_failure(error,owner);}
 } // namespace veingine::threading

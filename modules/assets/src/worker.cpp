@@ -91,15 +91,15 @@ static AssetError read_file(AssetServer *s, Work &work, const char *path) {
 void *worker(void *opaque) {
     auto *s = static_cast<AssetServer *>(opaque);
     for (;;) {
-        pthread_mutex_lock(&s->mutex);
+        sync_or_abort(threading::mutex_lock(&s->mutex));
         while (!s->stopping && !s->jobs.count)
-            pthread_cond_wait(&s->available, &s->mutex);
+            sync_or_abort(threading::condition_wait(&s->available, &s->mutex));
         if (s->stopping) {
-            pthread_mutex_unlock(&s->mutex);
+            sync_or_abort(threading::mutex_unlock(&s->mutex));
             return nullptr;
         }
         const uint32_t index = queue_pop(s->jobs, s->config.max_pending);
-        pthread_mutex_unlock(&s->mutex);
+        sync_or_abort(threading::mutex_unlock(&s->mutex));
         auto &w = s->work[index];
         if (__atomic_load_n(&w.cancel_requested, __ATOMIC_ACQUIRE)) {
             // Last reference disappeared while the job was queued. A key hit
@@ -133,9 +133,9 @@ void *worker(void *opaque) {
             w.input = nullptr;
             w.input_size = 0;
         }
-        pthread_mutex_lock(&s->mutex);
+        sync_or_abort(threading::mutex_lock(&s->mutex));
         queue_push(s->completed, s->config.max_pending, index);
-        pthread_mutex_unlock(&s->mutex);
+        sync_or_abort(threading::mutex_unlock(&s->mutex));
     }
 }
 } // namespace veingine::assets::detail

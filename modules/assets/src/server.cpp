@@ -9,7 +9,7 @@
 namespace veingine::assets {
 namespace detail {
 bool owner(const AssetServer *s) {
-    return s && pthread_equal(s->owner_thread, pthread_self()) && !s->callback;
+    return s && threading::same_thread(s->owner_thread,threading::current_thread()) && !s->callback;
 }
 } // namespace detail
 namespace {
@@ -149,10 +149,10 @@ AssetStatus enqueue(AssetServer *s, uint32_t slot, const void *input, size_t siz
     w.arena.server = s;
     s->slots[slot].work = index;
     ++s->pending;
-    pthread_mutex_lock(&s->mutex);
+    detail::sync_or_abort(threading::mutex_lock(&s->mutex));
     detail::queue_push(s->jobs, s->config.max_pending, index);
-    pthread_cond_signal(&s->available);
-    pthread_mutex_unlock(&s->mutex);
+    detail::sync_or_abort(threading::condition_signal(&s->available));
+    detail::sync_or_abort(threading::mutex_unlock(&s->mutex));
     return ASSET_OK;
 }
 void recycle_work(AssetServer *s, uint32_t index) {
@@ -258,10 +258,10 @@ void publish(AssetServer *s, uint32_t index) {
         // capacity or bytes are reserved.
         w.skipped = false;
         __atomic_store_n(&w.cancel_requested, false, __ATOMIC_RELEASE);
-        pthread_mutex_lock(&s->mutex);
+        detail::sync_or_abort(threading::mutex_lock(&s->mutex));
         detail::queue_push(s->jobs, s->config.max_pending, index);
-        pthread_cond_signal(&s->available);
-        pthread_mutex_unlock(&s->mutex);
+        detail::sync_or_abort(threading::condition_signal(&s->available));
+        detail::sync_or_abort(threading::mutex_unlock(&s->mutex));
         return;
     }
     slot.work = none;
@@ -320,12 +320,12 @@ void publish(AssetServer *s, uint32_t index) {
 static AssetStatus destroy_server(AssetServer *s) {
     bool ok = true;
     if (s->started) {
-        pthread_mutex_lock(&s->mutex);
+        detail::sync_or_abort(threading::mutex_lock(&s->mutex));
         s->stopping = true;
-        pthread_cond_broadcast(&s->available);
-        pthread_mutex_unlock(&s->mutex);
+        detail::sync_or_abort(threading::condition_broadcast(&s->available));
+        detail::sync_or_abort(threading::mutex_unlock(&s->mutex));
         for (uint32_t i = 0; i < s->started; ++i)
-            pthread_join(s->workers[i], nullptr);
+            detail::sync_or_abort(threading::thread_join(&s->workers[i]));
     }
     if (s->pending && s->work)
         for (uint32_t i = 0; i < s->config.max_pending; ++i)
@@ -340,9 +340,9 @@ static AssetStatus destroy_server(AssetServer *s) {
                 if(!s->meta[i].borrowed)detail::budget_free(s, s->meta[i].key, s->meta[i].length + 1);
             }
     if (s->cond_ready)
-        pthread_cond_destroy(&s->available);
+        detail::sync_or_abort(threading::condition_destroy(&s->available));
     if (s->mutex_ready)
-        pthread_mutex_destroy(&s->mutex);
+        detail::sync_or_abort(threading::mutex_destroy(&s->mutex));
     if (s->root_fd >= 0)
         close(s->root_fd);
     asset_pack_close(s->pack);
@@ -376,7 +376,7 @@ AssetServer *asset_server_create(const AssetConfig &cfg) {
         !account(bytes, cfg.max_types, sizeof(AssetLoader)) ||
         !account(bytes, hash_capacity, sizeof(uint32_t)) ||
         !account(bytes, cfg.max_pending, sizeof(Work) + 2 * sizeof(uint32_t)) ||
-        !account(bytes, cfg.worker_count, sizeof(pthread_t)) || !account(bytes, cfg.max_path_bytes, 1))
+        !account(bytes, cfg.worker_count, sizeof(threading::Thread)) || !account(bytes, cfg.max_path_bytes, 1))
         return nullptr;
     auto *s = static_cast<AssetServer *>(calloc(1, sizeof(AssetServer)));
     if (!s)
@@ -385,7 +385,7 @@ AssetServer *asset_server_create(const AssetConfig &cfg) {
     s->ready_revision = 1;
     s->config.root = nullptr;
     s->owner = allocate_owner();
-    s->owner_thread = pthread_self();
+    s->owner_thread = threading::current_thread();
     s->root_fd = -1;
     s->hash_capacity = hash_capacity;
     s->metadata_bytes = bytes;
@@ -410,7 +410,7 @@ AssetServer *asset_server_create(const AssetConfig &cfg) {
     s->work = static_cast<Work *>(calloc(cfg.max_pending, sizeof(Work)));
     s->jobs.items = static_cast<uint32_t *>(malloc(size_t(cfg.max_pending) * sizeof(uint32_t)));
     s->completed.items = static_cast<uint32_t *>(malloc(size_t(cfg.max_pending) * sizeof(uint32_t)));
-    s->workers = static_cast<pthread_t *>(malloc(size_t(cfg.worker_count) * sizeof(pthread_t)));
+    s->workers = static_cast<threading::Thread *>(calloc(cfg.worker_count,sizeof(threading::Thread)));
     if (!s->slots || !s->meta || !s->types || !s->table || !s->scratch || !s->work || !s->jobs.items ||
         !s->completed.items || !s->workers) {
         destroy_server(s);
@@ -423,18 +423,18 @@ AssetServer *asset_server_create(const AssetConfig &cfg) {
     }
     for (uint32_t i = 0; i < cfg.max_pending; ++i)
         s->work[i].next = i + 1 == cfg.max_pending ? none : i + 1;
-    if (pthread_mutex_init(&s->mutex, nullptr)) {
+    if (threading::mutex_init(&s->mutex)) {
         destroy_server(s);
         return nullptr;
     }
     s->mutex_ready = true;
-    if (pthread_cond_init(&s->available, nullptr)) {
+    if (threading::condition_init(&s->available)) {
         destroy_server(s);
         return nullptr;
     }
     s->cond_ready = true;
     for (uint32_t i = 0; i < cfg.worker_count; ++i) {
-        if (pthread_create(&s->workers[i], nullptr, detail::worker, s)) {
+        if (threading::thread_start(&s->workers[i],detail::worker,s)) {
             destroy_server(s);
             return nullptr;
         }
@@ -579,10 +579,10 @@ uint32_t asset_pump(AssetServer *s, uint32_t max_results) {
     // No pending or completed work implies no queue lock on idle frames.
     // pending is owner-local; workers cannot transition zero to nonzero.
     while (count < max_results && s->pending) {
-        pthread_mutex_lock(&s->mutex);
+        detail::sync_or_abort(threading::mutex_lock(&s->mutex));
         const uint32_t index =
             s->completed.count ? detail::queue_pop(s->completed, s->config.max_pending) : none;
-        pthread_mutex_unlock(&s->mutex);
+        detail::sync_or_abort(threading::mutex_unlock(&s->mutex));
         if (index == none)
             break;
         publish(s, index);

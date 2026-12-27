@@ -28,6 +28,9 @@ const AssetPack *asset_server_pack(const AssetServer *);
 // Owner-only. ASSET_CALLBACK_EXCEPTION means teardown completed but one or
 // more native destroy callbacks threw during teardown; do not retry on this
 // pointer. ASSET_BUSY / ASSET_INVALID mean no destruction was performed.
+// Native worker join/synchronization invariant failure after shutdown starts
+// is diagnosed and fails-stop; never destroy loader context or worker-visible
+// storage while the caller cannot prove every worker has joined.
 AssetStatus asset_server_destroy(AssetServer *);
 // Cold mutation admission, before a higher-level caller reads mutable ECS
 // state. Requires a live server; false on foreign threads or in a callback.

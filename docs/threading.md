@@ -2,8 +2,9 @@
 
 `veingine::threading` is an independent low-level C++20 module, without ECS,
 SDL or the job scheduler. It owns native thread creation, identity, join,
-exclusive non-recursive mutexes and condition variables. Jobs uses it while
-retaining its own queue, dispatch and worker policy. Other pthread consumers
+exclusive non-recursive mutexes and condition variables. Jobs and AssetServer
+use it while retaining their own queues, dispatch and publication policies.
+Other pthread consumers
 are migrated separately; this is not a full Windows engine port.
 
 ## Ownership
@@ -29,6 +30,11 @@ are migrated separately; this is not a full Windows engine port.
   defines real platform storage types. No guessed buffer size/alignment,
   heap wrapper per mutex or per-dispatch allocation. Status is errno-style
   (POSIX code where available, mapped Windows operation errors otherwise).
+  `require_sync(error, owner)` is a shared diagnosed fail-stop for an
+  unrecoverable native synchronization/ownership invariant; it is not a
+  substitute for returning ordinary recoverable resource-acquisition errors.
+  Jobs first locks and join retry remain explicitly recoverable; consuming
+  AssetServer teardown must not free live-worker resources on failed join.
 
 Windows uses CRT [`_beginthreadex`](https://learn.microsoft.com/cpp/c-runtime-library/reference/beginthread-beginthreadex)
 so thread return performs CRT cleanup; the owner explicitly waits and

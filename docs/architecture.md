@@ -56,8 +56,8 @@ external dependencies are described in [build](build.md).
 
 | Module | Direct engine dependencies |
 |---|---|
-| algorithm, memory, assets, threading, loop, spatial, platform | none |
-| jobs | threading |
+| algorithm, memory, threading, loop, spatial, platform | none |
+| assets, jobs | threading |
 | ecs | memory |
 | schema | ecs, assets, memory |
 | animation | assets, ecs, schema |
