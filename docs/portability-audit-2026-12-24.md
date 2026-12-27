@@ -10,6 +10,25 @@ the matched ownership paths; the Windows branch follows the native CRT pair
 but is not a native Windows runtime validation. The other platform work listed
 below remains subject to its own evidence.
 
+V236 implements item 1's native Windows QPC clock in `modules/loop`, keeping
+original POSIX absolute/relative backends and the existing driver ABI.
+Official [QPC documentation](https://learn.microsoft.com/en-us/windows/win32/sysinfo/acquiring-high-resolution-time-stamps)
+confirms frequency is fixed per boot. Exact conversion retains nanosecond
+floor and checks overflow before storing; relative waitable timer conversion
+rounds up in 100ns units ([SetWaitableTimer](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-setwaitabletimer)).
+The high-resolution flag is optional on Windows 10 1803+
+([CreateWaitableTimerExW](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-createwaitabletimerexw));
+ordinary fallback rechecks the same monotonic absolute deadline and may
+oversleep. Windows relative timers may exclude suspended time, so resume
+is not an exact-latency guarantee. Per-sleep handle explicitly closed in all
+return paths, no global timer-resolution change. Linux actual standalone
+Release/ASan/UBSan3/3 each, aggregate CPU68/68, native MinGW x64 cross-build
+of both test executables with real Win32 imports. Wine10 failed before test
+startup and also on `cmd /c ver`; not a Windows native runtime test.
+Scoped `.github/workflows/loop.yml` prepares actual runner checks on
+Ubuntu24.04, Windows2025, macOS15 after an authorized push; none run yet.
+Other native platform dependencies remain open.
+
 ## Ordered changes
 
 1. **Clock (`modules/loop`)**: existing `loop_monotonic_now` and `loop_sleep_until` API, `src/clock_posix.cpp`, `CMakeLists.txt`, `include/veingine/loop/clock.hpp`, `tests/loop_test.cpp`. Keep integer nanoseconds, overflow checking, elapsed deadlines and no cumulative drift. Windows QPC and waitable timer/recheck; test conversion arithmetic on Linux, and actual deadline/interrupt behavior on respective platforms. Preserve native POSIX absolute clock_nanosleep and relative fallback used by macOS, with tests. No SDL dependency on the dedicated server.

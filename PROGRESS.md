@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V235 — shared live-motion predicate (27.12.2026). Ранее записанные
+Текущий проверенный срез: V236 — Windows native loop backend (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -29,6 +29,41 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V236: Windows native loop backend
+
+- Current tree had only the POSIX backend. Added native Windows QPC clock
+  in independent `loop` module; same integer nanosecond `LoopDriver` ABI,
+  cached immutable boot frequency, overflow-safe exact rational conversion
+  with portable rare overflow path (no compiler-specific integer extension
+  in production). Native waitable timer uses rounded-up100ns relative
+  interval, rechecks absolute QPC deadline before/after waits, explicit
+  handle cleanup and optional high-resolution timer with ordinary fallback.
+  No SDL, global timer-resolution/power change, per-entity storage or busy spin.
+- Portable arithmetic regression:17 explicit boundary vectors,
+  200,000 deterministic differential comparisons with independent 128-bit
+  oracle (plus exact deadline ceiling), fixed-vector path separately tested
+  without wide-integer support. Native Linux POSIX and forced relative
+  backend tests exercise real short/elapsed/interrupted deadlines/pacing.
+  Standalone Release Werror3/3 (.09s), ASan/UBSan3/3 (.11s; no LSan claim).
+- Actual signed Debian MinGW-w64 14.2/headers12.0.0 extracted privately,
+  no system installation. Windows x64 cross-CMake Werror builds both
+  PE test executables; verified imports QPC/QPF, waitable timers,
+  wait/close and only Kernel32/msvcrt in statically linked test. Wine10
+  startup aborted before executing tests, also on independent `cmd /c ver`
+  control; native Windows/macOS runtime NOT verified. No fake success.
+- Added scoped native loop CI matrix Linux/Windows/macOS, read-only
+  checkout pinned to verified official v7.0.1 commit, no credentials
+  retained; YAML and Linux commands validated, GitHub jobs await authorized
+  push, not claimed executed. Whole Windows/macOS build still requires
+  file/thread/socket/other platform work. See
+  [portability audit](docs/portability-audit-2026-12-24.md).
+- Fresh aggregate Linux CPU-only Werror, no-pkgconfig68/68 (19.20s),
+  SDK consumer/procedural/module/dependency checks, real local TLS/RPC.
+  Existing dedicated server finite actual60 ticks,2405 entities,
+  dropped_ns=0, transport disabled, no SDL/GL/audio link. No owner GPU,
+  owner build or stable binary changes. Next portable platform threading
+  primitives and shared atomic/ownership lifecycle, then native validation.
 
 ### 27 декабря — V235: shared live-motion predicate
 

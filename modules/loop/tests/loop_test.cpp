@@ -326,9 +326,11 @@ static void random_schedules() {
 #if defined(VEINGINE_LOOP_POSIX)
 static volatile sig_atomic_t clock_interrupted;
 static void clock_alarm(int) { clock_interrupted = 1; }
+#endif
+#if defined(VEINGINE_LOOP_POSIX) || defined(VEINGINE_LOOP_WINDOWS)
 static void real_clock() {
     uint64_t begin{}, finish{};
-    check(loop_monotonic_now(nullptr, &begin), "POSIX clock");
+    check(loop_monotonic_now(nullptr, &begin), "native monotonic clock");
     LoopState state{};
     constexpr uint64_t period = 2000000;
     check(loop_init(&state, {1000000, 100000000, 100, period}, begin) == LOOP_OK, "real init");
@@ -340,6 +342,14 @@ static void real_clock() {
     check(!loop_monotonic_now(nullptr, nullptr) && loop_sleep_until(nullptr, begin),
           "invalid clock output and already elapsed deadline");
 
+    // Check sub-timer-unit rounding and repeated absolute deadlines on the
+    // native backend; neither becomes an early successful wait.
+    const uint64_t delays[]{1,101,1000000};
+    for(uint64_t delay:delays){
+        check(loop_monotonic_now(nullptr,&begin)&&loop_sleep_until(nullptr,begin+delay)&&
+              loop_monotonic_now(nullptr,&finish)&&finish>=begin+delay,"native short deadline");
+    }
+#if defined(VEINGINE_LOOP_POSIX)
     // Interrupt a real sleep; both POSIX implementations must retry without
     // returning before the absolute deadline or depending on wall time.
     struct sigaction action{}, previous{};
@@ -358,6 +368,7 @@ static void real_clock() {
     timer = {};
     check(setitimer(ITIMER_REAL, &timer, nullptr) == 0 && sigaction(SIGALRM, &previous, nullptr) == 0,
           "restore clock interruption");
+#endif
 }
 #endif
 int main() {
@@ -367,7 +378,7 @@ int main() {
     driver();
     driver_reentry();
     random_schedules();
-#if defined(VEINGINE_LOOP_POSIX)
+#if defined(VEINGINE_LOOP_POSIX) || defined(VEINGINE_LOOP_WINDOWS)
     real_clock();
 #endif
     puts("Veingine main loop tests passed");

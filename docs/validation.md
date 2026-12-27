@@ -1078,3 +1078,49 @@ renderer2/2 (19.74s), packed assets196 verified, game9 timber/27.7s,
 Actual1280×800 captured frame inspected,52/1,024,000 RGB pixels differ
 from V234; no intentional art change. No owner GPU/build/binary, optional
 physics/.NET repeat, native Windows/macOS, WAN or whole-game FPS claim.
+
+
+## V236 native Windows loop backend
+
+`modules/loop` had no Win32 clock in the current tree. `clock_windows.cpp`
+uses native QueryPerformanceCounter and fixed boot frequency cached once,
+returns checked floor of counts×1e9/frequency without floating precision
+loss or 128-bit compiler requirement. Rare overflow product goes through
+bounded binary long division with residues below frequency. No output
+mutation on invalid/overflow. The native wait reads QPC, returns on an
+already elapsed deadline, uses a relative100ns ceiling, re-reads time
+immediately after create and each wake until the same absolute deadline,
+closes each handle including on errors. High-resolution flag optional,
+ordinary fallback, no resolution/power policy change, no SDL dependency.
+
+- 17 deterministic arithmetic vectors incl. 64-bit max frequency/counter,
+  overflow, invalid/null, rounding; 200,000 wide-reference random cases
+  including exact ceil bounds. Fixed-vector branch separately compiled
+  with `-U__SIZEOF_INT128__` on GCC (not MSVC claim) and passed.
+- Werror standalone Linux3/3 (.09s), ASan/UBSan3/3 (.11s; LSan disabled).
+  Actual POSIX absolute and relative fallback paced/short/elapsed/
+  signal-interrupted deadline tests. Fresh aggregate Linux Release Werror
+  core68/68 (19.20s) with PkgConfig disabled, SDK/procedural/modules/
+  dependency graph and real local TLS/RPC. Dedicated Linux actual60 ticks,
+  entities2405,dropped_ns0,transport disabled, no SDL/GL/audio dependency.
+- Seven Debian packages verified against signed 2026-12-21 trixie snapshot;
+  isolated extracted MinGW-w64 GCC14-posix and headers12.0.0, no system
+  install. Actual Windows x64 CMake cross-configure Release Werror and
+  build/link both test executables, static standard runtime for test PE.
+  Verified PE32+ and imported Kernel32 QPC/QPF/CreateWaitableTimerExW/
+  CreateWaitableTimerW/SetWaitableTimer/WaitForSingleObject/CloseHandle;
+  only Kernel32 and msvcrt imports. Wine10 isolated signed packages also
+  attempted; aborts during prefix creation (invalid free) before test,
+  same on independent `cmd /c ver` and short prefix. Runtime limitation,
+  no native Windows execution claim.
+- Native CI job matrix ubuntu-24.04/windows-2025/macos-15 with
+  read-only token, no credential persistence, official checkout v7.0.1
+  pin `3d3c42e5aac5ba805825da76410c181273ba90b1`, five-minute-scale
+  small standalone module build with warnings-as-errors and CTest.
+  YAML structure validated and equivalent Linux commands executed;
+  workflow has not been pushed or run on GitHub, no macOS/MSVC evidence.
+  Sources: [GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners),
+  [official checkout release](https://github.com/actions/checkout/releases/tag/v7.0.1).
+
+No owner machine build/GPU/thermal settings or stable binary changes.
+Whole native Windows/macOS engine/game still open; see portability audit.

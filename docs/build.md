@@ -179,6 +179,21 @@ not a stable public ABI or a published release. Static libraries built with
 sanitizers require compatible consumer link flags. Windows/macOS actual
 build/runtime and cross-platform CI remain open.
 
+For the dependency-free fixed-loop module on Linux, Windows or macOS:
+
+```sh
+cmake -S modules/loop -B build-loop -DCMAKE_BUILD_TYPE=Release -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+cmake --build build-loop --config Release --parallel 2
+ctest --test-dir build-loop -C Release --output-on-failure
+```
+
+Windows selects QPC and relative waitable timers; POSIX selects absolute
+`clock_nanosleep` when available and otherwise its rechecked relative
+sleep. The Linux tests and actual Windows x64 MinGW cross-build passed.
+Cross-compilation does not verify execution. The native three-platform
+loop CI workflow is prepared but not run as of V236; full Windows/macOS
+engine and game build/runtime remain open.
+
 ```sh
 ctest --test-dir out/presets/core -R '^veingine_sdk_consumer_test$' --output-on-failure
 ```

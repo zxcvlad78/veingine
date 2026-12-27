@@ -156,6 +156,10 @@
 - [x] Compiler warning policy: one target-private CMake helper, 49 projects,
   exact 706 Linux compile commands, MSVC-style branch fixture, standalone
   and optional regression; no native Windows build claim.
+- [x] Loop: actual Windows QPC/relative waitable timer backend; portable
+  integer conversion, real POSIX regressions and native MinGW PE cross-build.
+  Scoped Linux/Windows/macOS CI workflow prepared; native Windows/macOS
+  execution pending (Wine startup unavailable); full engine port not claimed.
 - [ ] Versioned public release docs, dependency graph/header checks, CI,
   Windows/macOS actual build/runtime,
   fuzzing, TSan/LSan where supported and reproducible performance checks.
