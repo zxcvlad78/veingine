@@ -112,7 +112,11 @@ void *worker(void *opaque) {
             w.result = m.memory ? AssetError{ASSET_OK, 0} : read_file(s, w, m.key);
             if (w.result.status == ASSET_OK) {
                 const AssetInput input{w.input, w.input_size, m.key, m.variant};
-                w.result = loader.decode(input, &w.arena, loader.user, &w.decoded);
+                try {
+                    w.result = loader.decode(input, &w.arena, loader.user, &w.decoded);
+                } catch (...) {
+                    w.result = {ASSET_CALLBACK_EXCEPTION, ASSET_CALLBACK_DECODE};
+                }
                 if (w.result.status == ASSET_OK && !arena_owns(&w.arena, w.decoded))
                     w.result = {ASSET_DECODE, 0};
             }

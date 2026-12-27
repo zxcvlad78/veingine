@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V201 — adaptive AssetServer arenas (27.12.2026). Ранее записанные
+Текущий проверенный срез: V202 — AssetServer callback failure containment (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -23,9 +23,63 @@
   измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний verified build: 96/96 CPU, 96/96 ASan/UBSan с actual .NET;
-  предыдущие V200 16/16 Veinbash transport tests (TCP/TLS, 8/16/32 seats),
+- Последний verified build: 97/97 CPU, 97/97 ASan/UBSan с actual .NET;
+  16/16 Veinbash transport tests (TCP/TLS, 8/16/32 seats),
   3/3 реальный SDL/Mesa GL. Видеокарта владельца и текущий бинарник не затронуты.
+
+### 27 декабря — V202: AssetServer native callback exceptions and lifecycle
+
+- В точном Release V201 воспроизведены три дефекта custom native loader:
+  decode throw после arena allocation завершал процесс (exit134);
+  finalize throw оставлял guard заблокированным, pending1/entries1/
+  payload80B; destroy throw оставлял retired entry и 44B, mutation guard
+  blocked. Repro isolated Cloud processes, no owner crash.
+- Decode/finalize exception now returns ASSET_CALLBACK_EXCEPTION with
+  exact ASSET_CALLBACK_DECODE/FINALIZE phase in AssetInfo.error. Existing
+  worker scratch+source reclaimed, finalizer's initialized arena-owned
+  cleanup object gets destroy once, failed first load stays FAILED,
+  failed reload preserves prior READY pointer/revision. Owner guard and
+  work slot restored; canceled throwing worker drains without publication.
+- Destroy exception: never retry potentially partly released external
+  resources. Engine-owned bytes always reclaimed, AssetStats.destroy_exceptions
+  increments. Successful replacement still publishes new revision; error
+  ASSET_CALLBACK_DESTROY identifies failed previous cleanup. On failed
+  finalize+destroy, original finalize phase retained, separate counter.
+  Final reference release consumes handle (ASSET_OK); stale retry refused.
+  asset_server_destroy returns ASSET_CALLBACK_EXCEPTION on completed
+  teardown with cleanup failure, ASSET_BUSY/INVALID if not performed;
+  remaining destructors attempted and workers joined. Ordinary C++ source
+  calls may ignore status; rebuild module consumers for extended stats
+  layout. No arbitrary native sandbox/external leak guarantee.
+- Independent actual callback_failure fixture: worker throw after allocation,
+  scratch reclaimed before pump, initial decode/finalize retries, preserve
+  old pointer/revision, external resource count+one-time cleanup, guarded
+  reentry/foreign destroy, cancellation during active decode, exact
+  mutex-protected shutdown before throwing worker exits, remaining
+  teardown destructors. 100 Debug repeats +100 Release repeats passed.
+  Standalone Werror12/12 (0.34s), full Werror97/97 (17.92s),
+  ASan/UBSan97/97 (23.62s) with actual CLR and instrumented Jolt SDK.
+  Direct LSan attempted, Cloud ptrace prevented run (exit1); not leak-free claim.
+- Matched V201/V202 Release, five interleaved two-core runs x10000 actual
+  resources: uint64 resident508890B/malloc30k, nested5478890B/50k, native
+  texture1308890B/30k all exactly unchanged, +8B server metadata. Median
+  load ms 31.442→32.519, 30.814→27.128, 29.848→30.105; RSS medians
+  +1024KiB in each process, no per-resource payload increase. Existing
+  20x1M lookup fixture p50 median9.82→10.50ns, p95 12.40→13.05ns,
+  variable shared Cloud; compiled asset_get 91B machine code byte-identical.
+  No blanket performance improvement or no-latency-regression claim.
+- Actual Veinbash network16/16 (46.62s) local TCP/TLS, 8/16/32 seats and
+  actual two 4096-row snapshots; not WAN. Actual river same 1411 ticks,
+  draws9/triangles48556/renderer scratch1027736/asset payload905544
+  exactly identical, river RGB byte-identical. Real GL3/3, 11 skin RGBA
+  identical; menu20/614400, game7/1024000 differing RGB pixels. Actual
+  gather9 timber/27.70s, 9 events99 particles, skin/fog/audio timing and
+  cap60; 121 draw starts min463.118ms software GL. Screenshot inspected,
+  no visual improvement/owner GPU performance claim. Dedicated 60 ticks,
+  2405 entities, dropped0, transport-disabled. No owner binary or GPU.
+- Next: schema asset bundle pin lifetime, owner admission and removal of
+  redundant mutable AssetServer lookups in immutable bundles. See
+  [AssetServer callback contract](docs/assets.md#threading-and-memory).
 
 ### 27 декабря — V201: adaptive AssetServer arena reserve
 

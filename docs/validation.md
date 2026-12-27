@@ -48,26 +48,46 @@ System libraries are not necessarily instrumented.
 - Dedicated headless local transport or transport-disabled tests do not
   establish public WAN availability, authentication or attack resistance.
 
-## Latest measured engine snapshot (V201, 27 December 2026)
+## Latest measured engine snapshot (V202, 27 December 2026)
 
 | Check | Result |
 |---|---|
-| CPU aggregate, warnings as errors, Bullet + Box2D + Jolt + real .NET | 96/96 (18.09 s) |
-| Same selection ASan/UBSan | 96/96 (24.13 s); Jolt SDK instrumented, CoreCLR not instrumented; LSan not verified |
+| CPU aggregate, warnings as errors, Bullet + Box2D + Jolt + real .NET | 97/97 (17.92 s) |
+| Same selection ASan/UBSan | 97/97 (23.62 s); Jolt SDK instrumented, CoreCLR not instrumented; LSan not verified |
 | Previous standalone Jolt-only physics / comparison demo (V195) | 9/9 and 29/29 |
 | Standalone RPC (V200) | 2/2 TLS-enabled, 1/1 TLS-disabled |
 | Previous standalone ECSDB (V199) | 8/8 without .NET, 9/9 with .NET; actual scoped Lua ScriptSystem and C# V1/V2/V3 |
 | Actual native/managed demos (V198) | 2/2; 1,000,000 managed ticks = 1,000,000 ECS counter |
 | Previous standalone LuaJIT module (V185) | 3/3 |
-| Actual SDL/Mesa GL (V201) | 3/3; 11 skin RGBA images identical to V200 |
-| Standalone AssetServer (V201) | 11/11 Release Werror; actual small resource, alignment/budget and loaders |
+| Actual SDL/Mesa GL (V202) | 3/3; 11 skin RGBA images identical to V201 |
+| Standalone AssetServer (V202) | 12/12 Release Werror, callback failure lifecycle |
 | Actual Veinbash smoke | 9 timber / 27.70 simulated seconds; harvest, cargo, skin, fog, audio timing; cap60 retained |
 | Dedicated server | 60 ticks, 2,405 entities, zero dropped time; transport disabled |
-| Previous Veinbash transport regressions (V200) | 16/16 (46.38 s), local TCP/TLS and 8/16/32 authenticated principals |
+| Actual Veinbash transport regressions (V202) | 16/16 (46.62 s), local TCP/TLS and 8/16/32 authenticated principals |
 
 V197 restored the official SHA-512 verified .NET SDK 10.0.405 / CoreCLR
 10.0.16 and reran real managed tests on the unchanged V196 code. Windows/macOS
 and owner-GPU performance are not validated; no owner binary replaced.
+
+V202 reproduced three ordinary C++ callback exceptions against exact V201:
+worker decode terminated the process (exit 134), owner finalize left a
+pending job and mutation guard stuck, and destroy left an invalidated
+entry with retained storage. The new boundary contains decode/finalize
+errors with exact phase diagnostics, preserves ready revisions, reclaims
+engine-owned memory, and attempts native cleanup once. Destroy exceptions
+are counted, not retried; successful reload remains published, and server
+teardown reports cleanup failure while still joining workers and freeing
+arena/metadata. Tests also cover failed initial finalization, cancelled
+running decoder, exact shutdown join and foreign/reentrant teardown refusal.
+100 repeated Debug and 100 repeated Release fixture runs pass in addition
+to the complete suites. Direct targeted LSan was attempted and blocked by
+Cloud ptrace; no native sandbox or external leak-free claim. Identical
+normal asset fixtures retain exactly the same payload and malloc counts;
+only +8B owner metadata. Matched raw lookup median p50 9.82→10.50ns,
+p95 12.40→13.05ns under variable Cloud, same 91B compiled hot lookup.
+Actual river remains 1411 ticks, same 905544B asset payload and RGB
+byte-identical. See PROGRESS for all workload measurements. See
+[AssetServer callback contract](assets.md#threading-and-memory).
 
 V201 adaptive AssetServer arenas reduce actual user-visible CPU asset
 storage without moving live pointers. Five interleaved Release runs with

@@ -61,7 +61,7 @@ struct AssetServer {
     bool mutex_ready, cond_ready, stopping, callback;
     size_t payload_bytes, payload_peak, metadata_bytes;
     uint32_t entries, pending, ready, failed;
-    uint64_t requests, hits, publications, failures, ready_revision;
+    uint64_t requests, hits, publications, failures, ready_revision, destroy_exceptions;
 };
 namespace detail {
 inline constexpr uint32_t none = UINT32_MAX;

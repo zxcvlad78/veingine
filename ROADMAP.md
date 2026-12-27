@@ -70,6 +70,9 @@
 - [x] AssetServer: adaptive arena reserve for actual small resource demand,
   geometric growth and explicit eager policy; fixed alignment/budget invariants
   and allocation/memory benchmark.
+- [x] AssetServer: contain native C++ callback exceptions at decode/finalize/destroy,
+  precise phase diagnostics, old revision preservation, deterministic worker
+  cleanup/cancel/shutdown, one-time resource destruction.
 - [ ] AssetServer: custom types/leases, безопасная загрузка и единая
   schema/codec, async/hot reload diagnostics, зависимые asset references,
   portable mounts, packaged mod pipeline and version compatibility.

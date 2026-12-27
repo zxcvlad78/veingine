@@ -88,7 +88,38 @@ staging reclaimed immediately, resident stable until reload/release.
 Without finalize the decode arena becomes resident. Use asset_allocate for
 aligned custom payload allocation; output must be arena-owned.
 Failed finalize must clean up external resources or return a valid resident
-object for destroy. Explicit max_payload_bytes budgets CPU input buffers,
+object for destroy. The same contract applies if a native C++ callback throws.
+A decoder exception becomes `ASSET_CALLBACK_EXCEPTION` with
+`AssetError.detail=ASSET_CALLBACK_DECODE`: worker-owned staging and source
+bytes are reclaimed before the completion is pumped. A finalizer exception
+is `ASSET_CALLBACK_FINALIZE`; an initialized arena-owned cleanup object in
+the output is passed to the registered destructor exactly once. Failed
+first load is FAILED; failed reload preserves the previous READY value and
+revision. The owner callback guard and bounded work slot are always restored
+after a caught C++ exception.
+
+If a destroy callback throws, engine-owned storage is still reclaimed,
+`AssetStats.destroy_exceptions` increments and the callback is not retried:
+it may already have released some native resources. A successful reload
+publishes the new value and revision even when old-object cleanup throws;
+`AssetInfo.error` reports `ASSET_CALLBACK_EXCEPTION` /
+`ASSET_CALLBACK_DESTROY`. If cleanup of an already failed finalization also
+throws, its original finalizer error is preserved and the separate counter
+records the cleanup failure. A successful final reference release consumes
+the handle regardless of destructor exception; inspect the counter for
+cleanup diagnostics instead of retrying a stale release.
+`asset_server_destroy` returns `ASSET_CALLBACK_EXCEPTION` if a destructor
+threw during completed teardown (pointer is no longer valid); ASSET_BUSY /
+ASSET_INVALID perform no teardown. The server joins workers and attempts
+remaining resident destructors even after one throws. Existing normal
+destroy callers can ignore ASSET_OK.
+
+These are containment rules for ordinary C++ exceptions that propagate to
+the callback boundary, not noexcept termination, signals, abort, nonlocal
+jumps, a native code sandbox or guarantee of external resource cleanup. Callbacks remain
+responsible for their external resources, may not use nonlocal jumps or
+terminate/cancel threads, and must not corrupt memory or reenter mutations.
+Explicit max_payload_bytes budgets CPU input buffers,
 keys, arena blocks and padding, with atomic bounds across workers.
 Each fresh arena starts from actual requested bytes and required alignment
 padding when `arena_initial_block_bytes=0` (default). Repeated allocations

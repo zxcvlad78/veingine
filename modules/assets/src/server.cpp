@@ -83,15 +83,25 @@ const Slot *lookup(const AssetServer *s, AssetHandle h) {
 bool valid_type(const AssetServer *s, AssetTypeId type) {
     return type.owner == s->owner && type.index && type.index <= s->type_count;
 }
-void destroy_value(AssetServer *s, uint32_t slot, void *value) {
+bool destroy_value(AssetServer *s, uint32_t slot, void *value) {
     if (!value)
-        return;
-    const auto loader = s->types[s->slots[slot].type - 1];
-    if (loader.destroy) {
-        s->callback = true;
+        return true;
+    const auto &loader = s->types[s->slots[slot].type - 1];
+    if (!loader.destroy)
+        return true;
+    s->callback = true;
+    bool ok = true;
+    try {
         loader.destroy(value, loader.user);
-        s->callback = false;
+    } catch (...) {
+        // The native callback may have already released some external
+        // resources. Never retry it; only reclaim engine-owned storage.
+        ok = false;
+        if (s->destroy_exceptions != UINT64_MAX)
+            ++s->destroy_exceptions;
     }
+    s->callback = false;
+    return ok;
 }
 void retire(AssetServer *s, uint32_t id) {
     auto &slot = s->slots[id];
@@ -254,7 +264,11 @@ void publish(AssetServer *s, uint32_t index) {
     if (result.status == ASSET_OK) {
         if (loader.finalize) {
             s->callback = true;
-            result = loader.finalize(w.decoded, &resident, loader.user, &value);
+            try {
+                result = loader.finalize(w.decoded, &resident, loader.user, &value);
+            } catch (...) {
+                result = {ASSET_CALLBACK_EXCEPTION, ASSET_CALLBACK_FINALIZE};
+            }
             s->callback = false;
             if (result.status == ASSET_OK && !detail::arena_owns(&resident, value))
                 result = {ASSET_FINALIZE, 0};
@@ -266,9 +280,10 @@ void publish(AssetServer *s, uint32_t index) {
     }
     slot.error = result;
     if (result.status == ASSET_OK) {
-        if (slot.state == ASSET_READY)
-            destroy_value(s, id, slot.value);
-        else {
+        if (slot.state == ASSET_READY) {
+            if (!destroy_value(s, id, slot.value))
+                slot.error = {ASSET_CALLBACK_EXCEPTION, ASSET_CALLBACK_DESTROY};
+        } else {
             if (slot.state == ASSET_FAILED)
                 --s->failed;
             ++s->ready;
@@ -294,7 +309,8 @@ void publish(AssetServer *s, uint32_t index) {
 }
 } // namespace
 
-static void destroy_server(AssetServer *s) {
+static AssetStatus destroy_server(AssetServer *s) {
+    bool ok = true;
     if (s->started) {
         pthread_mutex_lock(&s->mutex);
         s->stopping = true;
@@ -310,7 +326,8 @@ static void destroy_server(AssetServer *s) {
     if (s->entries && s->slots && s->meta)
         for (uint32_t i = 0; i < s->config.max_assets; ++i)
             if (s->meta[i].key) {
-                destroy_value(s, i, s->slots[i].value);
+                if (!destroy_value(s, i, s->slots[i].value))
+                    ok = false;
                 detail::arena_clear(&s->meta[i].resident);
                 detail::budget_free(s, s->meta[i].key, s->meta[i].length + 1);
             }
@@ -331,6 +348,7 @@ static void destroy_server(AssetServer *s) {
     free(s->completed.items);
     free(s->workers);
     free(s);
+    return ok ? ASSET_OK : ASSET_CALLBACK_EXCEPTION;
 }
 
 AssetServer *asset_server_create(const AssetConfig &cfg) {
@@ -431,9 +449,12 @@ AssetServer *asset_server_create_packed(const AssetConfig &cfg,const char *path,
 
 const AssetPack *asset_server_pack(const AssetServer *s) { return s ? s->pack : nullptr; }
 
-void asset_server_destroy(AssetServer *s) {
-    if (detail::owner(s))
-        destroy_server(s);
+AssetStatus asset_server_destroy(AssetServer *s) {
+    if (!s)
+        return ASSET_INVALID;
+    if (!detail::owner(s))
+        return ASSET_BUSY;
+    return destroy_server(s);
 }
 bool asset_server_can_mutate(const AssetServer *s){return detail::owner(s);}
 AssetStatus asset_register(AssetServer *s, AssetLoader loader, AssetTypeId *out) {
@@ -617,6 +638,7 @@ AssetStats asset_stats(const AssetServer *s) {
             s->failures,
             __atomic_load_n(&s->payload_bytes, __ATOMIC_RELAXED),
             __atomic_load_n(&s->payload_peak, __ATOMIC_RELAXED),
-            s->metadata_bytes};
+            s->metadata_bytes,
+            s->destroy_exceptions};
 }
 } // namespace veingine::assets

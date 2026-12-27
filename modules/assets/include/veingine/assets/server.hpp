@@ -25,7 +25,10 @@ AssetServer *asset_server_create_packed(const AssetConfig &,const char *,const P
 // Borrow the immutable mounted TOC; null for an ordinary root/memory server.
 // Valid until server destruction; no second archive or index is opened.
 const AssetPack *asset_server_pack(const AssetServer *);
-void asset_server_destroy(AssetServer *);
+// Owner-only. ASSET_CALLBACK_EXCEPTION means teardown completed but one or
+// more native destroy callbacks threw during teardown; do not retry on this
+// pointer. ASSET_BUSY / ASSET_INVALID mean no destruction was performed.
+AssetStatus asset_server_destroy(AssetServer *);
 // Cold mutation admission, before a higher-level caller reads mutable ECS
 // state. Requires a live server; false on foreign threads or in a callback.
 bool asset_server_can_mutate(const AssetServer *);
@@ -45,6 +48,8 @@ AssetStatus asset_retain(AssetServer *, AssetHandle);
 // Final release invalidates all prior handles immediately, even while a job
 // drains. A key hit may revive the job with a new generation. Queued work
 // skips or running work discards its result; callbacks aren't forcibly interrupted.
+// Successful final release consumes the reference even if native destroy
+// throws; the cleanup exception is counted in AssetStats.destroy_exceptions.
 AssetStatus asset_release(AssetServer *, AssetHandle);
 // As above, but also check the exact registered type before changing references.
 AssetStatus asset_release_typed(AssetServer *, AssetHandle, AssetTypeId expected);
@@ -57,7 +62,10 @@ AssetStatus asset_release_typed(AssetServer *, AssetHandle, AssetTypeId expected
 AssetStatus asset_pin_ready(AssetServer *,AssetHandle,AssetTypeId expected,const void **out);
 AssetStatus asset_unpin(AssetServer *,AssetHandle);
 // Same handle; old ready resource remains accessible until successful pump.
-// Failed reload preserves old revision. A second pending operation is BUSY.
+// Failed decode/finalize preserves old revision. If destroying the old value
+// throws after a successful reload, the new value is published and AssetInfo
+// reports ASSET_CALLBACK_EXCEPTION / ASSET_CALLBACK_DESTROY. A second
+// pending operation is BUSY.
 AssetStatus asset_reload(AssetServer *, AssetHandle);
 AssetStatus asset_reload_memory(AssetServer *, AssetHandle, const void *bytes, size_t size);
 // Process at most max_results completed jobs on owner; never waits for a

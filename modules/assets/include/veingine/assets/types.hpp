@@ -13,12 +13,15 @@ enum AssetStatus : uint8_t {
     ASSET_DECODE,
     ASSET_FINALIZE,
     ASSET_STALE,
-    ASSET_BUSY
+    ASSET_BUSY,
+    ASSET_CALLBACK_EXCEPTION
 };
+// AssetError.detail for ASSET_CALLBACK_EXCEPTION only.
+enum AssetCallbackPhase : uint8_t { ASSET_CALLBACK_DECODE=1, ASSET_CALLBACK_FINALIZE, ASSET_CALLBACK_DESTROY };
 enum AssetState : uint8_t { ASSET_LOADING, ASSET_READY, ASSET_FAILED };
 struct AssetError {
     AssetStatus status;
-    int detail; // errno for IO/system failures or loader-defined diagnostic
+    int detail; // errno, loader-defined diagnostic, or AssetCallbackPhase for callback exceptions
 };
 struct AssetTypeId {
     uint64_t owner;
@@ -40,6 +43,7 @@ struct AssetStats {
     uint32_t entries, pending, ready, failed;
     uint64_t requests, hits, publications, failures;
     size_t payload_bytes, payload_peak, metadata_bytes;
+    uint64_t destroy_exceptions; // cleanup callbacks that threw; external resources cannot be recovered generically
 };
 
 } // namespace veingine::assets
