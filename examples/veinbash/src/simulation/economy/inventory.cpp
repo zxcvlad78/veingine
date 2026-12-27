@@ -1187,7 +1187,7 @@ namespace {
 InventoryStatus ground_endpoint(InventoryLedger *l,ecs::EcsEntity owner,ecs::EcsEntity actor,
                                 InventoryEndpoint ep,uint64_t revision,Container **out){
     if(!l||!l->authority||l->ground_stack==none||!world_physical_inventory(*l->authority,actor)||
-       !world_motion(*l->authority,actor)||!world_alive(*l->authority,actor)||!revision||
+       !world_live_motion(*l->authority,actor)||!revision||
        revision==UINT64_MAX||l->change_clock>UINT64_MAX-4)return INVENTORY_INVALID;
     if(world_owner(*l->authority,actor)!=owner)return INVENTORY_OWNER;
     InventoryCarrier binding{ep,none};

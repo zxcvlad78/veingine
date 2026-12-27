@@ -214,7 +214,7 @@ bool decode_task(const Logistics *l,const LogisticsCheckpointRow &r,uint64_t tic
     if(!schema::schema_value_valid(l->world->content->physical_inventory_profile?physical_logistics_checkpoint_schema:logistics_checkpoint_schema,&r)||r.commit_tick>tick||
        !decode_ref(w,r.actor,&n.actor)||!decode_ref(w,r.owner,&t.owner)||!decode_ref(w,r.source,&t.deposit)||
        !decode_ref(w,r.storage,&t.storage)||!content_find_resource(*w.content,r.resource,&t.resource)||
-       !world_alive(w,n.actor)||!world_motion(w,n.actor)||!live_owner(l,t.owner)||!inventory_has_container(l->stock,n.actor)||
+       !world_live_motion(w,n.actor)||!live_owner(l,t.owner)||!inventory_has_container(l->stock,n.actor)||
        !route_monitor_checkpoint_cells(r,map_cell_count(w.map)))return false;
     const auto *m=get<MoveOrder>(l,n.actor,w.movement);if(!m)return false;
     t.kind=LogisticsKind(r.kind);t.phase=LogisticsPhase(r.phase);t.status=LogisticsStatus(r.status);

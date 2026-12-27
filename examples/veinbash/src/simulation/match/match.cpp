@@ -333,7 +333,7 @@ bool accepts_command(const MatchRuntime *m,ecs::EcsEntity owner){
     uint32_t player{};return m&&!m->failed&&!m->restoring&&match_player_index(*m,owner,&player);
 }
 bool owned_live_mover(const MatchRuntime &m,ecs::EcsEntity owner,ecs::EcsEntity actor){
-    return world_motion(m.world,actor)&&world_alive(m.world,actor)&&world_owner(m.world,actor)==owner;
+    return world_live_motion(m.world,actor)&&world_owner(m.world,actor)==owner;
 }
 }
 namespace {

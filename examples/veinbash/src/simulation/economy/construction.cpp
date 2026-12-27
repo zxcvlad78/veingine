@@ -16,7 +16,7 @@ bool headquarters(const Construction *c,ecs::EcsEntity owner) {
     return b&&(b->owner == owner)&&b->finished&&world_alive(*c->world,p->headquarters);
 }
 bool owns_actor(const Construction *c,ecs::EcsEntity owner,ecs::EcsEntity worker) {
-    return world_motion(*c->world,worker)&&world_owner(*c->world,worker)==owner&&world_alive(*c->world,worker)&&
+    return world_live_motion(*c->world,worker)&&world_owner(*c->world,worker)==owner&&
         get<Player>(c,owner,c->world->player);
 }
 const BuildingView *owned_site(const Construction *c,ecs::EcsEntity owner,ecs::EcsEntity site,BuildingView *out) {

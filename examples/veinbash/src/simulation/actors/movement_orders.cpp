@@ -23,7 +23,7 @@ using detail::commit_selected_route;
 using detail::terrain_line_cost;
 namespace {
 bool owns(const World &w, ecs::EcsEntity owner, ecs::EcsEntity entity, float *radius,bool allow_dead=false) {
-    if (!world_motion(w,entity)||(!allow_dead&&!world_alive(w,entity))||world_owner(w,entity)!=owner||
+    if (!(allow_dead?world_motion(w,entity):world_live_motion(w,entity))||world_owner(w,entity)!=owner||
         !ecs::ecs_has(w.ecs, entity, w.movement)) return false;
     if (radius){
         *radius=actor_collision_radius(w,entity);

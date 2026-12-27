@@ -26,6 +26,9 @@ Veingine ([план движка](../../ROADMAP.md)); игра остаётся 
   exact narrow/wide edges and 345k static checks; dense first tick183→164ms,
   p95 149→150ms. V234 exact fog bounding on million-cell map; standalone
   dynamic fog9.0→6.6ms, dense full p95 149→140ms, p50 52→51ms.
+  V235 removes duplicate live-motion predicates in native simulation:
+  standalone100k homogeneous2.964→2.439ms, mixed1.834→1.610ms;
+  dense full p95 164→139ms, p50 49.5→52.3ms (regression), exact state.
   Remaining scheduling/collision tail latency and production scale open.
 - [ ] Data-driven расы (люди и нечеловеческие существа), навыки/магия,
   командиры, мораль, фракции, множество типов урона/сопротивлений; никаких

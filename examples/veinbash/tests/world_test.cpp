@@ -17,6 +17,32 @@ namespace as = veingine::assets;
 static void check(bool valid, const char *description) {
     if (!valid) { fprintf(stderr, "Veinbash placement: %s\n", description); exit(1); }
 }
+static void live_motion_parity(v::World &w){
+    const v::Motion motion{2,.25f};const v::Health positive{3};const v::Corpse body{1,false};
+    e::EcsEntity actor{};
+    check(e::ecs_spawn(w.ecs,{},&actor)==e::ECS_OK,"live motion empty actor");
+    const auto parity=[&](e::EcsEntity entity,bool expected){
+        const auto *old=v::world_motion(w,entity);
+        if(!v::world_alive(w,entity))old=nullptr;
+        const auto *actual=v::world_live_motion(w,entity);
+        check(actual==old&&bool(actual)==expected,"live motion equals independent existing predicates");
+    };
+    parity(actor,false);
+    check(e::ecs_add(w.ecs,actor,w.motion,&motion)==e::ECS_OK,"optional Motion");parity(actor,true);
+    check(e::ecs_add(w.ecs,actor,w.health,&positive)==e::ECS_OK,"optional Health");parity(actor,true);
+    const float hp[]{0,-1,NAN,3};
+    for(float value:hp){const v::Health h{value};check(e::ecs_set(w.ecs,actor,w.health,&h)==e::ECS_OK,"health change");parity(actor,value>0);}
+    check(e::ecs_add(w.ecs,actor,w.corpse,&body)==e::ECS_OK,"retained body may have positive health");parity(actor,false);
+    check(e::ecs_remove(w.ecs,actor,w.corpse)==e::ECS_OK,"remove retained body marker");parity(actor,true);
+    check(e::ecs_remove(w.ecs,actor,w.health)==e::ECS_OK,"remove optional health");parity(actor,true);
+    check(e::ecs_remove(w.ecs,actor,w.motion)==e::ECS_OK,"remove motion");parity(actor,false);
+    check(e::ecs_despawn(w.ecs,actor)==e::ECS_OK,"despawn mover");parity(actor,false);
+    e::EcsEntity replacement{};
+    check(e::ecs_spawn(w.ecs,{},&replacement)==e::ECS_OK&&replacement.index==actor.index&&replacement.generation!=actor.generation&&
+          e::ecs_add(w.ecs,replacement,w.motion,&motion)==e::ECS_OK,"reused index is distinct native mover");
+    parity(actor,false);parity(replacement,true);parity({},false);
+    check(e::ecs_despawn(w.ecs,replacement)==e::ECS_OK,"release replacement fixture");
+}
 static void static_layout() {
     // All layout coordinates are authored. Two positive footprints overlap
     // the same cell; the decoration must not block its own cell. A path runs
@@ -33,6 +59,7 @@ static void static_layout() {
     v::World w{};
     const v::WorldConfig cfg{{8,32,32}, 1<<20};
     check(v::world_create(&w, &c, cfg), "layout world");
+    live_motion_parity(w);
     uint16_t cost{}, base{};
     uint32_t tree{}, passable{}, path{}, blocked{}, offpath{};
     check(v::map_world_to_cell(w.map,1,1,&tree) &&
@@ -81,6 +108,44 @@ static void static_layout() {
     v::content_destroy(&c);
 }
 static uint64_t placement_clock(){timespec t{};check(clock_gettime(CLOCK_MONOTONIC,&t)==0,"placement clock");return uint64_t(t.tv_sec)*1000000000+t.tv_nsec;}
+static void live_motion_benchmark(){
+    constexpr uint32_t count=100000,repeats=20;
+    constexpr char source[]="return {version=3,prefabs={"
+        "{id='hall',components={health={hp=10},footprint={width=1,depth=1}}},"
+        "{id='walker',components={health={hp=10},motion={speed=1,radius=.2}}}},"
+        "map={columns=4,rows=4,cell_size=1,costs={1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1},"
+        "starts={{id='hall',building='hall',x=-.5,z=-.5}}}}";
+    v::Content c{};v::World w{};char error[256]{};
+    check(v::content_load(&c,source,sizeof(source)-1,{64,1<<20,1<<20,1<<16,100000},error,sizeof(error)),error);
+    check(v::world_create(&w,&c,{{count,32,32},1<<20,64<<20}),"live motion benchmark world");
+    auto *ids=static_cast<e::EcsEntity *>(malloc(size_t(count)*sizeof(e::EcsEntity)));
+    check(ids&&v::world_spawn_prefab(w,*c.actors[0],{},count,ids)==e::ECS_OK,"100k actual native movers");
+    for(unsigned mixed=0;mixed<2;++mixed){
+        if(mixed){
+            const v::Health dead{0};const v::Corpse body{1,false};
+            for(uint32_t i=0;i<count;++i){e::EcsStatus status=e::ECS_OK;
+                switch(i%5){case 0:status=e::ecs_remove(w.ecs,ids[i],w.health);break;
+                    case 1:status=e::ecs_set(w.ecs,ids[i],w.health,&dead);break;
+                    case 2:status=e::ecs_add(w.ecs,ids[i],w.corpse,&body);break;
+                    case 3:status=e::ecs_remove(w.ecs,ids[i],w.motion);break;default:break;}
+                check(status==e::ECS_OK,"actual mixed compositions");
+            }
+        }
+        const auto old=[&](e::EcsEntity entity){const auto *m=v::world_motion(w,entity);return m&&v::world_alive(w,entity)?m:nullptr;};
+        for(uint32_t i=0;i<count;++i)check(old(ids[i])==v::world_live_motion(w,ids[i]),"exact native pointer parity");
+        double elapsed[2]{};uint64_t total[2]{};
+        for(uint32_t k=0;k<repeats;++k)for(unsigned j=0;j<2;++j){
+            const unsigned mode=(j+k)%2;uint64_t matched=0;const uint64_t start=placement_clock();
+            if(mode)for(uint32_t i=0;i<count;++i)matched+=v::world_live_motion(w,ids[i])!=nullptr;
+            else for(uint32_t i=0;i<count;++i)matched+=old(ids[i])!=nullptr;
+            elapsed[mode]+=double(placement_clock()-start)*1e-6;total[mode]+=matched;
+        }
+        check(total[0]==total[1]&&total[0]==uint64_t(mixed?count*2/5:count)*repeats,"exact live movers across repetitions");
+        printf("live motion %u mixed %u, old %.6f ms, combined %.6f ms, live %llu, allocated %zu\n",
+            count,mixed,elapsed[0]/repeats,elapsed[1]/repeats,(unsigned long long)(total[0]/repeats),e::ecs_stats(w.ecs).allocated_bytes);
+    }
+    free(ids);v::world_destroy(&w);v::content_destroy(&c);
+}
 static void placement_batch_case(uint32_t population,uint32_t columns,uint32_t ring,bool benchmark){
     char source[1024]{};const int n=snprintf(source,sizeof(source),
         "local costs={} for i=1,%u do costs[i]=1 end return {version=3,prefabs={"
@@ -141,6 +206,7 @@ static void placement_batch_case(uint32_t population,uint32_t columns,uint32_t r
     free(ids);v::world_destroy(&w);v::content_destroy(&c);
 }
 int main(int argc, char **argv) {
+    if(argc==2&&!strcmp(argv[1],"--live-motion-bench")){live_motion_benchmark();return 0;}
     if(argc==2&&!strcmp(argv[1],"--placement-bench")){placement_batch_case(128,64,8,true);placement_batch_case(128,64,10,true);placement_batch_case(100000,512,8,true);placement_batch_case(100000,512,10,true);return 0;}
     static_layout();placement_batch_case(128,64,8,false);placement_batch_case(128,64,10,false);
     check(argc == 3, "scenario root and key required");

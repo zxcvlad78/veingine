@@ -76,7 +76,7 @@ bool movement_checkpoint_restore(Actors *a,const MovementCheckpointRow *rows,uin
         if(!schema::schema_value_valid(movement_checkpoint_schema,&r)||!cells_valid(r,cells)||(i&&!less(rows[i-1],r))){ok=false;break;}
         n.actor=world_resolve_identity(w,r.actor);const auto owner=r.owner?world_resolve_identity(w,r.owner):ecs::EcsEntity{};
         const auto *m=static_cast<const MoveOrder *>(ecs::ecs_get_const(w.ecs,n.actor,w.movement));
-        if(!m||m->route.generation||m->state!=MOVE_IDLE||!world_alive(w,n.actor)||!world_motion(w,n.actor)||
+        if(!m||m->route.generation||m->state!=MOVE_IDLE||!world_live_motion(w,n.actor)||
            !ecs::ecs_has(w.ecs,n.actor,w.scene.local)||(r.owner&&!ecs::ecs_has(w.ecs,owner,w.player))){ok=false;break;}
         n.move.state=MoveState(r.state);n.move.authorized_owner=owner;
         if(r.goal==none){n.move.waypoint=r.state==MOVE_IDLE?0:none;continue;}

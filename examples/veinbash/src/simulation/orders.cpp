@@ -55,7 +55,7 @@ Queue *queue(const Orders *o,ecs::EcsEntity e){
     return static_cast<Queue *>(ecs::ecs_get(o->world->ecs,e,o->component));
 }
 bool owned(const Orders *o,ecs::EcsEntity owner,ecs::EcsEntity e){
-    return world_motion(*o->world,e)&&world_alive(*o->world,e)&&world_owner(*o->world,e)==owner&&get<Player>(o,owner,o->world->player);
+    return world_live_motion(*o->world,e)&&world_owner(*o->world,e)==owner&&get<Player>(o,owner,o->world->player);
 }
 bool building(const Orders *o,ecs::EcsEntity owner,ecs::EcsEntity e){
     return ecs::ecs_has(o->world->ecs,e,o->world->footprint)&&world_alive(*o->world,e)&&world_owner(*o->world,e)==owner;

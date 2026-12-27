@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V234 — exact bounded fog transform (27.12.2026). Ранее записанные
+Текущий проверенный срез: V235 — shared live-motion predicate (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -29,6 +29,46 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V235: shared live-motion predicate
+
+- Actual MatchRuntime100k: 99,999 active queue rows, 99,997 Move
+  observations per active tick. Ownership checks median instrumented
+  simple5.574→5.091ms, dense5.640→5.300ms. Whole order-phase timing
+  varied/regressed with instrumentation; no claim of general speedup.
+- `world_live_motion` removes repeated Corpse/entity generation lookups
+  from 8 native simulation call sites, shares optional Health semantics
+  with `world_alive`. Existing Motion is generation-checked and excludes
+  retained corpses. No additional cache, memory or ownership authority;
+  actor/owner checks, FIFO and transfer policies retained. Experimental
+  one-player membership cache gave no reliably beneficial full-match
+  result and was discarded, not shipped.
+- Actual 100k native ECS rows, seven runs of20 alternating passes, old
+  separate predicates vs combined: homogeneous2.964→2.439ms (−17.7%),
+  mixed1.834→1.610ms (−12.3%); exact native pointers and 100000/40000
+  live results, allocation unchanged. Regression covers optional/zero/
+  negative/nonfinite Health, missing Motion, corpse with positive Health,
+  stale/reused handle, live healthless FIFO vs dead/retained-body
+  interruption; existing owner-transfer and stale-Player tests retained.
+- Full actual100k, seven strictly serial alternating pairs per map:
+  simple active p50/p95 36.318/52.365→35.351/49.151ms, first89.793→78.898;
+  dense49.499/164.056→52.337/139.198, first182.414→165.663; dense
+  median regressed. Group issue148.402→140.577 and191.708→173.584ms.
+  Exact movement/fog/stock/health/moved and all tracked bytes in 28 runs.
+  Final Release binary matches measured candidate byte-for-byte after
+  profile removal. Stable dense20Hz and whole-game100k FPS not achieved.
+- Werror standalone game54/54 (7.85s), ASan/UBSan54/54 (28.99s) plus
+  both actual100k configurations, exact hashes. LSan disabled due Cloud
+  limitation. Actual SDL/Mesa GL renderer2/2 (19.74s), 196 packed assets
+  verified; game9 timber/27.7s,9 events/99 particles, 756/25 draws,
+  121 starts min560.165ms cap60. Actual1280×800 frame inspected,52/1,024,000
+  RGB pixels differ over V234, no intentional art change. No owner GPU,
+  owner build/binary, optional physics/.NET re-test, Windows/macOS or WAN
+  claims. [Detailed measurements](docs/validation.md#v235-shared-live-motion).
+- Next: return to portability/core developer ergonomics; native platform
+  clock missing on Windows in current tree (see portability audit), cross
+  build and integer/deadline validation before claiming any native support.
+  Dense collision/scheduling tail remains explicit game roadmap debt.
 
 ### 27 декабря — V234: exact bounded fog transform
 

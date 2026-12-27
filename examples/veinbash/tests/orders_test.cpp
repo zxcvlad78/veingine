@@ -204,6 +204,23 @@ static void transfer_during_pursuit(){
     tick(f);check(view(f,f.units[0]).active&&!view(f,f.units[0]).pending,"new owner movement accepted");
     shutdown(f);
 }
+static void optional_health_and_body(){
+    Fixture f{};setup(f);
+    check(issue(f,{v::ORDER_MOVE,{},{},{},.5f,.5f},false,2).accepted==2&&
+          issue(f,{v::ORDER_MOVE,{},{},{},3.5f,.5f},true,2).accepted==2,"queue two live movers");
+    const auto a=f.units[0],b=f.units[1];const v::Health dead{0};
+    check(e::ecs_remove(f.w.ecs,a,f.w.health)==e::ECS_OK&&e::ecs_set(f.w.ecs,b,f.w.health,&dead)==e::ECS_OK,
+          "healthless and zero-health movers on same queue");
+    check(v::orders_tick(f.orders,100000000),"observe actual queue after health changes");
+    auto qa=view(f,a),qb=view(f,b);
+    check(qa.active&&qa.pending==1&&!qb.active&&!qb.pending&&qb.last==v::ORDER_INTERRUPTED,
+          "absence of health preserves FIFO, death clears it");
+    const v::Corpse body{1,false};
+    check(e::ecs_add(f.w.ecs,a,f.w.corpse,&body)==e::ECS_OK&&v::orders_tick(f.orders,100000000),
+          "observe retained healthless body");
+    qa=view(f,a);check(!qa.active&&!qa.pending&&qa.last==v::ORDER_INTERRUPTED,"retained body clears FIFO even without Health");
+    shutdown(f);
+}
 static void stale_player(){
     Fixture f{};setup(f);
     check(issue(f,{v::ORDER_MOVE,{},{},{},.5f,.5f},false).accepted==1&&
@@ -516,4 +533,4 @@ static void checkpoint_active_gather_order(){
           view(b,b.units[0]).last==v::ORDER_COMPLETED&&pos(b,b.units[0]).x>2,"finite gather then queued move complete");
     shutdown(a);shutdown(b);
 }
-int main(){checkpoint_active_gather_order();checkpoint_crossing();checkpoint();checkpoint_single_route();checkpoint_retry();checkpoint_storage();registered_commands();group_access_batch();storage_group(false);storage_group(true);gather_visibility();moves();gather_attack();stale_target();temporary_limit();ownership_and_reissue();transfer_during_pursuit();stale_player();puts("ECS orders: budget, owner, shared FIFO, transactional rejection, selected Stop, full gather and attack, stale target PASS");}
+int main(){checkpoint_active_gather_order();checkpoint_crossing();checkpoint();checkpoint_single_route();checkpoint_retry();checkpoint_storage();registered_commands();group_access_batch();storage_group(false);storage_group(true);gather_visibility();moves();gather_attack();stale_target();temporary_limit();ownership_and_reissue();transfer_during_pursuit();optional_health_and_body();stale_player();puts("ECS orders: budget, owner, shared FIFO, transactional rejection, selected Stop, full gather and attack, stale target PASS");}

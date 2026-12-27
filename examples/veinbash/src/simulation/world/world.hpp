@@ -85,6 +85,8 @@ bool world_physical_inventory(const World &,ecs::EcsEntity);
 const BodyLift *world_body_lift(const World &,ecs::EcsEntity);
 const InteractionAccess *world_interaction_access(const World &,ecs::EcsEntity);
 const Motion *world_motion(const World &,ecs::EcsEntity);
+// Motion on a live, non-corpse entity; Health may be absent.
+const Motion *world_live_motion(const World &,ecs::EcsEntity);
 const Attack *world_attack(const World &,ecs::EcsEntity);
 // Spawn actual authored native payloads and native-only runtime metadata in one archetype.
 ecs::EcsStatus world_spawn_prefab(World &,const PrefabDefinition &,ecs::EcsTypes extras,uint32_t count,ecs::EcsEntity *out);

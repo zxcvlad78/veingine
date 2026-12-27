@@ -1016,3 +1016,65 @@ GL renderer2/2,196 packed assets verified, actual game9 timber/27.70s,
 min577.726ms cap60. Inspected1280×800 RGB frame7/1024000 differing pixels
 versus V233. No intentional art change. No owner GPU/build/binary, LSan,
 Windows/macOS or whole-game FPS claim.
+
+
+## V235 shared live motion
+
+Actual V234 MatchRuntime phase profile: 99,999 active queue rows, 99,997
+Move observations, no invalid/ready rows in instrumented moving ticks.
+Ownership checks (including instrumentation) median simple5.574→5.091ms,
+dense5.640→5.300; whole order phase and observation varied/regressed in
+instrumented runs. `world_live_motion` combines existing predicates:
+Motion is generation-checked and `world_motion` already rejects retained
+bodies. Shared optional Health rule remains `!health || hp>0`; absent
+Health is not death, nonpositive and NaN are not live. Eight simulation
+sites use this shared capability, no new per-row allocation/cache or
+permission change. Existing owner membership and exact generation checks,
+FIFO, transfer cancellation and observation unchanged.
+
+Seven runs (20 alternating full passes each) on 100k real ECS movers:
+
+| Actual world rows | Separate predicates ms | Combined ms | Live | ECS bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Homogeneous | 2.963731 | 2.438553 | 100,000 | 20,006,144 |
+| Mixed optional/no Motion, zero/absent Health and Corpses | 1.834296 | 1.609588 | 40,000 | 33,121,080 |
+
+Exact actual native pointer parity for every row, exact repeated result
+counts and same world allocation for both paths. New regression checks
+optional/zero/negative/NaN Health, missing Motion, retained corpse despite
+positive Health, despawn/reused index, queue interruption for zero-health
+and retained healthless body; live healthless queue remains active with its
+pending FIFO. Existing owner transfer and stale-player generation tests
+retained. One-owner Player-membership-cache experiment discarded: simple
+p50/p95 33.661/51.059→33.864/59.364ms; dense52.101/148.735→52.332/144.467,
+first167.095→183.429. Additional cache assumption not justified; absent
+from final code.
+
+Final combined-predicate actual full100k MatchRuntime, seven strictly
+serial alternating pairs per map, median milliseconds:
+
+| Full tick | Simple512² before → after | Weighted1024² before → after |
+| --- | ---: | ---: |
+| Idle p50 | 4.229 → 4.419 | 5.192 → 5.008 |
+| Fog-stable p50 | 2.604 → 2.569 | 3.127 → 3.098 |
+| First active | 89.793 → 78.898 | 182.414 → 165.663 |
+| Active p50 | 36.318 → 35.351 | 49.499 → 52.337 |
+| Active p95 | 52.365 → 49.151 | 164.056 → 139.198 |
+| Group issue | 148.402 → 140.577 | 191.708 → 173.584 |
+
+Dense median regressed; unstable dense20Hz remains open. All 28 matching
+full runs conserved stock0+3+0=3, target HP81,20 gather/20 combat ticks,
+simple moved1986024 and fog/movement hashes f3a44f497f6312e8 /
+8445c45a9c9a042c, dense moved1905792 hashes b87acbab1d0aadb6 /
+8bcbb2879a4797a7. Exact respective tracked ECS/actor scratch/spatial/route/
+terrain/stock/fog bytes; RSS variable and not an allocation claim. Final
+rebuilt Release test binary identical to measured candidate after profile
+instrumentation removal.
+
+Werror standalone54/54 (7.85s), ASan/UBSan54/54 (28.99s), both100k
+under ASan/UBSan exact, no LSan claim. Actual SDL/Mesa software GL
+renderer2/2 (19.74s), packed assets196 verified, game9 timber/27.7s,
+9 events/99 particles, 756 meshes/25 draws,121 starts min560.165ms cap60.
+Actual1280×800 captured frame inspected,52/1,024,000 RGB pixels differ
+from V234; no intentional art change. No owner GPU/build/binary, optional
+physics/.NET repeat, native Windows/macOS, WAN or whole-game FPS claim.

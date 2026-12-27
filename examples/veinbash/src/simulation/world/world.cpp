@@ -200,7 +200,12 @@ bool world_commit_occupancy_release(World &w,ecs::EcsEntity e,const MapOccupancy
 ecs::EcsEntity world_owner(const World &w,ecs::EcsEntity e){const auto *v=static_cast<const Owner *>(ecs::ecs_get_const(w.ecs,e,w.owner));return v?v->owner:ecs::EcsEntity{};}
 const PrefabDefinition *world_prefab(const World &w,ecs::EcsEntity e){const auto *v=static_cast<const PrefabRef *>(ecs::ecs_get_const(w.ecs,e,w.prefab));return v?v->definition:nullptr;}
 const Corpse *world_corpse(const World &w,ecs::EcsEntity e){return static_cast<const Corpse *>(ecs::ecs_get_const(w.ecs,e,w.corpse));}
-bool world_alive(const World &w,ecs::EcsEntity e){const auto *v=static_cast<const Health *>(ecs::ecs_get_const(w.ecs,e,w.health));return ecs::ecs_alive(w.ecs,e)&&!world_corpse(w,e)&&(!v||v->hp>0);}
+namespace {
+bool positive_or_absent_health(const World &w,ecs::EcsEntity e){
+    const auto *v=static_cast<const Health *>(ecs::ecs_get_const(w.ecs,e,w.health));return !v||v->hp>0;
+}
+}
+bool world_alive(const World &w,ecs::EcsEntity e){return positive_or_absent_health(w,e)&&ecs::ecs_alive(w.ecs,e)&&!world_corpse(w,e);}
 bool world_finished(const World &w,ecs::EcsEntity e){const auto *v=static_cast<const ConstructionState *>(ecs::ecs_get_const(w.ecs,e,w.construction_state));return !v||v->finished;}
 const ActorView *world_body_view(const World &w,ecs::EcsEntity e,ActorView *out){
     const auto *p=world_prefab(w,e);uint32_t index{};
@@ -221,6 +226,12 @@ bool world_physical_inventory(const World &w,ecs::EcsEntity e){return w.physical
 const BodyLift *world_body_lift(const World &w,ecs::EcsEntity e){return w.body_lift==UINT32_MAX?nullptr:static_cast<const BodyLift *>(ecs::ecs_get_const(w.ecs,e,w.body_lift));}
 const InteractionAccess *world_interaction_access(const World &w,ecs::EcsEntity e){return static_cast<const InteractionAccess *>(ecs::ecs_get_const(w.ecs,e,w.interaction_access));}
 const Motion *world_motion(const World &w,ecs::EcsEntity e){return world_corpse(w,e)?nullptr:static_cast<const Motion *>(ecs::ecs_get_const(w.ecs,e,w.motion));}
+const Motion *world_live_motion(const World &w,ecs::EcsEntity e){
+    // A generation-checked Motion proves existence; world_motion already
+    // rejects retained bodies. Health is optional, not a required component.
+    const auto *motion=world_motion(w,e);
+    return motion&&positive_or_absent_health(w,e)?motion:nullptr;
+}
 const Attack *world_attack(const World &w,ecs::EcsEntity e){return static_cast<const Attack *>(ecs::ecs_get_const(w.ecs,e,w.attack));}
 namespace {
 ecs::EcsStatus prepare_prefab_draft(World &w,const PrefabDefinition &p,ecs::EcsTypes extras,ecs::EcsTypes *composition,uint32_t *effective_out){

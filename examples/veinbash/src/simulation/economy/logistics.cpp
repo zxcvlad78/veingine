@@ -12,7 +12,7 @@ bool live_owner(const Logistics *l, ecs::EcsEntity owner) {
     return ecs::ecs_has(l->world->ecs, owner, l->world->player);
 }
 bool actor_owned(const Logistics *l,ecs::EcsEntity actor,ecs::EcsEntity owner){
-    return world_motion(*l->world,actor)&&world_alive(*l->world,actor)&&world_owner(*l->world,actor)==owner&&live_owner(l,owner);
+    return world_live_motion(*l->world,actor)&&world_owner(*l->world,actor)==owner&&live_owner(l,owner);
 }
 const BuildingView *building_owned(const Logistics *l,ecs::EcsEntity b,ecs::EcsEntity owner,BuildingView *out){
     const auto *v=world_building_view(*l->world,b,out);
