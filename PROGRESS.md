@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V227 — compiler warning policy (27.12.2026). Ранее записанные
+Текущий проверенный срез: V228 — 100k MatchRuntime CPU (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -29,6 +29,40 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V228: 100k MatchRuntime
+
+- Actual full CPU MatchRuntime existing scaled Lua-prefab fixture: 100k
+  live entities, 2 owners, 2 participants, 20 idle/20 fog-stable/20 active
+  ticks, group formation + actual resource extraction/combat, exact stock
+  conservation, stable movement/fog hashes. Synthetic content/capacities,
+  not a production 100k game or FPS guarantee.
+- Profile first unweighted moving tick: long direct LOS DDA dominant.
+  Conservative new separating-axis proof only for unweighted zero-dilation
+  field, outside expanded unreachable bounds; existing per-cell DDA fallback,
+  weighted comparison, route state/authority unchanged. 36k tested segments,
+  28,431 exact DDA comparisons, 4,737 new sufficient proofs.
+- Fog collector hoists immutable map diagonal/cell size and reads const
+  ECS columns, actual old read-lock failure reproduced and fixed.
+  Standalone native 100k emitters, seven paired runs median unchanged
+  3.923→2.653ms, moving10.709→8.725ms, same fog bytes and visibility.
+- 7 alternating 100k pairs/map, pinned CPUs0,1; exact movement/fog/stock.
+  Simple first active median641.416→97.772ms (6.56×), active p50/p95
+  40.077/54.612→37.482/55.881ms; dense weighted active p50/p95
+  58.699/160.910→55.185/147.457ms, first245.954→256.796ms.
+  Stable fog simple3.696→2.579ms, dense4.400→3.307ms.
+  No additional tracked bytes. Dense 20Hz not stable; weighted route and
+  logistics spikes still open.
+- Werror standalone CPU54/54 (7.45s), stricter DDA roundoff test rebuilt
+  and passed; targeted ASan/UBSan5/5 (5.31s), both actual 100k modes
+  also pass with identical hashes/stock/health/moved counts. Leak checking
+  disabled on Cloud; not a leak-free claim. Actual authored initial map
+  13 live actors/128 cap, 2405 ECS entities; not 100k production content.
+- Actual SDL/Mesa GL renderer2/2 (20.53s), 196 packed assets, actual
+  game 9 timber/27.70s, 9 events/99 particles, 756 visible25 draw calls,
+  121 starts min568.530ms cap60, inspected 1280×800 frame (53/1024000
+  differing RGB pixels versus V226). Owner GPU/build/binary untouched.
+  Reproduction and before/after: [validation](docs/validation.md#v228-actual-100k-matchruntime-cpu-workload).
 
 ### 27 декабря — V227: единая политика предупреждений компилятора
 

@@ -606,3 +606,55 @@ Optional native physics/.NET100/100 Release (24.47s) and100/100 ASan/UBSan
 (37.95s) including new policy fixture. Full main V226 was verified with
 269 tests; V227 does not claim another full main suite. No native Windows/
 macOS, owner GPU, LSan or runtime performance claim.
+
+## V228 actual 100k MatchRuntime CPU workload
+
+Independent Veinbash Release build, no PkgConfig, Werror, 2 participants
+(one worker plus caller pinned to CPUs 0,1). The actual MatchRuntime runs
+20 idle, 20 fog-stable and 20 active fixed ticks with 100,000 Lua-prefab
+actors, two owners, real group formation, extraction and combat. These are
+expanded test fixtures, not a fully populated production map. Reproduce
+from the repository root with the standalone CPU build:
+
+```sh
+cmake -S examples/veinbash -B out/match -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DCMAKE_COMPILE_WARNING_AS_ERROR=ON \
+  -DVEINBASH_CLIENT=OFF -DVEINGINE_TESTS=ON
+cmake --build out/match --target veinbash_match_runtime_test -j2
+out/match/veinbash_match_runtime_test examples/veinbash/assets --scale 100000 2
+out/match/veinbash_match_runtime_test examples/veinbash/assets --dense-scale 100000 2
+```
+
+Seven alternating baseline/candidate pairs per map, median across runs,
+all milliseconds (not rendering FPS):
+
+| Full tick | Simple 512² before → after | Weighted 1024² before → after |
+| --- | ---: | ---: |
+| Idle p50 | 5.309 → 4.207 | 6.189 → 5.011 |
+| Fog-stable p50 | 3.696 → 2.579 | 4.400 → 3.307 |
+| First active | 641.416 → 97.772 | 245.954 → 256.796 |
+| Active p50 | 40.077 → 37.482 | 58.699 → 55.185 |
+| Active p95 | 54.612 → 55.881 | 160.910 → 147.457 |
+
+Movement/fog hashes, moved counts, stock (0+3+0=3) and target health81
+matched every pair. No additional tracked ECS/actor/terrain/stock/fog bytes.
+Strictly unweighted zero-dilation direct LOS routes can use a conservative
+separating-axis sufficient proof outside the padded blocked rectangle;
+uncertain/weighted/dilated/out-of-field segments retain exact DDA. Differential
+36k cases, 28,431 exact DDA comparisons and 4,737 new sufficient proofs.
+Read-only fog collection now uses const ECS columns; old read-lock failure
+reproduced. 100k emitter benchmark unchanged/moved medians 3.923→2.653ms
+and 10.709→8.725ms, same fog storage and visibility. Reported simple p95
+and weighted first-tick regressions are retained; dense 20Hz not stable.
+
+Actual standalone CPU Werror54/54 (7.45s); tightened DDA comparison
+rebuilt and passed. Targeted ASan/UBSan5/5 (5.31s), both actual 100k
+modes also passed with identical hashes/stock/health/moved counts; leak
+checking disabled on Cloud. Actual shipped initial map has 13 live actors
+(128 cap), 2405 live ECS (4096 cap), 16128 cells, 16.667ms step.
+Actual SDL/Mesa GL renderer2/2 (20.53s), 196 packed
+assets verified, packed game delivered 9 timber in 27.70 simulated seconds,
+9 contact events/99 particles, 756 visible meshes/25 draw calls, 121 starts
+minimum568.530ms cap60, actual HUD/route/skin/harvest/fog PASS. Inspected
+1280×800 frame; 53/1024000 differing RGB pixels versus V226. No intentional
+visual change, owner GPU, Windows/macOS or whole-game FPS claim.

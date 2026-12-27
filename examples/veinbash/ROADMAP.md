@@ -10,6 +10,11 @@ Veingine ([план движка](../../ROADMAP.md)); игра остаётся 
 - [ ] Производительность полного fixed-tick мира ≥100k юнитов, а не только
   ECS/renderer benchmark. Оптимизировать массовый pathfinding, shared flows,
   доступ к целям/строениям, congestion и реальные отрядные приказы.
+  V228: 100k actual CPU MatchRuntime (expanded Lua worker fixture),
+  group orders, fog, extraction/combat and conservation verified; simple
+  first moving tick 641→98ms, dense active median55ms/p95 147ms.
+  Stable 20Hz dense and full production content still open; profile
+  weighted routes and logistics spikes next.
 - [ ] Data-driven расы (люди и нечеловеческие существа), навыки/магия,
   командиры, мораль, фракции, множество типов урона/сопротивлений; никаких
   специальных ActorDef/BuildingDef или hardcoded категорий.

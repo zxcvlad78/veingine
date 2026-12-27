@@ -52,4 +52,9 @@ uint16_t flow_uniform_cost(const FlowField *,const TerrainMap *);
 // AABB is in-map and outside a conservative rectangle of unreachable cells.
 // A false result means use normal swept LOS, not that the path is blocked.
 bool flow_uniform_bounds(const FlowField *,const TerrainMap *,double left,double bottom,double right,double top);
+// Additional sufficient condition on the same unweighted zero-dilation
+// graph: the line is separated from an expanded conservative blocked
+// rectangle. Padding covers the exact DDA per-cell swept AABBs and rounded
+// endpoints. False preserves the original exact DDA fallback.
+bool flow_uniform_segment(const FlowField *,const TerrainMap *,float ax,float az,float bx,float bz,float radius);
 } // namespace veingine::examples::veinbash

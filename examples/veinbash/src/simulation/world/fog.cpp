@@ -88,28 +88,32 @@ Fog *fog_create(const World &w,const ecs::EcsEntity *owners,uint32_t count,size_
     }
     return f;
 }
-static void emitter(Fog *f,const World &w,ecs::EcsEntity owner,scene::Vec3 p,double sight){
+static void emitter(Fog *f,const World &w,ecs::EcsEntity owner,scene::Vec3 p,double sight,
+                    double cell_size,double max_radius){
     if(!(sight>0)||!isfinite(sight)||owner.index>=f->entity_capacity)return;
     const uint32_t i=f->owner_index[owner.index];uint32_t cell{};
     if(!i||(owner != f->owners[i-1])||!map_world_to_cell(w.map,p.x,p.z,&cell))return;
     // Clamp to the map diagonal before any integer conversion. Multiple
     // emitters in one cell collapse to the greatest radius; no per-unit disk.
-    const float r=float(fmin(sight/map_cell_size(w.map),hypot(double(f->cols),double(f->rows))));
+    const float r=float(fmin(sight/cell_size,max_radius));
     auto &v=f->current[size_t(i-1)*f->cells+cell];v=fmaxf(v,r);
 }
 static bool collect(Fog *f,const World &w,float sight_scale){
+    // The map geometry is immutable during this collection. Compute its
+    // cell size and diagonal once, not once for every vision emitter.
+    const double cell_size=map_cell_size(w.map),max_radius=hypot(double(f->cols),double(f->rows));
     const ecs::EcsComponent ids[]{w.scene.local,w.owner,w.vision};ecs::EcsQuery q{};ecs::EcsBatch b{};
     if(ecs::ecs_query_begin(w.ecs,{ids,3},{&w.corpse,1},&q)!=ecs::ECS_OK)return false;
     ecs::EcsStatus result;
     while((result=ecs::ecs_query_next(&q,&b))==ecs::ECS_OK){
         size_t a{},t{},h{},s{},c{};
-        const auto *v=static_cast<const Owner *>(ecs::ecs_batch_column(&b,w.owner,&a));
-        const auto *p=static_cast<const scene::Transform *>(ecs::ecs_batch_column(&b,w.scene.local,&t));
-        const auto *hp=static_cast<const Health *>(ecs::ecs_batch_column(&b,w.health,&h));
-        const auto *sight=static_cast<const Vision *>(ecs::ecs_batch_column(&b,w.vision,&s));
-        const auto *site=static_cast<const ConstructionState *>(ecs::ecs_batch_column(&b,w.construction_state,&c));
+        const auto *v=static_cast<const Owner *>(ecs::ecs_batch_column_const(&b,w.owner,&a));
+        const auto *p=static_cast<const scene::Transform *>(ecs::ecs_batch_column_const(&b,w.scene.local,&t));
+        const auto *hp=static_cast<const Health *>(ecs::ecs_batch_column_const(&b,w.health,&h));
+        const auto *sight=static_cast<const Vision *>(ecs::ecs_batch_column_const(&b,w.vision,&s));
+        const auto *site=static_cast<const ConstructionState *>(ecs::ecs_batch_column_const(&b,w.construction_state,&c));
         if(!v||!p||!sight||a!=sizeof(Owner)||t!=sizeof(scene::Transform)||(hp&&h!=sizeof(Health))||s!=sizeof(Vision)||(site&&c!=sizeof(ConstructionState)))return false;
-        for(uint32_t i=0;i<b.count;++i)if((!site||site[i].finished)&&(!hp||hp[i].hp>0))emitter(f,w,v[i].owner,p[i].translation,double(sight[i].sight)*sight_scale);
+        for(uint32_t i=0;i<b.count;++i)if((!site||site[i].finished)&&(!hp||hp[i].hp>0))emitter(f,w,v[i].owner,p[i].translation,double(sight[i].sight)*sight_scale,cell_size,max_radius);
     }
     return result==ecs::ECS_END;
 }

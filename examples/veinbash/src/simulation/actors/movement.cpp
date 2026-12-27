@@ -284,7 +284,7 @@ uint32_t route_waypoint(const Actors *a,uint32_t row,const RouteSlot &route,uint
         // use the ordinary per-tick exact swept collision and local repairs.
         const bool local=distance<=local_range;
         uint16_t direct_uniform=uniform;
-        // An unweighted clear rectangle proves the whole footprint sweep
+        // An unweighted clear segment proves the whole footprint sweep
         // and graph membership without DDA. Only use the shortcut if the
         // straight cost is strictly below even the Manhattan lower bound
         // on the stored path, with conservative floating summation slack.
@@ -295,9 +295,7 @@ uint32_t route_waypoint(const Actors *a,uint32_t row,const RouteSlot &route,uint
             const double line=distance/size;
             const double terms=double(cols)+map_rows(map)+1;
             const double roundoff=8*terms*DBL_EPSILON*fmax(1.,line);
-            if(line+roundoff<lower&&flow_uniform_bounds(route.field,map,
-               fmin(double(p.x),goal.x)-radius,fmin(double(p.z),goal.z)-radius,
-               fmax(double(p.x),goal.x)+radius,fmax(double(p.z),goal.z)+radius))direct_uniform=1;
+            if(line+roundoff<lower&&flow_uniform_segment(route.field,map,p.x,p.z,goal.x,goal.z,radius))direct_uniform=1;
         }
         if(terrain_line_cost(map,route.field,radius,p,goal,direct_uniform,&cost)&&
            (direct_uniform||(flow_path_cost(route.field,map,cell,target,&tree_cost)&&

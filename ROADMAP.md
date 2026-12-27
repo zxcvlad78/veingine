@@ -170,7 +170,9 @@ Game-specific implementation and priorities live in
 [examples/veinbash/ROADMAP.md](examples/veinbash/ROADMAP.md). No game content
 or special-case logic in the engine. Full game-scale 100k simulation,
 production gameplay, visual acceptance and robust public multiplayer are
-still open; core microbenchmarks alone cannot close them.
+still open; core microbenchmarks alone cannot close them. V228 verifies a
+100k-entity actual CPU MatchRuntime fixture with group orders, fog and
+resource/combat updates; dense weighted active ticks still miss 20Hz.
 
 ## Definition of done
 

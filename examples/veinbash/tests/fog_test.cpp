@@ -3,6 +3,7 @@
 #include "content/content.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
+#include "veingine/ecs/world.hpp"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -114,7 +115,10 @@ static void checkpoint(){
     check(v::fog_checkpoint_capture(g,target,again,count,packed,bytes)&&!memcmp(bits,packed,bytes)&&
           rows[0].player==again[0].player&&rows[1].player==again[1].player,"canonical packed roundtrip identical");
     move(source,a0,0,-2);move(target,b0,0,-2);
-    check(v::fog_update(f,source,.5f)&&v::fog_update(g,target,.5f),"actual next sight/weather tick");
+    check(e::ecs_lock_read(source.ecs),"read-only ECS fog phase");
+    check(v::fog_update(f,source,.5f),"actual next sight/weather tick in read-only ECS phase");
+    e::ecs_unlock_read(source.ecs);
+    check(v::fog_update(g,target,.5f),"actual next sight/weather tick");
     for(uint32_t p=0;p<2;++p)check(!memcmp(v::fog_cells(f,p),v::fog_cells(g,1-p),63),"next visibility and history identical");
     v::fog_destroy(g);v::fog_destroy(f);check(veingine::jobs::job_pool_close(&restore_pool).status==veingine::jobs::job_ok,"checkpoint pool close");v::world_destroy(&target);v::world_destroy(&source);
     (void)b1;puts("Fog checkpoint: packed canonical explored bits, reversed stable player order, recomputed visibility, transactional malformed history rejection PASS");

@@ -1,6 +1,7 @@
 #include "simulation/actors/navigation.hpp"
 #include "simulation/world/map_detail.hpp"
 #include <math.h>
+#include <float.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
@@ -514,13 +515,49 @@ uint16_t flow_uniform_cost(const FlowField *f,const TerrainMap *map){
     if(!f||!map||f->map_id!=map->identity||f->revision!=map->revision||f->count!=map->count)return 0;
     return f->uniform_cost;
 }
-bool flow_uniform_bounds(const FlowField *f,const TerrainMap *map,double left,double bottom,double right,double top){
-    if(!f||!map||!f->uniform_bounds_ready||f->map_id!=map->identity||
-       f->revision!=map->revision||f->count!=map->count)return false;
-    TerrainCellRect rect{};
-    if(!detail::axis_cells(map->columns,map->cell_size,left,right,&rect.x0,&rect.x1)||
-       !detail::axis_cells(map->rows,map->cell_size,bottom,top,&rect.z0,&rect.z1))return false;
-    const auto &blocked=f->unreachable_bounds;
+namespace {
+bool uniform_rect(const FlowField *f,const TerrainMap *map,double left,double bottom,double right,double top,TerrainCellRect *rect){
+    return f&&map&&f->uniform_bounds_ready&&f->map_id==map->identity&&f->revision==map->revision&&
+        f->count==map->count&&
+        detail::axis_cells(map->columns,map->cell_size,left,right,&rect->x0,&rect->x1)&&
+        detail::axis_cells(map->rows,map->cell_size,bottom,top,&rect->z0,&rect->z1);
+}
+bool outside(const TerrainCellRect &rect,const TerrainCellRect &blocked){
     return rect.x1<=blocked.x0||rect.x0>=blocked.x1||rect.z1<=blocked.z0||rect.z0>=blocked.z1;
+}
+}
+bool flow_uniform_bounds(const FlowField *f,const TerrainMap *map,double left,double bottom,double right,double top){
+    TerrainCellRect rect{};
+    return uniform_rect(f,map,left,bottom,right,top,&rect)&&outside(rect,f->unreachable_bounds);
+}
+bool flow_uniform_segment(const FlowField *f,const TerrainMap *map,float ax,float az,float bx,float bz,float radius){
+    if(!f||!map||!f->uniform_bounds_ready||!isfinite(radius)||radius<0||
+       !isfinite(ax)||!isfinite(az)||!isfinite(bx)||!isfinite(bz))return false;
+    TerrainCellRect rect{};
+    if(!uniform_rect(f,map,fmin(double(ax),bx)-radius,fmin(double(az),bz)-radius,
+                     fmax(double(ax),bx)+radius,fmax(double(az),bz)+radius,&rect))return false;
+    const auto &blocked=f->unreachable_bounds;
+    if(outside(rect,blocked))return true;
+
+    // DDA splits the segment at every crossed cell edge. Its per-portion
+    // conservative AABB can extend at most one cell from the mathematical
+    // segment in either axis, plus binary32 endpoint rounding. Map axis
+    // limits (terrain_dimensions) bound that rounding by less than one cell.
+    // Two cells of padding therefore conservatively cover every swept DDA
+    // footprint, including touching boundaries. Test separation from the
+    // entire enlarged rectangle; uncertainty falls back to native DDA.
+    const double size=map->cell_size,pad=double(radius)+2*size;
+    const double half_w=double(map->columns)*size*.5,half_d=double(map->rows)*size*.5;
+    const double x0=double(blocked.x0)*size-half_w-pad,x1=double(blocked.x1)*size-half_w+pad;
+    const double z0=double(blocked.z0)*size-half_d-pad,z1=double(blocked.z1)*size-half_d+pad;
+    const double dx=double(bx)-ax,dz=double(bz)-az;
+    // Signed area extrema of the expanded rectangle relative to the line.
+    // No divide, no approximation of a successful path's weighted cost.
+    const double lo=dx*((dx>=0?z0:z1)-az)-dz*((dz>=0?x1:x0)-ax);
+    const double hi=dx*((dx>=0?z1:z0)-az)-dz*((dz>=0?x0:x1)-ax);
+    const double scale=fabs(dx)*fmax(fabs(z0-az),fabs(z1-az))+
+        fabs(dz)*fmax(fabs(x0-ax),fabs(x1-ax));
+    const double guard=8*DBL_EPSILON*scale;
+    return lo>guard||hi< -guard;
 }
 } // namespace veingine::examples::veinbash

@@ -1,5 +1,6 @@
 #include "simulation/actors/actors.hpp"
 #include "simulation/actors/navigation.hpp"
+#include "simulation/actors/movement_detail.hpp"
 #include "content/content.hpp"
 #include "simulation/world/map.hpp"
 #include "veingine/ecs/component.hpp"
@@ -7,6 +8,7 @@
 #include "veingine/jobs/pool.hpp"
 #include "veingine/spatial/grid.hpp"
 #include <math.h>
+#include <float.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -678,6 +680,62 @@ static void partial_uniform_los(){
     v::flow_destroy(field);v::world_destroy(&w);v::content_destroy(&content);
     puts("Partial uniform LOS conservative bounds, dynamic blocker, stale/weighted/dilation/fractional fallback and actual obstacle crossing PASS");
 }
+static void partial_uniform_segment_los(){
+    uint32_t seed=UINT32_C(0x56f2119d);
+    auto next=[&](){seed^=seed<<13;seed^=seed>>17;seed^=seed<<5;return seed;};
+    constexpr uint32_t side=64, trials=12000;
+    uint32_t novel=0,accepted=0;
+    const float sizes[]{.5f,1.f,2.f};
+    for(float size:sizes){
+        v::Content content{};scenario(&content,side,side,size,false);
+        v::World w{};check(v::world_create(&w,&content,{{16,32,32},1<<20}),"segment proof world");
+        uint32_t center{},other{},goal{};
+        check(v::map_world_to_cell(w.map,.5f*size,.5f*size,&center)&&
+              v::map_world_to_cell(w.map,-1.5f*size,1.5f*size,&other)&&
+              v::map_world_to_cell(w.map,20.5f*size,20.5f*size,&goal)&&
+              v::map_set_cost(w.map,center,0)&&v::map_set_cost(w.map,other,0),"segment proof blockers");
+        auto *field=v::flow_create(v::map_cell_count(w.map),1<<20);
+        const float radius=.35f*size;
+        check(field&&v::flow_build(field,w.map,goal,radius),"segment proof field");
+        auto proof=[&](float ax,float az,float bx,float bz,float r){
+            return v::flow_uniform_segment(field,w.map,ax*size,az*size,bx*size,bz*size,r*size);
+        };
+        check(!v::flow_uniform_bounds(field,w.map,-20.35*size,-2.35*size,2.35*size,20.35*size)&&
+              proof(-20,-2,2,20,.35f),"diagonal clear despite bounding box overlap");
+        check(!proof(-20,-20,20,20,.35f)&&!proof(-20,0,20,0,.35f)&&
+              !proof(-33,-2,2,20,.35f),"crossing/touching/outside fallback");
+        for(uint32_t i=0;i<trials;++i){
+            sp::Point a{0,0,0},b{1,0,0};
+            check(v::map_cell_center(w.map,next()%(side*side),&a.x,&a.z)&&
+                  v::map_cell_center(w.map,next()%(side*side),&b.x,&b.z),"random actual centers");
+            // Include non-centred binary32 positions and larger actual swept
+            // radii than the cached graph's nominal radius.
+            const float ox=float(int(next()%9)-4)*size*.125f,oz=float(int(next()%9)-4)*size*.125f;
+            a.x+=ox;a.z+=oz;b.x-=oz;b.z+=ox;
+            const float r=size*(.1f+float(next()%8)*.1f);
+            const bool box=v::flow_uniform_bounds(field,w.map,fmin(double(a.x),b.x)-r,fmin(double(a.z),b.z)-r,
+                                                  fmax(double(a.x),b.x)+r,fmax(double(a.z),b.z)+r);
+            const bool ok=v::flow_uniform_segment(field,w.map,a.x,a.z,b.x,b.z,r);
+            check(!box||ok,"existing rectangle proof unchanged");
+            if(!ok)continue;
+            double actual{},fast{};
+            check(v::detail::terrain_line_cost(w.map,field,r,a,b,0,&actual)&&
+                  v::detail::terrain_line_cost(w.map,field,r,a,b,1,&fast)&&
+                  fabs(actual-fast)<=8*(2*double(side)+1)*DBL_EPSILON*fmax(1.,fast),
+                  "segment proof never skips failing exact DDA or exceeds its cost roundoff gate");
+            ++accepted;novel+=!box;
+        }
+        check(v::map_set_cost(w.map,center,1)&&!proof(-20,-2,2,20,.35f)&&
+              v::flow_build(field,w.map,goal,radius)&&proof(-20,-2,2,20,.35f),"stale proof rejects and rebuild refreshes");
+        check(v::map_set_cost(w.map,center,2)&&v::flow_build(field,w.map,goal,radius)&&
+              !proof(-20,-2,2,20,.35f),"weighted fallback unchanged");
+        check(v::map_set_cost(w.map,center,0)&&v::flow_build(field,w.map,goal,.6f*size)&&
+              !proof(-20,-2,2,20,.35f),"dilated graph fallback");
+        v::flow_destroy(field);v::world_destroy(&w);v::content_destroy(&content);
+    }
+    check(accepted&&novel>1000,"exercise additional segment proofs");
+    printf("Partial uniform segment LOS: %u exact DDA comparisons, %u new proofs, %u tested segments\n",accepted,novel,trials*3);
+}
 static void swept_graph_cost(){
     const float sizes[]{1.f,1.2f,.5f};
     const float radii[]{.2f,.55f,1.3f};
@@ -726,7 +784,7 @@ static void swept_graph_cost(){
     puts("Weighted dilated swept graph cost matches original raster at boundaries, mixed radii, fractional grids and revisions PASS");
 }
 int main(int argc,char **argv){
-    if(argc==1){swept_graph_cost();partial_uniform_los();shared_clearance_cache();exact_corridor(nextafterf(.5f,0),true);exact_corridor(.5f,true);exact_corridor(nextafterf(.5f,INFINITY),false);straight_targets();access_near_side();actual_body_scale();equal_cost_corner();logic();elevated();stationary_detour();retained_detour_repair();physical_detour_radius();blocked_player_click();formation_through_gap();return 0;}
+    if(argc==1){swept_graph_cost();partial_uniform_los();partial_uniform_segment_los();shared_clearance_cache();exact_corridor(nextafterf(.5f,0),true);exact_corridor(.5f,true);exact_corridor(nextafterf(.5f,INFINITY),false);straight_targets();access_near_side();actual_body_scale();equal_cost_corner();logic();elevated();stationary_detour();retained_detour_repair();physical_detour_radius();blocked_player_click();formation_through_gap();return 0;}
     check(argc==3 && (!strcmp(argv[1],"--scale")||!strcmp(argv[1],"--formation-scale")||!strcmp(argv[1],"--addressed-formation-scale")),"usage: movement_test [--scale|--formation-scale|--addressed-formation-scale count]");
     char *end{}; unsigned long n=strtoul(argv[2],&end,10); check(*argv[2]&&!*end&&n<=UINT32_MAX,"unit count");
     scale(uint32_t(n),strcmp(argv[1],"--scale")!=0,!strcmp(argv[1],"--addressed-formation-scale"));
