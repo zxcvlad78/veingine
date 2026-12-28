@@ -2,6 +2,7 @@
 #include "bend_shader.hpp"
 #include "lit_pass.hpp"
 #include "point_light_pass.hpp"
+#include "point_tiles.hpp"
 #include "veingine/graphics/detail/gl.hpp"
 #include "veingine/graphics/shader.hpp"
 #include "veingine/scene/transform.hpp"
@@ -21,7 +22,7 @@ using graphics::detail::render_fail;
 
 
 
-bool lit_program_create(LitProgram *out, RenderError *error,uint32_t point_capacity) {
+static bool lit_program_create_impl(LitProgram *out, RenderError *error,uint32_t point_capacity,PointTileBudget tile_budget) {
     if (!out || out->id)
         return render_fail(error, "invalid lit program");
     const char *vs = R"(#version 330 core
@@ -94,7 +95,13 @@ uniform vec4 normal_motion; // two repeat scales, layer mix, environment specula
 uniform vec4 normal_phase; // wrapped UV phases for each layer
 uniform vec4 tint;
 uniform vec3 light_direction,light_color,ambient;
-#ifdef VNG_POINT_CAPACITY
+#ifdef VNG_POINT_TILED
+uniform int point_count;
+uniform samplerBuffer point_records;
+uniform usamplerBuffer point_ranges,point_indices;
+uniform ivec4 point_viewport;
+uniform ivec2 point_grid; // tile pixel extent, columns
+#elif defined(VNG_POINT_CAPACITY)
 uniform int point_count;
 uniform vec4 point_data[2*VNG_POINT_CAPACITY];
 #endif
@@ -418,9 +425,25 @@ vec3 pbr_light(vec3 base,vec3 N,vec3 orm,vec3 world_dx,vec3 world_dy){
     if(NoL>0.0&&NoV>0.0){
         direct=pbr_direct(base,N,v,l,metallic,rough,NoL,NoV)*light_color*NoL*visibility(world_dx,world_dy);
     }
-#ifdef VNG_POINT_CAPACITY
+#if defined(VNG_POINT_TILED)||defined(VNG_POINT_CAPACITY)
+#ifdef VNG_POINT_TILED
+    uvec2 span=uvec2(0);
+    if(point_count>0&&NoV>0.0){
+        ivec2 pixel=ivec2(gl_FragCoord.xy)-point_viewport.xy;
+        if(all(greaterThanEqual(pixel,ivec2(0)))&&all(lessThan(pixel,point_viewport.zw))){
+            ivec2 tile=pixel/point_grid.x;
+            span=texelFetch(point_ranges,tile.y*point_grid.y+tile.x).rg;
+        }
+    }
+    bool full_tile=span.y==uint(point_count);
+    if(NoV>0.0)for(uint cursor=0u;cursor<span.y;++cursor){
+        uint i=full_tile?cursor:texelFetch(point_indices,int(span.x+cursor)).r;
+        if(i>=uint(point_count))continue;
+        vec4 position_range=texelFetch(point_records,int(2u*i)),intensity_radius=texelFetch(point_records,int(2u*i+1u));
+#else
     if(NoV>0.0) for(int i=0;i<point_count;++i){
         vec4 position_range=point_data[2*i],intensity_radius=point_data[2*i+1];
+#endif
         vec3 delta=position_range.xyz-world_position;
         // Scale the norm before squaring to avoid overflow in length(delta).
         float scale=max(max(abs(delta.x),abs(delta.y)),abs(delta.z));
@@ -511,21 +534,25 @@ void main(){
     fragment=vec4(pbr_encode?encode_srgb(color):color,pbr_alpha_cutoff>0.0?1.0:base.a);
 })";
     LitProgram p{};
-    p.point_capacity=point_capacity;
+    p.point_capacity=point_capacity;p.point_tiles=tile_budget;
+    const bool tiled=tile_budget.tile_pixels!=0;
     char *point_source=nullptr;
     if(point_capacity){
         if(!gl_begin(error))return false;
-        GLint limit{};
-        glGetIntegerv(GL_MAX_FRAGMENT_UNIFORM_COMPONENTS,&limit);
-        if(!gl_ok(error,"point lighting uniform limit"))return false;
-        if(limit<=0||point_capacity>uint32_t(limit)/point_light_floats)
-            return render_fail(error,"point lighting capacity exceeds fragment uniform limit");
+        if(!tiled){
+            GLint limit{};
+            glGetIntegerv(GL_MAX_FRAGMENT_UNIFORM_COMPONENTS,&limit);
+            if(!gl_ok(error,"point lighting uniform limit"))return false;
+            if(limit<=0||point_capacity>uint32_t(limit)/point_light_floats)
+                return render_fail(error,"point lighting capacity exceeds fragment uniform limit");
+        }
         // GLSL requires the version directive to precede a generated define.
         constexpr char version[]="#version 330 core\n";
         constexpr size_t prefix=sizeof(version)-1;
         if(strncmp(fs,version,prefix)!=0)return render_fail(error,"invalid lit shader version");
         char define[64];
-        const int chars=snprintf(define,sizeof(define),"#define VNG_POINT_CAPACITY %u\n",point_capacity);
+        const int chars=tiled?snprintf(define,sizeof(define),"#define VNG_POINT_TILED 1\n"):
+            snprintf(define,sizeof(define),"#define VNG_POINT_CAPACITY %u\n",point_capacity);
         if(chars<=0||size_t(chars)>=sizeof(define))return render_fail(error,"invalid point lighting define");
         const size_t size=strlen(fs)+size_t(chars)+1;
         point_source=static_cast<char *>(malloc(size));
@@ -539,7 +566,11 @@ void main(){
     if(!linked)return false;
     if(point_capacity){
         p.point_count=glGetUniformLocation(p.id,"point_count");
-        p.point_data=glGetUniformLocation(p.id,"point_data[0]");
+        p.point_data=glGetUniformLocation(p.id,tiled?"point_records":"point_data[0]");
+        if(tiled){
+            p.point_ranges=glGetUniformLocation(p.id,"point_ranges");p.point_indices=glGetUniformLocation(p.id,"point_indices");
+            p.point_viewport=glGetUniformLocation(p.id,"point_viewport");p.point_grid=glGetUniformLocation(p.id,"point_grid");
+        }
     }
     p.view = glGetUniformLocation(p.id, "view_projection");
     p.model = glGetUniformLocation(p.id, "model");
@@ -612,7 +643,8 @@ void main(){
     p.skin_enabled = glGetUniformLocation(p.id, "skin_enabled");
     p.skin_palette = glGetUniformLocation(p.id, "skin_palette");
     const bool uniforms_ok = gl_ok(error, "lit program uniforms");
-    if (!uniforms_ok || (point_capacity&&(p.point_count<0||p.point_data<0)) || p.view < 0 || p.model < 0 || p.frame_mix < 0 || p.instanced < 0 || p.texture < 0 ||
+    if (!uniforms_ok || (point_capacity&&(p.point_count<0||p.point_data<0)) ||
+        (tiled&&(p.point_ranges<0||p.point_indices<0||p.point_viewport<0||p.point_grid<0)) || p.view < 0 || p.model < 0 || p.frame_mix < 0 || p.instanced < 0 || p.texture < 0 ||
         p.textured < 0 || p.tint < 0 || p.instance_appearance < 0 || p.light_direction < 0 || p.light_color < 0 || p.ambient < 0 ||
         p.shadow_map < 0 || p.has_shadow < 0 || p.light_matrix < 0 || p.shadow_bias < 0 || p.shadow_receiver_plane<0 || p.shadow_receiver_params<0 ||
         p.pbr_enabled < 0 || p.pbr_encode < 0 || p.eye < 0 || p.ortho_to_eye < 0 || p.pbr_scalar < 0 || p.pbr_emissive < 0 ||
@@ -631,11 +663,20 @@ void main(){
         lit_program_destroy(&p);
         return false;
     }
+    if(tiled&&!detail::point_tile_gpu_create(&p,error)){lit_program_destroy(&p);return false;}
     *out = p;
     return true;
 }
+bool lit_program_create(LitProgram *out,RenderError *error,uint32_t point_capacity){
+    return lit_program_create_impl(out,error,point_capacity,{});
+}
+bool lit_program_create_tiled(LitProgram *out,RenderError *error,uint32_t max_sources,PointTileBudget budget){
+    if(!max_sources||!detail::point_tile_budget_valid(budget))return render_fail(error,"invalid tiled point budget");
+    return lit_program_create_impl(out,error,max_sources,budget);
+}
 void lit_program_destroy(LitProgram *p) {
     if (p) {
+        detail::point_tile_gpu_destroy(p);
         shader_destroy(&p->id);
         *p = {};
     }

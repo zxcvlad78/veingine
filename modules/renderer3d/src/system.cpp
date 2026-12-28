@@ -4,6 +4,7 @@
 #include "depth_order.hpp"
 #include "lit_pass.hpp"
 #include "point_light_pass.hpp"
+#include "point_tiles.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/query.hpp"
 #include "veingine/graphics/asset.hpp"
@@ -30,6 +31,7 @@ struct MeshKey {
 struct RenderScratch {
     uint32_t max, max_skinned,max_point_lights;
     float *points;
+    detail::PointTileStorage *point_tiles;
     const assets::AssetServer *assets;
     assets::AssetTypeId mesh_type, texture_type, material_type;
     MeshKey *meshes;
@@ -60,8 +62,10 @@ ecs::EcsStatus render_register(ecs::EcsWorld *w, const scene::SceneComponents &s
 }
 RenderScratch *render_create(uint32_t max, const assets::AssetServer *server, assets::AssetTypeId mesh_type,
                              assets::AssetTypeId texture_type, assets::AssetTypeId material_type,
-                             uint32_t max_skinned,uint32_t material_cache_entries,uint32_t max_point_lights) {
-    if (!max || max_skinned > max || !server ||
+                             uint32_t max_skinned,uint32_t material_cache_entries,uint32_t max_point_lights,PointTileBudget point_tiles) {
+    const bool tiled=point_tiles.tile_pixels||point_tiles.max_tiles||point_tiles.max_indices;
+    if ((tiled&&(!max_point_lights||!detail::point_tile_budget_valid(point_tiles)))||
+        !max || max_skinned > max || !server ||
         !assets::asset_type_matches(server, mesh_type, mesh_asset_type_tag()) ||
         !assets::asset_type_matches(server, texture_type, graphics::texture_asset_type_tag()) ||
         (material_type.index &&
@@ -93,6 +97,10 @@ RenderScratch *render_create(uint32_t max, const assets::AssetServer *server, as
     }
     const size_t points_bytes=size_t(max_point_lights)*point_bytes;
     r->stats.allocated_bytes+=points_bytes;
+    if(tiled){
+        r->point_tiles=detail::point_tile_storage_create(point_tiles,&r->stats.allocated_bytes);
+        if(!r->point_tiles){render_destroy(r);return nullptr;}
+    }
     if(!detail::material_storage_create(&r->materials,material_cache_entries,max,&r->stats.allocated_bytes)){
         render_destroy(r);return nullptr;
     }
@@ -113,6 +121,7 @@ void render_destroy(RenderScratch *r) {
     free(r->mesh_instances);
     free(r->batch);
     free(r->points);
+    detail::point_tile_storage_destroy(r->point_tiles);
     detail::material_storage_destroy(&r->materials);
     free(r);
 }
@@ -379,7 +388,7 @@ bool draw_collected(RenderScratch *r,uint32_t opaque_count,uint32_t transparent_
                     const Matrix4 &vp, const View3D &view, const DirectionalLightParams &lighting,
                     const LitProgram &program, const DirectionalShadow *shadow,
                     graphics::RenderError *error, double visual_seconds,const PbrWind *wind,PointLightSpan points) {
-    if(!detail::lit_points_bind(program,points,error))return false;
+    if(!detail::lit_points_bind(program,points,error,r->point_tiles))return false;
     const bool sorted = algorithm::group_sort(
         r->meshes, opaque_count, [](const MeshKey &a, const MeshKey &b) { return compare(a, b); });
     const uint32_t transparent_count=r->max-transparent_begin;
@@ -509,6 +518,11 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
         const uint32_t capacity=r->max_point_lights<program.point_capacity?r->max_point_lights:program.point_capacity;
         if(!detail::collect_point_lights(w,ids,frustum,r->points,capacity,&r->stats.point_lights,
                                          &r->stats.point_lights_culled,error))return false;
+        if(program.point_tiles.tile_pixels&&r->stats.point_lights){
+            if(!detail::point_tile_world_prepare(program,r->point_tiles,vp,{r->points,r->stats.point_lights},error))return false;
+            r->stats.point_tiles=r->point_tiles->frame.tile_count;
+            r->stats.point_tile_indices=r->point_tiles->frame.index_count;
+        }
     }
     MeshCollection collection{};collection.frustum=&frustum;collection.vp=&vp;collection.depth_row=view.orthographic_height>0?2u:3u;collection.error=error;collection.transparent_begin=r->max;
     detail::material_cache_begin(collection.resources.materials,r->materials);

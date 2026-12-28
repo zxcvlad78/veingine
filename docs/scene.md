@@ -67,6 +67,7 @@ See [AssetServer](assets.md) for native mesh/texture loading and tested hot relo
 - [Perspective and orthographic cameras](#perspective-and-orthographic-cameras)
 - [Optional bounded PBR point sources (V285)](#optional-bounded-pbr-point-sources-v285)
 - [Portable authored point lights (V286)](#portable-authored-point-lights-v286)
+- [Optional tiled point-light lists (V287)](#optional-tiled-point-light-lists-v287)
 - [Shared mesh LOD hysteresis](#shared-mesh-lod-hysteresis)
 - [3D particle ordering](#3d-particle-ordering)
 - [Optional cascaded directional shadow atlas](#optional-cascaded-directional-shadow-atlas)
@@ -972,8 +973,8 @@ contributions. Actual OpenGL verifies directional shadow independence,
 source-over transparency, skinning, orthographic scene extraction and
 HDR values. No additional light sorting, clustered/tiled lists, per-light
 shadow atlas or automatic Veinbash torch content is implied. The V286
-portable ECSDB light schema is documented below; spatial light selection
-remains follow-up.
+portable ECSDB light schema and V287 optional screen-space tiled
+selection are documented below.
 See [V285 validation](validation.md#v285--bounded-ecs-pbr-point-sources) for
 measured extraction with a bounded visible list and real-frame checks.
 
@@ -1042,3 +1043,68 @@ ctest --test-dir build --output-on-failure -R '^veingine_point_light_(authoring|
 The optional capture emits three actual PPM framebuffers. This is a
 controlled rendering/serialization fixture, not Veinbash art or an
 authoring UI. See [measurements](validation.md#v286--authored-point-light-schema-and-portable-scene).
+
+## Optional tiled point-light lists (V287)
+
+The ordinary disabled/linear PBR program remains unchanged at the API
+level. For a scene with many small, spatially separated local lights, the
+renderer also supports an explicit tiled program:
+
+```cpp
+// Example technical budgets, not game defaults.
+const renderer3d::PointTileBudget tiles{16, 256, 16384};
+renderer3d::LitProgram program{};
+renderer3d::lit_program_create_tiled(&program, &error, 64, tiles);
+auto *scratch = renderer3d::render_create(
+    max_visible, assets, mesh_type, texture_type, material_type,
+    max_skinned, material_cache_entries, 64, tiles);
+```
+
+The square tile extent is in actual viewport pixels. Positive tile, tile
+count and packed index capacities are required in tiled mode. The CPU
+and GL resource budgets are explicit and the smaller capacity governs
+each pass; tile extent must match. A zero optional scratch budget keeps
+legacy CPU allocation, except fixed descriptor/statistics fields.
+Program creation checks actual GL buffer-texture size and sampler unit
+limits. It owns three immutable-sized streaming GPU buffers and texture
+views: RGBA32F packed point records (two texels per light), RG32UI tile
+offset/count, and R32UI source indices. Reserved GPU bytes are
+`max_sources*32 + max_tiles*8 + max_indices*4` (not counted in CPU
+scratch requested bytes). Shader generation and allocation occur once,
+not each frame. RenderScratch owns only optional bounded CPU tile
+storage. No source-specific retained component duplication.
+
+The normal ECS world draw collects visible point sources from the same
+native sparse pool once. A conservative projection of the world sphere
+uses actual camera clip-space row support, binary32 roundoff padding and
+positive W interval division. Crossing the eye plane falls back to all
+tiles. Actual GL viewport origin/size, positive/negative origin and
+partial edge tiles are accounted for. The two-pass range count/prefix
+and fill uses stable original source order. All-source tiles are implicit
+ascending lists with no repeated packed indices; a wholly overlapping
+scene needs zero packed indices. Valid empty lists are published only
+after bounded preparation succeeds; insufficient source/tile/index
+capacity fails before any mesh draw, never silently truncates.
+There is one packed upload per nonempty world pass, no per-draw list
+rebuild or heap/GL allocation.
+
+Shader sampling uses gl_FragCoord.xy relative to the same viewport and
+reads only the selected tile's local index list, reusing exactly the
+same PBR point BRDF/attenuation and directional shadow semantics as the
+linear program. All-source tiles directly iterate ascending source
+ordinals. The explicit item preview and empty direct draw clear the
+point count; nonempty direct point spans still require the ordinary
+linear program (tiled nonempty is currently the ECS world path).
+The renderer owns its GL buffer texture slots and caller still owns
+the render target and camera state. Stats point_tiles/point_tile_indices
+are actual grid count and packed index count for the attempted pass
+(implicit full tiles do not count as stored indices).
+
+Choose the program deliberately based on the workload. Tiling reduces
+shading work for spatially separated sources. When lights overlap
+the entire viewport it need not improve shader time; the linear
+program is still supported. Actual llvmpipe tests show a speedup
+for spread sources and a regression in the all-overlap case, so
+no automatic performance heuristic or owner GPU FPS is promised.
+No point shadows, depth clustered shading or Veinbash lighting content
+are implied. See [measurements](validation.md#v287--bounded-tiled-point-light-lists).

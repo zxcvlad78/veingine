@@ -1,4 +1,5 @@
 #include "point_light_pass.hpp"
+#include "point_tiles.hpp"
 #include "veingine/graphics/detail/gl.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/sparse_view.hpp"
@@ -38,7 +39,7 @@ bool point_light_pack(float out[point_light_floats],const PointLightParams &ligh
     if(!out||!point_record_valid(values))return false;
     memcpy(out,values,sizeof(values));return true;
 }
-bool detail::lit_points_bind(const LitProgram &p,PointLightSpan points,RenderError *e){
+bool detail::lit_points_bind(const LitProgram &p,PointLightSpan points,RenderError *e,const PointTileStorage *tiles){
     if(points.count>p.point_capacity||(points.count&&!points.data)||
        points.count>uint32_t(INT_MAX/2)||size_t(points.count)>SIZE_MAX/(point_light_floats*sizeof(float)))
         return render_fail(e,"point light span exceeds shader capacity");
@@ -47,6 +48,7 @@ bool detail::lit_points_bind(const LitProgram &p,PointLightSpan points,RenderErr
     for(uint32_t i=0;i<points.count;++i)
         if(!point_record_valid(points.data+size_t(i)*point_light_floats))
             return render_fail(e,"invalid point light");
+    if(p.point_tiles.tile_pixels)return point_tile_gpu_bind(p,points,tiles,e);
     if(!gl_begin(e))return false;
     glUseProgram(p.id);
     glUniform1i(p.point_count,GLint(points.count));

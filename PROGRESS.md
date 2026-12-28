@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V286 — portable authored PointLight (28.12.2026). Ранее записанные
+Текущий проверенный срез: V287 — bounded tiled PBR point lights (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -25,12 +25,65 @@
   измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний full verified build V286: Linux Release Werror CPU268/268,
-  actual SDL/Mesa GL41/41 и inner relocated SDK12/12. Standalone
-  renderer3d Debug ASan/UBSan CPU11/11 и actual GL10/10; независимый
-  renderer3d example Lua/GL2/2; LSan disabled. Official Bullet/Jolt/Box2D3
-  optional backends included. Owner GPU, native Windows/macOS, .NET
-  runtime и стабильный бинарник не проверялись заново здесь.
+- Последний full verified build V287: Linux Release Werror CPU269/269,
+  actual SDL/Mesa GL42/42 и inner relocated SDK12/12. Standalone
+  renderer3d Debug ASan/UBSan CPU12/12 и actual GL11/11; LSan disabled.
+  Official Bullet/Jolt/Box2D3 optional backends included. Owner GPU,
+  native Windows/macOS, .NET runtime и стабильный бинарник не проверялись
+  заново здесь.
+
+### 28 декабря — V287: optional bounded tiled PBR point lights
+
+- Реальный GL3.3 preflight: Mesa llvmpipe texture-buffer capacity
+  134217728 texels, fragment32/combined192 texture units; actual
+  RGBA32F point records + RG32UI ranges + R32UI indices, pixel64/0/0
+  и64/128/0. Новый opt-in tiled program (old zero/linear API retained),
+  explicit source/tile/index budgets and driver limits, CPU scratch
+  and GPU stores allocate once; no per-frame heap/GL allocation.
+  Actual program capacity2049 exceeds uniform-only cap2048;
+  this verifies resource capacity, not 2049 rendered lights.
+- Conservative world sphere clip interval, double support + binary32
+  pad, positive-W division; eye-plane fallback all tiles. Actual viewport
+  x/y/partial edge tiles, packed ranges stable prefix/fill in source
+  order. All-source tiles implicit ascending index (no payload/fetch);
+  fullscreen sources counted once, entirely implicit lists skip second
+  projection. Overflow rejects before mesh draw, no truncation.
+  One packed upload per ECS world pass; direct nonempty uses linear,
+  empty direct/explicit previews reset. Native CPU25,132 visible
+  sphere sample differential, no false-negative, stable order and capacity.
+- Actual GL linear vs tiled RGBA byte-exact: orthographic spread,
+  perspective, positive/negative offset, eye-plane crossing, directional
+  shadow independence, transparent PBR and posed skin. Actual unclamped
+  RGBA16F sample45.656250/11.429688/2.296875 matches. All-overlap
+  frame3d6f00315cf24a15 exact. 64 sources/256 tiles: sparse900 stored
+  references vs full16384; all overlap packed indices0, even one-index
+  budget actual render. Missing scratch/overflow rejects before draw.
+- Three serialized process pairs,31 alternating native draw+glFinish
+  samples/mode, 256×256 one actual PBR plane; software Mesa p50/p95
+  spread6.349131/9.832734→2.375329/3.115214ms, all-overlap
+  21.262330/23.971763→24.882860/26.828263ms (17% p50 regression,
+  still no per-tile index payload). Optional mode, no automatic speedup
+  claim. CPU scratch fixture3120→70776B for explicit64 sources/256 tiles/
+  16384 max packed indices; actual GPU tile buffers69,632B reserved.
+  No extra per-entity storage; legacy fixed pointer/stats fields.
+  Not 100k simultaneously shaded lights, owner GPU, game FPS or art claim.
+  Portable SDL performance-counter recheck (same actual draw code, 3
+  additional paired processes): spread5.996320/6.455466→2.314770/2.573753ms,
+  overlap21.419923/23.716748→24.814787/28.422419ms. Same tradeoff.
+- Root Release Werror incremental155 steps, CPU269/269 (54.49s),
+  real SDL/Mesa GL42/42 (188.25s), nested relocated SDK12/12,
+  procedural_style/module_boundaries pass. Portable benchmark-clock
+  fixture rebuild and targeted CPU/GL2/2 (0.50s) rechecked, production
+  code unchanged. Standalone renderer3d Debug ASan/UBSan CPU12/12
+  (14.89s) + actual GL11/11 (11.26s); LSan disabled. Native Veinbash
+  river1411ticks/9 draws/48556 triangles, payload904144B, scratch
+  1027760→1027776B (+16B fixed fields, no per-entity), native image
+  3/614400 differing RGB pixels vs V286. No new game content and
+  no owner GPU/binary changes.
+- [API contract](docs/scene.md#optional-tiled-point-light-lists-v287)
+  and [validation](docs/validation.md#v287--bounded-tiled-point-light-lists).
+  Next: return to remaining concrete core architecture review findings
+  and broader roadmap quality; editor deferred.
 
 ### 28 декабря — V286: portable authored PointLight
 

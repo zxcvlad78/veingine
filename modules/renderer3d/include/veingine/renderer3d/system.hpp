@@ -12,6 +12,7 @@ struct RenderStats {
     uint64_t appearance_bytes{}; // bytes uploaded this pass, not resident GPU capacity
     uint64_t mesh_lookups{}, albedo_lookups{}, material_lookups{}, palette_lookups{};
     uint64_t material_resolutions{}, material_dependency_lookups{}; // texture/array resolver calls
+    uint32_t point_tiles{},point_tile_indices{};
     uint32_t point_lights{},point_lights_culled{}; // actual local lights submitted/rejected by visibility
 };
 // texture_type is the legacy albedo type. PBR dependencies use their actual
@@ -22,9 +23,12 @@ struct RenderStats {
 // max_point_lights reserves a packed float buffer only when nonzero.
 // Scene point lights are extracted once if the program supports them; if
 // visible lights exceed either program or scratch capacity, fail before draws.
+// Optional tile storage allocates once; same nonzero tile_pixels as program,
+// source/tile/index limits are the smaller of the two supplied budgets.
 RenderScratch *render_create(uint32_t max_visible, const assets::AssetServer *, assets::AssetTypeId mesh_type,
                              assets::AssetTypeId texture_type, assets::AssetTypeId material_type = {},
-                             uint32_t max_skinned = 0,uint32_t material_cache_entries = 0,uint32_t max_point_lights = 0);
+                             uint32_t max_skinned = 0,uint32_t material_cache_entries = 0,uint32_t max_point_lights = 0,
+                             PointTileBudget point_tiles={});
 void render_destroy(RenderScratch *);
 RenderStats render_stats(const RenderScratch *);
 // Shared immutable material and ECS lighting resolution for extra bounded

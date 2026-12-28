@@ -2757,3 +2757,89 @@ LSan disabled: no leak-free claim. Actual Veinbash river scene1411 ticks,
 final native RGB960×640 frame exactly equals V285 (0/614,400 differing
 pixels), no authored point content changes. Owner GPU and native
 Windows/macOS validation remain separate.
+
+## V287 — bounded tiled point-light lists
+
+Actual GL3.3 Mesa llvmpipe preflight: buffer texture limit134,217,728
+texels, fragment32/combined192 texture units; real RGBA32F records,
+RG32UI range and R32UI index sampling, left64/0/0 right64/128/0.
+Tiled actual program capacity2049 passed vs fragment uniform-only
+capacity2048; this is a creation test, not a simultaneous light workload.
+
+CPU tile test: 512 valid sparse test records, actual orthographic,
+perspective and rotated perspective cameras, negative viewport origin
+and partial edge tiles. Independent clip projection of25,132 visible
+interior sphere sample points never missed their source; conservative
+extra tiles permitted. Eye-plane crossing includes all tiles, stable
+source ordering, exact range/index accounting, invalid tile/packed
+capacity rejection and empty/reuse. Reserved263,240 B in test storage.
+All-source implicit tile list tested with one-index budget.
+
+Native actual 256×256 GL renderer differential vs ordinary linear
+shader: exact RGBA8 bytes in every listed case.
+
+| Scene | Actual RGBA digest | Stored references / all-pairs |
+|---|---|---:|
+| Orthographic spread | bf5b061e92160dbd | 900 / 16384 |
+| Partial positive viewport | e7f6f6ed06eb8da4 | 1056 / 13440 |
+| Negative viewport | ecbae3f035260796 | 1056 / 13440 |
+| Directional shadow | 26044e288e1e6499 | 900 / 16384 |
+| Transparency | 1164ca0192bc74b9 | 900 / 16384 |
+| Posed skin | 86fa2d199ed9d54e | 900 / 16384 |
+| Perspective | ce7d5f63279e3b1e | 1156 / 16384 |
+| Eye-plane crossing | 97b9d64a84286057 | 1387 / 16384 |
+| All overlap | 3d6f00315cf24a15 | 0 / 16384 (implicit lists) |
+
+Actual unclamped RGBA16F sample45.656250/11.429688/2.296875
+bitwise identical. Missing CPU scratch and insufficient packed index
+budget fail before mesh draw; nonempty direct tiled span rejected,
+explicit preview resets and equals disabled shader, all overlap fits
+one-index budget. Existing V285/286 ordinary point/directional scenes
+remain exact. No point-shadow claim.
+
+### Measured cost, not owner GPU FPS
+
+Actual native SDL/Mesa render draw + glFinish, same PBR plane and64
+sources, 256² target,31 alternating samples per mode, three serialized
+process pairs, medians of process p50/p95:
+
+| Workload | Linear ms | Tiled ms |
+|---|---:|---:|
+| Spatially separated | 6.349131 / 9.832734 | 2.375329 / 3.115214 |
+| All overlap | 21.262330 / 23.971763 | 24.882860 / 26.828263 |
+
+Spread: ~2.67× p50 improvement; dense all-overlap p50 ~17% slower
+despite implicit full tile lists, so no universal rendering acceleration
+claim. Initial non-compressed trial had16,384 stored overlap indices;
+final uses0, avoids full coverage index payload and shader index fetch.
+CPU scratch requested3120→70776 B in fixture with explicit64 sources,
+256 tiles and16,384 maximum packed indices; GPU tiled buffers reserve
+69,632 B (32B/source, eight/tile, four/index). Actual stored index count
+900 spread,0 overlap; allocation is explicit capacity rather than implicit
+dynamic growth. No per-entity storage; no frame heap/GL allocation.
+Reproduce:
+```sh
+ctest --test-dir build -N -R '^veingine_point_tiles(_gl)?_test$'
+ctest --test-dir build --output-on-failure -R '^veingine_point_tiles(_gl)?_test$'
+./build/modules/renderer3d/veingine_point_tiles_gl_test --bench
+```
+Only run native owner GPU with consent and supervised thermal limits.
+
+The benchmark clock was switched to SDL's portable performance counter
+(no platform-specific POSIX timing in the fixture). Three additional
+same-workload paired processes: spread5.996320/6.455466→2.314770/2.573753ms;
+all overlap21.419923/23.716748→24.814787/28.422419ms. Confirms the same
+sparse benefit and dense regression on software GL.
+
+### Final regressions
+
+Root Linux Release Werror incremental155 steps, CPU269/269 (54.49s),
+actual SDL/Mesa GL42/42 (188.25s), relocated SDK12/12 and procedural
+style/module boundaries. Final portable benchmark clock fixture rebuild
+with targeted CPU/GL2/2 (0.50s); production code unchanged. Standalone
+renderer3d Debug ASan/UBSan CPU12/12 (14.89s), actual native GL11/11
+(11.26s); LSan disabled, driver not instrumented. Actual Veinbash
+river1411 ticks, 9 draws/48,556 triangles/904,144 B asset payload unchanged,
+scratch1,027,760→1,027,776 B (+16 B fixed fields); final RGB960×640
+frame3/614,400 differing pixels, max channel difference78. No game
+lighting content or art changes, no owner GPU/Windows/macOS runtime claim.

@@ -24,4 +24,7 @@ struct PointLightSpan {const float *data{};uint32_t count{};};
 // radius <= range and representability of peak incident light. Failure leaves
 // the destination unchanged.
 bool point_light_pack(float out[point_light_floats],const PointLightParams &);
+// Explicit screen-space tile and index storage limits. All zero disables
+// CPU tile storage; all positive enables it. Tile extent is square pixels.
+struct PointTileBudget {uint32_t tile_pixels{},max_tiles{},max_indices{};};
 } // namespace veingine::renderer3d

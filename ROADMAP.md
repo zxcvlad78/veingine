@@ -269,6 +269,11 @@
   native invariant; actual LuaJIT/ECSDB canonical cross-world data,
   required Transform/optional light, invalid publication guard and
   typed AssetServer native rendering including HDR and scene visibility.
+- [x] 3D: optional tiled local PBR source selection, explicit GPU/CPU
+  capacities, conservative actual viewport projection and stable compact
+  index lists including implicit full tiles. Actual GL exact linear/tiled
+  frames for perspective/ortho/offset/skin/alpha/shadow/HDR; measured
+  spread speedup and dense regression, no universal FPS claim.
 - [ ] 3D: further LOD/particles and advanced material/lighting features.
 - [ ] 2D/3D: advance batching, materials, lighting/shadows, culling, animated
   assets, transparent rendering, particles, LOD/streaming, profiling actual

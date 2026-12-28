@@ -109,6 +109,9 @@ struct LitProgram {
     int ortho_to_eye{};
     uint32_t point_capacity{};
     int point_count{},point_data{};
+    PointTileBudget point_tiles{}; // positive tile_pixels selects buffer-texture program
+    uint32_t point_buffers[3]{},point_textures[3]{};
+    int point_ranges{},point_indices{},point_viewport{},point_grid{};
 };
 struct Material3D {
     const graphics::Texture *albedo;
@@ -174,6 +177,10 @@ struct DirectionalShadow {
 // Zero capacity preserves the original shader without a local-light branch.
 // The caller chooses a budget; creation fails if the driver cannot link it.
 bool lit_program_create(LitProgram *, graphics::RenderError *,uint32_t point_capacity=0);
+// Optional tiled world lighting: actual GL buffer-texture limits, explicit
+// source/tile/index budgets; GPU resources owned by LitProgram. No silent
+// overflow; the ECS world pass requires matching tile extent/scratch.
+bool lit_program_create_tiled(LitProgram *,graphics::RenderError *,uint32_t max_sources,PointTileBudget);
 void lit_program_destroy(LitProgram *);
 // The caller owns render target/state, mesh, textures, and program.
 // view_projection and model are column-major. Non-instanced model is nonsingular affine.
@@ -200,6 +207,8 @@ void lit_program_destroy(LitProgram *);
 bool pbr_factors_valid(const PbrFactors &);
 bool pbr_layer_textures_valid(const Material3D &);
 struct LitDrawRange {uint32_t first,count;};
+// Nonempty direct point spans require the ordinary linear point program;
+// tiled programs use ECS world submission (empty direct spans reset the list).
 // Explicit orthographic mode uses parallel view direction and per-fragment
 // camera-plane fog origin. Supply a camera VP with constant positive W.
 bool lit_draw(const LitProgram &, const Mesh3D &, const Material3D &, const DirectionalLightParams &,
