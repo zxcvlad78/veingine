@@ -7,7 +7,7 @@ namespace veingine::ecs {
 // view must not outlive the world, scope or a structural/capacity mutation.
 // Fields are read-only to callers. Existing payload writes remain visible.
 struct EcsSparseReadView {
-    const uint32_t *const *pages{};
+    const uint32_t *const *pages{}; // Null for empty or small dense-index pools.
     const EcsEntity *entities{};
     const unsigned char *values{};
     size_t stride{};
@@ -17,10 +17,15 @@ struct EcsSparseReadView {
 bool ecs_sparse_read_begin(const EcsWorld *,EcsComponent,EcsSparseReadView *);
 
 namespace detail {
-inline uint32_t sparse_index_at(const uint32_t *const *pages,uint32_t id,uint32_t shift,uint32_t mask){
-    if(!pages)return 0;
-    const auto *page=pages[id>>shift];
-    return page?page[id&mask]:0;
+inline uint32_t sparse_index_at(const uint32_t *const *pages,const EcsEntity *entities,
+                                uint32_t count,uint32_t id,uint32_t shift,uint32_t mask){
+    if(pages){
+        const auto *page=pages[id>>shift];
+        return page?page[id&mask]:0;
+    }
+    for(uint32_t row=0;row<count;++row)
+        if(entities[row].index==id)return row+1;
+    return 0;
 }
 }
 
@@ -28,7 +33,7 @@ inline uint32_t sparse_index_at(const uint32_t *const *pages,uint32_t id,uint32_
 // Acquired view is structurally immutable, so dense membership proves life.
 inline const void *ecs_sparse_read_at(const EcsSparseReadView &v,EcsEntity e){
     if(!v.count||!v.stride||!e.generation||e.index>=v.max_entities)return nullptr;
-    const uint32_t row=detail::sparse_index_at(v.pages,e.index,v.page_shift,v.page_mask);
+    const uint32_t row=detail::sparse_index_at(v.pages,v.entities,v.count,e.index,v.page_shift,v.page_mask);
     if(!row||row>v.count)return nullptr;
     const auto live=v.entities[row-1];
     if(live.index!=e.index||live.generation!=e.generation)return nullptr;

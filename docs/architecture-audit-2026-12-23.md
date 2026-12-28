@@ -162,3 +162,17 @@ Small/missing tradeoffs recorded; no FPS claim. Root CPU273/273,
 GL44/44, SDK13/13, checked ASan/UBSan ECS/deps13/13 and
 headless game6/6. The larger ECS workload and final audit
 remain open.
+
+
+## V295 rare sparse index memory (28 December 2026)
+
+Confirmed actual 4KiB first sparse-page and directory overhead on
+100k entities/4096 independent sparse types. Bounded dense scan for at
+most four live handles removes duplicate index allocations; transactional
+one-way promotion and page reserve preserve authoritative rows, generations
+and exact version rules. Explicit range allocation fails atomically.
+Native four-value incremental bytes70,370,304→196,608, no new pool/view
+fields; dense performance tradeoff +1.04–4.02% and unchanged memory
+recorded. Tests include 16 allocation failures, retry, required
+components and bulk spawning. Root CPU273/273, GL44/44, SDK13/13,
+checked ASan/UBSan ECS/deps13/13, game6/6. Broader audit remains open.

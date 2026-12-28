@@ -2973,3 +2973,25 @@ counts. Root CPU273/273 (44.93s), actual GL44/44
 (7.85s), LSan disabled. River reference same two preexisting frame variants (0 or 3/614400 differing pixels, max78); six relinked-legacy vs five
 final frames have the exact same two hashes. Both variants exist in the
 baseline; no new query-induced frame difference observed.
+
+
+## V295 compact rare sparse index (28 December 2026)
+
+Native 100k entities/4096 sparse uint32 types populated at distinct
+indices, 1–4 members per type. World base 2,426,184 B; extra requested
+bytes old 20,008,064 / 36,795,008 / 53,631,104 / 70,370,304,
+new 49,152 / 98,304 / 196,608 / 196,608. Exact value sums,
+generation-qualified native and borrowed access; 56 B view unchanged.
+Paired pinned CPU2/4 profiles in PROGRESS.md; dense 100k workload
+retains memory and exact values, p50 native/view/query +1.04–4.02%.
+Separate out-of-line fallback was rejected. `veingine_ecs_required_test`
+fault-injects every promotion allocation: add6, first range7, already
+paged range3, all preserve existing membership and retry; range failures
+preserve world bytes/version. Required and bulk spawns, tag, reuse,
+swap-remove, last partial page and allocation-free reserved range verified.
+Standalone Release15/15, root CPU273/273 (44.43s), actual SDL/Mesa GL44/44
+(145.53s), relocated SDK13/13; checked standalone ECS/deps
+ASan/UBSan13/13 (6.00s), headless game6/6 (8.18s), LSan disabled.
+River metrics unchanged 1411 ticks/9 draws/48556 triangles; exact V294
+alternate RGB image (0/614400 differing pixels against alternate,
+3/614400 against primary, max78). No owner GPU/Windows/macOS runtime.

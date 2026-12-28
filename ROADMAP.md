@@ -201,6 +201,11 @@
   and adaptive wide merge; exact 100k entities/1025 tables/4096 types,
   same ordered row/batch traces, cursor and world allocation, broad
   narrow/wide and mixed sparse measurements plus checked native regression.
+- [x] ECS: rare sparse index reuses at most four existing dense handles,
+  one-way transactional promotion and atomic explicit range reservation.
+  Actual 100k/4096 types, four values/type 70.37→0.197MB additional
+  requested bytes; ordinary dense lookup tradeoffs measured, exact native
+  generation/closure/bulk/16 allocation failure controls and SDK regressions.
 - [ ] ECS: уменьшение cache miss/памяти, профилирование реальных запросов,
   безопасные structural phases, typed system access, scheduler/jobs и
   нагрузочные тесты без fake work.

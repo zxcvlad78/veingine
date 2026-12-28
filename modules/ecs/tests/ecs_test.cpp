@@ -389,7 +389,13 @@ static void wide_types() {
     before = ecs_stats(w);
     check(ecs_add(w, boundary[3], sparse_b, &value) == ECS_OK &&
               ecs_stats(w).allocated_bytes - before.allocated_bytes < 1024,
-          "only final partial index page allocated");
+          "rare sparse storage avoids full pages");
+    before=ecs_stats(w);
+    check(ecs_reserve_sparse_range(w,sparse_b,boundary[3].index,1)==ECS_OK&&
+          ecs_stats(w).allocated_bytes>before.allocated_bytes&&
+          ecs_stats(w).allocated_bytes-before.allocated_bytes<1024&&
+          *static_cast<const uint32_t *>(ecs_get_const(w,boundary[3],sparse_b))==value,
+          "explicit promotion allocates only final partial page and preserves value");
     check(ecs_remove(w, boundary[1], sparse_a) == ECS_OK &&
               *static_cast<uint32_t *>(ecs_get(w, boundary[3], sparse_a)) == 3 &&
               !ecs_has(w, boundary[1], sparse_a),
@@ -446,7 +452,7 @@ static void wide_types() {
         check(ecs_add(w, reused, 2047 - i, &i) == ECS_OK, "rare sparse types");
     size_t added = ecs_stats(w).allocated_bytes - before.allocated_bytes;
     check(added < 4 * 1024 * 1024 && ecs_despawn(w, reused) == ECS_OK,
-          "rare sparse uses pages, active pools despawn");
+          "rare sparse memory bound and active pools despawn");
     check(ecs_spawn(w, {}, &reused) == ECS_OK, "rare sparse recycled entity");
     for (uint32_t i = 0; i < 2048; ++i)
         check(!ecs_has(w, reused, i), "all rare sparse membership cleared");
@@ -758,7 +764,7 @@ static void sparse_read_view(){
           ecs_stats(w).allocated_bytes==bytes,"borrow index/payload without allocation");
     for(uint32_t i=0;i<count;++i){
         const auto *borrowed=ecs_sparse_read_at(view,entities[i]);
-        check(borrowed==ecs_get_const(w,entities[i],sparse),"view parity on three index pages");
+        check(borrowed==ecs_get_const(w,entities[i],sparse),"view parity with three widely spaced members");
     }
     check(!ecs_sparse_read_at(view,{UINT32_MAX,1})&&!ecs_sparse_read_at(view,{entities[0].index,0}),"invalid handles");
     check(ecs_set(w,entities[1024],sparse,&changed)==ECS_OK&&

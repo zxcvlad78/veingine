@@ -38,7 +38,7 @@ struct Table {
 };
 struct Pool {
     Dense dense;
-    uint32_t **pages; // Dense row + 1; zero means absent.
+    uint32_t **pages; // Null for small pools; otherwise dense row + 1, zero absent.
     uint32_t active_slot;
     size_t index_bytes;
     void *values;
@@ -183,7 +183,7 @@ inline bool valid_types(const EcsWorld *w, EcsTypes types) {
 }
 inline size_t page_count(const EcsWorld *w) { return (size_t(w->config.max_entities) - 1) / page_rows + 1; }
 inline uint32_t sparse_index(const Pool &p, uint32_t id) {
-    return detail::sparse_index_at(p.pages,id,page_shift,page_rows-1);
+    return detail::sparse_index_at(p.pages,p.dense.entities,p.dense.count,id,page_shift,page_rows-1);
 }
 // Pool ownership is generation-qualified even when caller already knows
 // the component storage kind. Zero remains the missing-row sentinel.
@@ -220,6 +220,7 @@ void release_table(Table &t);
 EcsStatus ensure_table(EcsWorld *w,EcsTypes types,uint32_t additional,uint32_t reserve,uint32_t *out,bool *changed);
 void erase_table_row(EcsWorld *w,Table &table,uint32_t row);
 void move_table_row(EcsWorld *w,EcsEntity e,uint32_t dest_index,const void *initial,bool requirements);
+void release_sparse_pages(uint32_t **pages,size_t count);
 EcsStatus prepare_sparse(EcsWorld *w,EcsComponent type,uint32_t capacity,EcsEntity entity,uint32_t spawn_count,bool &changed);
 void insert_prepared_sparse(EcsWorld *w,EcsComponent type,EcsEntity e,const void *value);
 void erase_sparse(EcsWorld *w,EcsComponent type,uint32_t id);

@@ -31,9 +31,12 @@ component types.
   component migrates only one row, preserving common components, and
   swap-removes the source row while repairing its moved entity location.
 - Each sparse component has its own dense entity array, aligned dense value
-  array and sparse entity-index-to-row map. The map uses lazy 4 KiB index pages
-  (the last page is sized to the remaining indices); unused types allocate no
-  map directory or pages. Adding/removing it does not migrate the entity's table unless insertion also requires archetype components. Swap-remove repairs the sparse map. Despawn visits only currently
+  array and sparse entity-index-to-row map. A pool of up to four live members
+  uses its existing dense handle list (bounded scan, no duplicated index).
+  A fifth live member or explicit nonempty index-range reservation promotes it
+  to a lazy 4 KiB paged map (the last page is sized to the remaining indices).
+  Promotion stages existing handle-to-row entries before publication.
+  Unused and never-promoted small pools allocate no map directory or pages. Adding/removing it does not migrate the entity's table unless insertion also requires archetype components. Swap-remove repairs the sparse map. Despawn visits only currently
   populated sparse pools; sparse membership validates generation directly in
   the dense pool. Tags have no value
   allocation; `ecs_has` still reports membership.
@@ -45,9 +48,11 @@ component types.
   `ecs_reserve_sparse` reserves dense rows; `ecs_reserve_sparse_range` commits
   pages for a specified entity-index range. Reserve both to guarantee no
   allocation when inserting into that range within the dense capacity. Pages
-  and capacities are retained for reuse until world destruction. A populated
-  sparse pool has a directory of one pointer per 1024 possible entities and
-  4 bytes per touched index (not per configured entity). `ecs_stats` reports
+  and capacities are retained for reuse until world destruction; a paged pool
+  never demotes when membership shrinks. A paged pool has a directory of one
+  pointer per 1024 possible entities and 4 bytes per index in touched pages
+  (not per configured entity). Range reservation is atomic, including when
+  promoting a populated small pool with existing rows outside that range. `ecs_stats` reports
   requested allocations, excluding allocator overhead and caller buffers.
 
 ## Required components
@@ -146,7 +151,11 @@ must remain live. A query allocates no heap memory:
   entity handles, `ecs_sparse_read_begin` acquires an `EcsSparseReadView`
   (header `veingine/ecs/sparse_view.hpp`), then `ecs_sparse_read_at`
   reads the borrowed index and values with exact generational membership.
-  Empty pools short-circuit; zero-sized tags have no payload. The read
+  A null `pages` pointer denotes a small or empty pool, not absence of
+  membership. Use the accessor rather than interpreting its internal index.
+  The C++ view layout is unchanged, but recompile native consumers of this
+  inline header together with the static ECS library. ECSDB wire/ABI is
+  unaffected. Empty pools short-circuit; zero-sized tags have no payload. The read
   declaration is checked at acquisition, with no mutable pointer or
   allocation. The borrow is valid only within the acquiring access scope
   and before structural/capacity mutation or world destruction, like raw

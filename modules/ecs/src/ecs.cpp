@@ -71,11 +71,7 @@ void ecs_destroy(EcsWorld *w) {
             memory::free_aligned(const_cast<void *>(component.requirements[j].value));
         free(component.requirements);
         auto &pool = component.sparse;
-        if (pool.pages) {
-            for (size_t i = 0; i < page_count(w); ++i)
-                free(pool.pages[i]);
-            free(pool.pages);
-        }
+        if(pool.pages)release_sparse_pages(pool.pages,page_count(w));
         memory::free_aligned(pool.values);
         free(pool.dense.entities);
     }

@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V294 — sorted archetype query membership (28.12.2026). Ранее записанные
+Текущий проверенный срез: V295 — compact rare sparse index (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -25,12 +25,54 @@
   измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний full verified build V294: Linux Release Werror CPU allowlist
+- Последний full verified build V295: Linux Release Werror CPU allowlist
   273/273, actual SDL/Mesa GL44/44, nested relocated SDK13/13;
   standalone ECS/dependencies Debug ASan/UBSan13/13;
   headless game navigation/movement/world/save/schema/map ASan/UBSan6/6
   (LSan disabled). Optional Bullet/Jolt/Box2D3 included in Release.
   Native Windows/macOS, owner GPU, .NET runtime and user binary not revalidated.
+
+### 28 декабря — V295: compact rare sparse index
+
+- Native V294 allocated a directory plus 4KiB page for the first
+  member of each sparse component, even if a type never became populated
+  beyond a handful of handles. Actual 100000 entities/4096 independent
+  sparse uint32 types with widely separated members per type: additional
+  bytes for 1/2/3/4 members 20,008,064/36,795,008/53,631,104/70,370,304.
+- V295 uses the existing dense handles for at most four live rows
+  (32 B of handles), shared exact index lookup between native access and
+  borrowed view, no new pool/view/per-entity fields or duplicate index.
+  First fifth member or explicit nonempty index-range reservation stages
+  every existing row in the ordinary paged sparse index before publication.
+  Dense reserve alone does not promote. Paged capacity stays allocated
+  on removal. Atomic explicit range reserve (including existing rows
+  outside the range), ordinary preflight version and retained-capacity
+  semantics, tags, generation reuse and swap removal verified.
+- Same actual native test: 49,152/98,304/196,608/196,608 additional B,
+  exact world base 2,426,184 B, value digests and 56 B read view unchanged.
+  Four-member incremental storage reduces 99.72%; 272.8x–407.1x lower
+  additional memory across the four tested populations (requested ECS
+  bytes, not RSS). Eight AB/BA old/final process pairs each pinned CPU2/4,
+  exact native get/membership and borrowed views. CPU2 rare1 2.304→1.457ms,
+  rare4 3.962→1.736ms; CPU4 2.355→1.458ms and 3.984→1.741ms.
+  Dense 100k actual sparse query/get/read-view memory 4,788,580 B unchanged.
+  Dense native +1.68–1.99%, view +2.79–2.90%, query +1.04–4.02% p50;
+  honest tradeoff, not universal speedup. Out-of-line small scan rejected
+  after worse dense and rare timings; final inline bounded scan retained.
+- Real tests include required-component and bulk spawn promotion, exact
+  read view parity, swap-removal and stale generations, partial last page,
+  no allocation in an already reserved range; deterministic 6/7/3
+  allocation failures for ordinary add/new-range/existing-range with retry
+  (16 total). Full root Werror incremental779, CPU273/273 (44.43s),
+  SDL/Mesa GL44/44 (145.53s), relocated SDK13/13, standalone Release15/15,
+  checked ECS/deps ASan/UBSan13/13 (6.00s), game navigation/movement/
+  world/save/schema/map6/6 (8.18s), LSan disabled. River1411 ticks/9 draws/
+  48556 triangles and exact previous alternate RGB frame, 0 pixels
+  against alternate or 3 against primary (V294 establishes both variants).
+  No new render difference observed. No owner GPU/native OS tests.
+- C++ view layout unchanged; inline header consumers must recompile with
+  the new static ECS library. ECSDB wire/ABI unaffected. No full RTS FPS or
+  leak-free claim. The wider ECS/physics/core/game roadmap remains open.
 
 ### 28 декабря — V294: ordered archetype membership, native profiles
 

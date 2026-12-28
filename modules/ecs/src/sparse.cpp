@@ -40,6 +40,42 @@ static EcsStatus resize_pool(Component &c, uint32_t capacity) {
     return ECS_OK;
 }
 
+// Four dense handles occupy 32 bytes; avoid an index directory/page for
+// these rare memberships. Grow once, never demote on removal.
+static constexpr uint32_t small_sparse_rows=4;
+
+void release_sparse_pages(uint32_t **pages,size_t count){
+    if(!pages)return;
+    for(size_t i=0;i<count;++i)free(pages[i]);
+    free(pages);
+}
+
+static bool ensure_page(const EcsWorld *w,uint32_t *&slot,size_t page,size_t &bytes){
+    if(slot)return true;
+    const size_t remaining=size_t(w->config.max_entities)-page*page_rows;
+    const size_t rows=remaining<page_rows?remaining:page_rows;
+    slot=static_cast<uint32_t *>(array_allocate(rows,sizeof(uint32_t),true));
+    if(!slot)return false;
+    bytes+=rows*sizeof(uint32_t);
+    return true;
+}
+
+// Stage all existing rows before a directory can replace a small index.
+static uint32_t **stage_directory(const EcsWorld *w,const Pool &p,size_t &bytes){
+    auto **directory=static_cast<uint32_t **>(array_allocate(page_count(w),sizeof(uint32_t *),true));
+    if(!directory)return nullptr;
+    for(uint32_t row=0;row<p.dense.count;++row){
+        const uint32_t id=p.dense.entities[row].index;
+        auto &page=directory[id/page_rows];
+        if(!ensure_page(w,page,id/page_rows,bytes)){
+            release_sparse_pages(directory,page_count(w));
+            return nullptr;
+        }
+        page[id%page_rows]=row+1;
+    }
+    return directory;
+}
+
 // Prepare sparse storage without publishing membership. Any successful capacity
 // change invalidates borrowed columns even if a later preflight operation fails.
 EcsStatus prepare_sparse(EcsWorld *w, EcsComponent type, uint32_t capacity, EcsEntity entity,
@@ -55,23 +91,21 @@ EcsStatus prepare_sparse(EcsWorld *w, EcsComponent type, uint32_t capacity, EcsE
     if (!entity.generation && !spawn_count)
         return ECS_OK; // reserve only dense storage
     if (!p.pages) {
-        p.pages = static_cast<uint32_t **>(array_allocate(page_count(w), sizeof(uint32_t *), true));
-        if (!p.pages)
-            return ECS_MEMORY;
-        changed = true;
+        if(capacity<=small_sparse_rows)return ECS_OK;
+        size_t bytes{};
+        auto **directory=stage_directory(w,p,bytes);
+        if(!directory)return ECS_MEMORY;
+        p.pages=directory;
+        p.index_bytes=bytes;
+        changed=true;
     }
     uint32_t id = entity.generation ? entity.index : w->free_head;
     const uint32_t count = entity.generation ? 1 : spawn_count;
     for (uint32_t i = 0; i < count; ++i) {
-        size_t page = id / page_rows;
-        if (!p.pages[page]) {
-            size_t remaining = size_t(w->config.max_entities) - page * page_rows;
-            size_t rows = remaining < page_rows ? remaining : page_rows;
-            p.pages[page] = static_cast<uint32_t *>(array_allocate(rows, sizeof(uint32_t), true));
-            if (!p.pages[page])
-                return ECS_MEMORY;
-            p.index_bytes += rows * sizeof(uint32_t);
-            changed = true;
+        const size_t page=id/page_rows;
+        if(!p.pages[page]){
+            if(!ensure_page(w,p.pages[page],page,p.index_bytes))return ECS_MEMORY;
+            changed=true;
         }
         if (!entity.generation)
             id = w->locations[id].row;
@@ -87,7 +121,7 @@ void insert_prepared_sparse(EcsWorld *w, EcsComponent type, EcsEntity e, const v
     }
     uint32_t row = p.dense.count++;
     p.dense.entities[row] = e;
-    index_ref(p, e.index) = row + 1;
+    if(p.pages)index_ref(p,e.index)=row+1;
     initialize_row(p.values, c, row, value);
     c.used = true;
 }
@@ -119,40 +153,32 @@ EcsStatus ecs_reserve_sparse_range(EcsWorld *w, EcsComponent component, uint32_t
         missing = !p.pages[i];
     if (!missing)
         return ECS_OK;
-    auto **directory = p.pages;
-    if (!directory)
-        directory = static_cast<uint32_t **>(array_allocate(page_count(w), sizeof(uint32_t *), true));
-    if (!directory)
-        return ECS_MEMORY;
-    auto **staged = static_cast<uint32_t **>(array_allocate(end - begin, sizeof(uint32_t *), true));
-    if (!staged) {
-        if (!p.pages)
-            free(directory);
-        return ECS_MEMORY;
-    }
-    size_t bytes = 0;
-    for (size_t i = begin; i < end; ++i) {
-        if (directory[i])
-            continue;
-        size_t remaining = size_t(w->config.max_entities) - i * page_rows;
-        size_t rows = remaining < page_rows ? remaining : page_rows;
-        staged[i - begin] = static_cast<uint32_t *>(array_allocate(rows, sizeof(uint32_t), true));
-        if (!staged[i - begin]) {
-            for (size_t j = begin; j < i; ++j)
-                free(staged[j - begin]);
-            free(staged);
-            if (!p.pages)
-                free(directory);
-            return ECS_MEMORY;
+    size_t bytes{};
+    if(!p.pages){
+        auto **directory=stage_directory(w,p,bytes);
+        if(!directory)return ECS_MEMORY;
+        for(size_t i=begin;i<end;++i){
+            if(!ensure_page(w,directory[i],i,bytes)){
+                release_sparse_pages(directory,page_count(w));
+                return ECS_MEMORY;
+            }
         }
-        bytes += rows * sizeof(uint32_t);
+        p.pages=directory;
+    }else{
+        // Already published directory: stage only missing range pages.
+        auto **staged=static_cast<uint32_t **>(array_allocate(end-begin,sizeof(uint32_t *),true));
+        if(!staged)return ECS_MEMORY;
+        for(size_t i=begin;i<end;++i){
+            if(!p.pages[i]&&!ensure_page(w,staged[i-begin],i,bytes)){
+                release_sparse_pages(staged,end-begin);
+                return ECS_MEMORY;
+            }
+        }
+        for(size_t i=begin;i<end;++i)
+            if(staged[i-begin])p.pages[i]=staged[i-begin];
+        free(staged);
     }
-    for (size_t i = begin; i < end; ++i)
-        if (staged[i - begin])
-            directory[i] = staged[i - begin];
-    free(staged);
-    p.pages = directory;
-    p.index_bytes += bytes;
+    p.index_bytes+=bytes;
     ++w->version;
     return ECS_OK;
 }
@@ -162,7 +188,7 @@ void erase_sparse(EcsWorld *w, EcsComponent type, uint32_t id) {
     auto &p = component.sparse;
     uint32_t row = sparse_index(p, id) - 1;
     uint32_t last = --p.dense.count;
-    index_ref(p, id) = 0;
+    if(p.pages)index_ref(p,id)=0;
     if (!p.dense.count) {
         auto moved_type = w->active_sparse[--w->active_count];
         w->active_sparse[p.active_slot] = moved_type;
@@ -172,7 +198,7 @@ void erase_sparse(EcsWorld *w, EcsComponent type, uint32_t id) {
         return;
     EcsEntity moved = p.dense.entities[last];
     p.dense.entities[row] = moved;
-    index_ref(p, moved.index) = row + 1;
+    if(p.pages)index_ref(p,moved.index)=row+1;
     copy_row(p.values, row, p.values, last, component.stride);
 }
 

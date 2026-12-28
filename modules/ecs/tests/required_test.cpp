@@ -1,6 +1,7 @@
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/query.hpp"
+#include "veingine/ecs/sparse_view.hpp"
 #include "veingine/ecs/world.hpp"
 #include <errno.h>
 #include <stdio.h>
@@ -263,6 +264,70 @@ static void failures() {
           "overflow sparse reserve no partial entities");
     ecs_destroy(w);
 }
+// A small index has no page storage even after an explicit dense reserve.
+// Keep nonadjacent live rows to verify exact promotion across index pages.
+static void sparse_small_storage(){
+    constexpr uint32_t count=8193;
+    auto *w=ecs_create({count,8,4});check(w,"small sparse world");
+    const auto value=reg(w,ECS_SPARSE),tag=reg(w,ECS_SPARSE,true),root=reg(w,ECS_ARCHETYPE,true);
+    const int authored=63;
+    check(ecs_require(w,root,value,&authored)==ECS_OK&&ecs_require(w,root,tag)==ECS_OK,"small sparse requirements");
+    auto *rows=static_cast<EcsEntity *>(malloc(size_t(count)*sizeof(EcsEntity)));
+    check(rows&&ecs_spawn_many(w,{},count,rows)==ECS_OK&&
+          ecs_reserve_sparse(w,value,16)==ECS_OK&&ecs_reserve_sparse(w,tag,16)==ECS_OK,"reserve dense only");
+    const auto bytes=ecs_stats(w).allocated_bytes;
+    const uint32_t ids[]{0,2048,8192,4096,6144};
+    EcsSparseReadView v{};
+    for(uint32_t i=0;i<4;++i){
+        const int payload=int(i+1);
+        check(ecs_add(w,rows[ids[i]],value,&payload)==ECS_OK&&
+              ecs_add(w,rows[ids[i]],tag,nullptr)==ECS_OK,"rare value and tag");
+    }
+    check(ecs_stats(w).allocated_bytes==bytes&&ecs_sparse_read_begin(w,value,&v)&&
+          !v.pages&&v.count==4,"four widely spaced rows have no index page overhead");
+    for(uint32_t i=0;i<4;++i)
+        check(v.entities[i].index==ids[i]&&read(w,rows[ids[i]],value)==int(i+1)&&
+              ecs_sparse_read_at(v,rows[ids[i]])==ecs_get_const(w,rows[ids[i]],value),"small dense order and values");
+    const auto old=rows[2048];
+    check(ecs_despawn(w,old)==ECS_OK&&ecs_spawn(w,{},&rows[2048])==ECS_OK&&rows[2048].index==old.index&&
+          rows[2048].generation!=old.generation&&ecs_add(w,rows[2048],value,&authored)==ECS_OK&&
+          ecs_add(w,rows[2048],tag,nullptr)==ECS_OK,"small swap removal and reuse");
+    check(ecs_sparse_read_begin(w,value,&v)&&v.count==4&&!v.pages&&v.entities[1].index==4096&&
+          !ecs_has(w,old,value)&&!ecs_has(w,old,tag)&&!ecs_sparse_read_at(v,old)&&
+          read(w,rows[4096],value)==4&&read(w,rows[2048],value)==authored,"exact generations and swap order");
+    EcsQuery q{};EcsBatch batch{};
+    check(ecs_query_begin(w,{&value,1},{},&q)==ECS_OK&&
+          ecs_add(w,rows[ids[4]],root,nullptr)==ECS_OK&&ecs_query_next(&q,&batch)==ECS_STALE,
+          "required insertion promotes and invalidates query");
+    check(ecs_sparse_read_begin(w,value,&v)&&v.pages&&v.count==5&&
+          ecs_has(w,rows[ids[4]],tag)&&read(w,rows[ids[4]],value)==authored,"promoted value and tag");
+    for(uint32_t i=0;i<5;++i){
+        const auto e=rows[ids[i]];
+        check(ecs_sparse_read_at(v,e)==ecs_get_const(w,e,value)&&ecs_has(w,e,tag),"promoted exact membership");
+    }
+    check(!ecs_sparse_read_at(v,old)&&!ecs_sparse_read_at(v,rows[1]),"promoted stale and missing");
+    for(uint32_t i=0;i<5;++i){
+        const auto e=rows[ids[i]];
+        check(ecs_despawn(w,e)==ECS_OK&&!ecs_has(w,e,value)&&!ecs_has(w,e,tag),"promoted despawn");
+    }
+    check(ecs_sparse_read_begin(w,value,&v)&&v.pages&&!v.count,"paged storage never demotes");
+    free(rows);ecs_destroy(w);
+
+    // Bulk spawn via required components, then explicit range on an existing
+    // small pool must retain old membership outside the requested range.
+    w=ecs_create({count,8,4});check(w,"bulk sparse world");
+    const auto sparse=reg(w,ECS_SPARSE),owner=reg(w,ECS_ARCHETYPE,true);
+    check(ecs_require(w,owner,sparse,&authored)==ECS_OK,"bulk required sparse");
+    EcsEntity first[3]{},second[3]{};
+    check(ecs_spawn_many(w,{&owner,1},3,first)==ECS_OK&&ecs_sparse_read_begin(w,sparse,&v)&&!v.pages&&v.count==3,
+          "bulk small mode");
+    check(ecs_spawn_many(w,{&owner,1},3,second)==ECS_OK&&ecs_sparse_read_begin(w,sparse,&v)&&v.pages&&v.count==6,
+          "bulk crosses threshold");
+    for(auto e:first)check(read(w,e,sparse)==authored,"bulk original membership");
+    for(auto e:second)check(read(w,e,sparse)==authored,"bulk new membership");
+    ecs_destroy(w);
+}
+
 #if defined(VEINGINE_TEST_WRAP_ECS_ALLOC)
 // Fail each allocation in a real mixed-storage insertion, including failures
 // after sparse capacity has moved. Membership and existing component data
@@ -298,6 +363,59 @@ static void bundle_allocation_failures(){
         ecs_destroy(w);if(success)break;
     }
     check(success&&failures>=8,"all bundle allocation sites fault injected");
+}
+static void sparse_promotion_failures(){
+    // For ordinary add, a successful preflight may retain a fully indexed
+    // directory if the prospective page fails. For explicit range reserve,
+    // every failed allocation must preserve the old bytes and query version.
+    constexpr uint32_t count=8193;
+    for(unsigned mode=0;mode<3;++mode){
+        unsigned failures=0;bool success=false;
+        for(unsigned fail_at=1;fail_at<16;++fail_at){
+            auto *w=ecs_create({count,4,2});check(w,"sparse fault world");
+            const auto c=reg(w,ECS_SPARSE);
+            auto *rows=static_cast<EcsEntity *>(malloc(size_t(count)*sizeof(EcsEntity)));
+            check(rows&&ecs_spawn_many(w,{},count,rows)==ECS_OK&&ecs_reserve_sparse(w,c,8)==ECS_OK,"fault dense reserve");
+            const uint32_t ids[]{0,2048,4096,8192};
+            for(uint32_t i=0;i<4;++i){const int v=int(i+1);check(ecs_add(w,rows[ids[i]],c,&v)==ECS_OK,"fault old rows");}
+            if(mode==2)check(ecs_reserve_sparse_range(w,c,0,1)==ECS_OK,"fault already paged");
+            EcsSparseReadView before{},after{};
+            check(ecs_sparse_read_begin(w,c,&before)&&(bool(before.pages)==(mode==2)),"fault original index");
+            const auto stats=ecs_stats(w);const int fresh=99;
+            fail_alloc_countdown=fail_at;
+            const auto rc=mode?ecs_reserve_sparse_range(w,c,6144,1025):ecs_add(w,rows[6144],c,&fresh);
+            fail_alloc_countdown=0;
+            check(ecs_sparse_read_begin(w,c,&after),"fault refresh");
+            if(rc==ECS_OK)success=true;
+            else{
+                ++failures;
+                check(rc==ECS_MEMORY&&after.count==4&&!ecs_has(w,rows[6144],c),"failed promotion publishes no row");
+                if(mode)check(stats_equal(stats,ecs_stats(w))&&before.version==after.version&&before.pages==after.pages,
+                              "range failure atomic index, bytes and version");
+                else if(!after.pages)check(stats_equal(stats,ecs_stats(w))&&before.version==after.version,"new directory creation rollback");
+                else check(after.version!=before.version,"retained complete index invalidates old borrow");
+            }
+            for(uint32_t i=0;i<4;++i)
+                check(read(w,rows[ids[i]],c)==int(i+1)&&after.entities[i].index==ids[i]&&
+                      ecs_sparse_read_at(after,rows[ids[i]])==ecs_get_const(w,rows[ids[i]],c),"fault preserves all rows");
+            if(!success){
+                check((mode?ecs_reserve_sparse_range(w,c,6144,1025):ecs_add(w,rows[6144],c,&fresh))==ECS_OK,"fault promotion retry");
+            }
+            if(mode){
+                const auto reserved=ecs_stats(w);
+                fail_alloc_countdown=1;
+                const auto add1=ecs_add(w,rows[6144],c,&fresh);
+                const auto add2=ecs_add(w,rows[7168],c,&fresh);
+                fail_alloc_countdown=0;
+                check(add1==ECS_OK&&add2==ECS_OK&&stats_equal(reserved,ecs_stats(w)),"exact reserved page insert without allocation");
+            }
+            check(ecs_sparse_read_begin(w,c,&after)&&after.pages&&read(w,rows[6144],c)==fresh,"fault final index");
+            free(rows);ecs_destroy(w);
+            if(success)break;
+        }
+        check(success&&failures>=(mode==0?6u:mode==1?7u:3u),"all promotion and range allocation positions exercised");
+        printf("Sparse index mode %u: %u induced allocation failures, retry exact\n",mode,failures);
+    }
 }
 static void injected_allocation_failures() {
     bool reached_success = false;
@@ -491,6 +609,7 @@ static void injected_exchange(){
 }
 #endif
 int main() {
+    sparse_small_storage();
     graph();
     atomic_remove_many();
     atomic_exchange();retained_dependency_membership();
@@ -499,6 +618,7 @@ int main() {
     initial_callback_failures();
     failures();
 #if defined(VEINGINE_TEST_WRAP_ECS_ALLOC)
+    sparse_promotion_failures();
     bundle_allocation_failures();
     injected_allocation_failures();
     injected_remove_many();

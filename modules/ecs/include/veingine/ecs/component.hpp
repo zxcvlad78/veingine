@@ -32,7 +32,8 @@ bool ecs_component_matches(const EcsWorld *, EcsComponent, EcsComponentDesc);
 // beat indirect ones. Duplicate edges and cycles are rejected.
 EcsStatus ecs_require(EcsWorld *world, EcsComponent requiring, EcsComponent required,
                       const void *default_value = nullptr);
-// Dense capacity and sparse index pages can be reserved independently.
+// Dense row capacity and sparse index pages can be reserved independently.
+// A nonempty range reservation commits pages even for a small sparse pool.
 EcsStatus ecs_reserve_sparse(EcsWorld *world, EcsComponent component, uint32_t capacity);
 EcsStatus ecs_reserve_sparse_range(EcsWorld *world, EcsComponent component, uint32_t first_index,
                                    uint32_t count);
@@ -52,7 +53,7 @@ EcsStatus ecs_remove_many(EcsWorld *,EcsEntity,EcsTypes);
 // failure all membership and payload bytes remain unchanged (capacity may grow).
 EcsStatus ecs_exchange(EcsWorld *,EcsEntity,EcsTypes,EcsComponent added,const void *initial);
 // Reserve the exact prospective exchange table, sparse extent and entity
-// index pages, without modifying membership or overwriting values. Owner
+// index pages when needed, without modifying membership or overwriting values. Owner
 // thread only; can invalidate borrowed storage. Same validation as exchange.
 EcsStatus ecs_reserve_exchange(EcsWorld *,EcsEntity,EcsTypes,EcsComponent added);
 EcsStatus ecs_set(EcsWorld *world, EcsEntity entity, EcsComponent component, const void *value);
