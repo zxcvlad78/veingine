@@ -49,11 +49,18 @@ bool tooltip_draw(const UiTree *t,UiContext *ctx) {
     const auto &style=ctx->config.style;const auto viewport=t->viewport;
     float scale{};
     if(!text_scale(&hint.font,&scale))return false;
-    const auto measured=ui_measure_text(*hint.font.font,hint.text.bytes,hint.text.length);
     const double inset=double(style.padding)+style.border_width;
-    const double w=double(measured.x)*scale+2*inset,h=double(measured.y)*scale+2*inset;
+    const double panel_limit=hint.max_width>0?fmin(double(viewport.width),hint.max_width):viewport.width;
+    const float max_width=float(fmax(0.,panel_limit-2*inset));
+    const float max_height=float(fmax(0.,double(viewport.height)-2*inset));
+    detail::WrapBudget budget{};
+    if(!detail::wrap_budget(*hint.font.font,scale,max_width,max_height,&budget))return false;
+    if(!budget.lines)return true; // no complete readable line
+    detail::WrappedMetrics measured{};
+    if(!detail::wrapped_lines(*hint.font.font,hint.text.bytes,hint.text.length,budget.width,budget.lines,&measured))return false;
+    const double w=double(measured.width)*scale+2*inset,h=double(measured.lines)*budget.line_height+2*inset;
     if(!isfinite(w)||!isfinite(h)||w<=0||h<=0)return false;
-    const float width=float(fmin(w,viewport.width)),height=float(fmin(h,viewport.height));
+    const float width=float(fmin(w,panel_limit)),height=float(fmin(h,viewport.height));
     const auto anchor=detail::intersection(r.computed.rect,r.computed.clip);
     const double right=double(viewport.x)+viewport.width,bottom=double(viewport.y)+viewport.height;
     const double below=double(anchor.y)+anchor.height+style.spacing,above=double(anchor.y)-style.spacing-height;
@@ -66,7 +73,11 @@ bool tooltip_draw(const UiTree *t,UiContext *ctx) {
     const UiRect content{rect.x+px,rect.y+py,width-2*px,height-2*py};
     if(ok&&content.width>0&&content.height>0){
         if(ui_push_clip(ctx,content)){
-            ok=ui_text_scaled(ctx,*hint.font.font,{content.x,content.y},hint.text.bytes,hint.text.length,style.text,scale);
+            // The common one-line hint already has its exact measured prefix.
+            // Avoid a second wrap traversal; multi-line hints reuse the same budget.
+            ok=measured.lines==1?ui_text_scaled(ctx,*hint.font.font,{content.x,content.y},hint.text.bytes,
+                                               measured.first_bytes,style.text,scale):
+                detail::draw_wrapped_lines(ctx,*hint.font.font,content,hint.text.bytes,hint.text.length,style.text,scale,budget);
             ok=ui_pop_clip(ctx)&&ok;
         }else ok=false;
     }

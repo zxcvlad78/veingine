@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V283 — anchored retained popup placement and focus (28.12.2026). Ранее записанные
+Текущий проверенный срез: V284 — bounded multiline retained text and tooltips (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -31,6 +31,58 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 28 декабря — V284: bounded multiline retained text и tooltip
+
+- Реальный native preflight60×80: старая tooltip из16 glyphs отправляла
+ 9 в одну строку (panel y18..34), хотя место по высоте есть. Shared
+  WrappedMetrics/WrapBudget на ui_wrap_text_line, без второй UTF-8/kerning
+  реализации. Tooltip измеряет и рисует те же bounded lines, one-line
+  повторно использует измеренный prefix. Граница ширины/высоты из viewport
+  и theme padding/border, опциональный authored max_width для компактного
+  hint; zero viewport default, nonnegative finite. Tooltip16/16 в две
+  строки y21/31, panel y18..44. При высоте25 — 8 glyphs одной полной
+  строки; скрытый хвост не обходится. Никаких heap allocation на строку;
+  Tooltip native48B→48B (использует прежнее padding).
+- Optional retained TextLayout.wrap_words, mutually exclusive с прежним
+  ellipsize. Actual resolved content-box clip, per-line left/center/right,
+  vertical center видимых полных строк. CR/LF/CRLF, final blank line,
+  scalar-safe split overlong word, overwide glyph clipped/consumes scalar,
+  zero width/tiny height no glyph, Cyrillic and malformed fallback, actual
+  kerning line reset. Invalid finite input scaled line overflow/underflow,
+  negative tooltip width, conflicting wrap/ellipsis properly reject.
+  TextLayout sparse3→4B x86-64, C++ users rebuild; no intrinsic auto-height,
+  last-line ellipsis, bidi, shaping, multiline editing or IME claim.
+- Actual SDL/Mesa GL720×560 retained label57 glyphs and tooltip139,
+  both verified glyph streams, viewport-constrained authored360px tooltip,
+  dark/light + native kerning (130 pairs). Existing selective ellipsize
+  in narrow central labels removes sibling overlap; some captions still
+  abbreviate; not responsive UI redesign. Normal1120×700 closed capture
+  exact0/784000 RGB pixels vs V283, 7992 vertices; opt-in scissor commands
+  12→30 (all-label65 command trial rejected). No art or owner GPU changes.
+- 7 serialized interleaved native CPU pairs on CPUs0,1. Actual passive
+  tooltip draw p50/p95 ms: 4B .000762/.000792→.000821/.000832 exact 4 glyphs,
+  hash e5ce11c0e16ca2a8; 4095B .180658/.298590→.001102/.001172;
+  1048575B49.831294/54.938789→.001092/.001252. Long workload intentionally
+  9 clipped glyphs→8 full-word glyphs under one-line height; this is bounded
+  text work, not general FPS or equal long pixels. UI reserve135344B exact.
+  Actual 10k ordinary retained labels240000 vertices/one command hash
+  9265ef21936aea7f exact; layout4.553889/5.672213→4.538760/7.167854,
+  draw3.960537/5.778051→3.849089/5.677182ms. Layout tail regression measured,
+  p50 effectively unchanged; exact tree3972064B, ECS3958662→3968663B
+  (+10001 B for sparse TextLayout stride, not every Node). No universal
+  performance claim.
+- Root Werror cold1158 steps + final2, CPU266/266 (55.59s), actual
+  SDL/Mesa GL28/28 (183.35s), SDK inner12/12. Standalone UI Release12/12
+  (0.15s), Debug ASan/UBSan12/12 (0.72s), LSan disabled, standalone
+  real GL7/7 (5.86s). Actual game river1411ticks/9 draws/48556 triangles/
+  payload904144B/scratch1027736B frame3/614400 RGB pixels difference;
+  stable owner binaries and owner GPU untouched.
+- [API contract](docs/ui_tree.md#bounded-multiline-text) and
+  [measurements](docs/validation.md#v284--bounded-multiline-retained-text-and-tooltips).
+  Next: configurable bounded unshadowed PBR point-light pass and ECS
+  extraction (not yet implemented); actual Mesa preflight GL uniform
+  budget and baseline directional image recorded. Editor deferred.
 
 ### 28 декабря — V283: ECS popup — привязка, flip, область прокрутки
 

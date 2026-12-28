@@ -228,24 +228,72 @@ The ECS demo shows 100,000 logical items with 128 reusable row nodes; actual
 SDL wheel and keyboard End select item 100,000. The tree allocates only for
 the row pool, and its layout/input cost is independent of item_count.
 
+### Bounded multiline text
+
+For ordinary retained `Text` labels, `TextLayout.wrap_words` opts into word
+wrapping constrained by the Node's **resolved content box**:
+
+```cpp
+// Node already has Text, TextFont and a resolved width/height.
+u::TextLayout layout{u::TextAlign::Left, true, false, true};
+if (e::ecs_add(world, label, ids.text_layout, &layout) != e::ECS_OK)
+    return false;
+```
+
+All lines use the existing scalar-safe UTF-8 wrapping and resolved font
+kerning; spaces/tabs are break opportunities, CR/LF/CRLF explicit line
+breaks, and an explicit trailing newline reserves an empty final line.
+Each line aligns left, center or right independently. Vertical centering
+uses the visible complete lines. Long words can split between scalars; an
+overwide single glyph is clipped and still consumes its scalar. The
+content-box scissor applies to both axes. If there is no representable
+width or room for one complete line, no glyphs are drawn; scaled line
+overflow/underflow is invalid. The height budget deliberately omits
+incomplete trailing lines (no last-line ellipsis in this mode).
+
+`wrap_words` and the existing single-line `ellipsize` policy are mutually
+exclusive; an invalid combination fails layout before geometry publication.
+The default TextLayout behavior is unchanged. Buttons/ComboBox items and
+TextField own their separate control drawing behavior. Choose the Node's
+height explicitly or through existing flex/grid allocation; intrinsic
+measurement of authored Text remains native unwrapped metrics, not
+automatic height reflow based on a later resolved width. This is not
+multiline editing, Unicode language-aware segmentation, shaping, bidi or
+IME. The native sparse TextLayout size on Linux x86-64 is 3→4 bytes;
+rebuild C++ consumers, no extra per-Node value.
+
 ### Tooltip
 
 A source Node may own sparse Tooltip with borrowed immutable UTF-8 Text,
-TextFont, monotonic delay_ns and explicit show_disabled. A tooltip never
-spawns a popup/row, changes focus or captures input. Source may be passive,
-or share an existing pointer Interaction. The same frontmost clip/paint
-route blocks hints behind controls; disabled source hints are opt-in. Set
-UiInput.time_ns to monotonic nanoseconds on each event and idle frame
-snapshot, and pointer_available=false on focus/pointer loss. No time-based
-advancement occurs merely from drawing; the caller must deliver snapshots.
+TextFont, monotonic delay_ns, explicit show_disabled and optional
+`max_width` (nonnegative finite outer logical pixels, 0 uses the viewport).
+A tooltip never spawns a popup/row, changes focus or captures input.
+Source may be passive, or share an existing pointer Interaction. The same
+frontmost clip/paint route blocks hints behind controls; disabled source
+hints are opt-in. Set UiInput.time_ns to monotonic nanoseconds on each
+event and idle frame snapshot, and pointer_available=false on
+focus/pointer loss. No time-based advancement occurs merely from drawing;
+the caller must deliver snapshots.
 
-The hint is painted last using the context theme and a viewport-clamped
-rectangle anchored below the visible source (above when space is limited).
-Authored newline is supported; oversized text is clipped, not automatically
-wrapped. Popup open/close, wheel, capture, keys (except held Shift), pointer
-unavailability, resize, source clipping/occlusion and virtual-row identity
-changes reset pending/visible hints. Ordinary identical relayout preserves
-the delay. Active tooltip state is owned only by the retained tree.
+The hint is painted last using the context theme, constrained by its
+authored width and viewport, anchored below the visible source (above
+when space is limited). It automatically wraps text into the available
+content width; the viewport height and padding give a complete-line
+budget. Measurement and draw use the same wrap width; a one-line hint
+reuses its measured prefix. The invisible text tail is not measured or
+drawn once the line budget is exhausted. No readable line suppresses the
+passive hint. No per-line memory allocation and no second font store;
+Tooltip native sparse size remains 48 bytes on measured Linux x86-64
+but callers must rebuild against the new field. Popup open/close, wheel,
+capture, keys (except held Shift), pointer unavailability, resize,
+source clipping/occlusion and virtual-row identity changes reset
+pending/visible hints. Ordinary identical relayout preserves the delay.
+Active tooltip state is owned only by the retained tree.
+
+The example `--wrapped-text-smoke` uses actual 720×560 SDL/OpenGL retained
+text and a long passive tooltip with an authored 360px outer width;
+`--light --kerning` exercises the alternate palette and native glyph
+pairs. Optional `--capture PATH.bmp` records the rendered result.
 
 ## Optional keyboard activation of ordinary ECS controls
 

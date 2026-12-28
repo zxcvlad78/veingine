@@ -291,7 +291,7 @@ static TreeStatus intrinsic(UiTree *t, Record &r) {
             return TREE_INVALID;
         const auto *align =
             static_cast<const TextLayout *>(ecs::ecs_get_const(t->world, r.entity, t->ids.text_layout));
-        if (align && align->align > TextAlign::Right)
+        if (align && (align->align > TextAlign::Right || (align->ellipsize&&align->wrap_words)))
             return TREE_INVALID;
         size = ui::ui_measure_text(*font->font, text->bytes, text->length);
         size.x *= scale;

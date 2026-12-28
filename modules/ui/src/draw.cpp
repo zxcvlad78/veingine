@@ -1,6 +1,7 @@
 #include "internal.hpp"
 #include "veingine/ui/font.hpp"
 #include <math.h>
+#include <float.h>
 #include <string.h>
 
 namespace veingine::ui {
@@ -181,6 +182,24 @@ bool ui_text_fitted(UiContext *c,const UiFont &font,UiPoint pos,const char *text
         return detail::fail(c,UI_INVALID);
     return ui_text_scaled(c,font,pos,text,fit.prefix_bytes,color,scale)&&
         (!fit.ellipsis||ui_text_scaled(c,font,{pos.x+fit.prefix_width*scale,pos.y},ui_ellipsis,sizeof(ui_ellipsis)-1,color,scale));
+}
+bool detail::draw_wrapped_lines(UiContext *ctx,const UiFont &font,UiRect box,const char *text,size_t bytes,
+                                UiColor color,float scale,const WrapBudget &budget,TextAlign align){
+    if(!active_frame(ctx)||!rect_valid(box)||!color_valid(color)||!font.texture||
+       !isfinite(scale)||scale<=0||align>TextAlign::Right||!isfinite(budget.line_height)||budget.line_height<=0)return false;
+    if(!budget.lines)return true;
+    struct Draw {UiContext *ctx;const UiFont *font;const char *bytes;UiRect box;UiColor color;float scale,line_height;TextAlign align;};
+    Draw state{ctx,&font,text,box,color,scale,budget.line_height,align};
+    auto sink=[](void *opaque,size_t offset,const UiWrappedLine &line,size_t index){
+        const auto &s=*static_cast<const Draw *>(opaque);
+        if(!line.bytes)return true;
+        const double spare=fmax(0.,double(s.box.width)-double(line.width)*s.scale);
+        const double x=double(s.box.x)+(s.align==TextAlign::Center?spare*.5:s.align==TextAlign::Right?spare:0);
+        const double y=double(s.box.y)+double(index)*s.line_height;
+        if(fabs(x)>FLT_MAX||fabs(y)>FLT_MAX)return false;
+        return ui_text_scaled(s.ctx,*s.font,{float(x),float(y)},s.bytes+offset,line.bytes,s.color,s.scale);
+    };
+    return wrapped_lines(font,text,bytes,budget.width,budget.lines,nullptr,sink,&state);
 }
 bool ui_text(UiContext *c, const UiFont &font, UiPoint pos, const char *text, size_t bytes, UiColor color) {
     return ui_text_scaled(c, font, pos, text, bytes, color, 1);

@@ -286,6 +286,11 @@
   computed hit/draw geometry. Nested dismissal/focus restore, actual
   scrollable content navigation, two SDL/OpenGL dropdown sizes and unchanged
   authored absolute/default closed UI verified.
+- [x] UI: shared bounded scalar/kerning-aware wrapped line traversal for
+  retained text and passive tooltip, opt-in content-box clipping/alignment,
+  authored tooltip max width, one measured-line reuse, actual long-text
+  workload and SDL/OpenGL narrow light/dark fixtures. No auto-height,
+  bidi, shaping or IME claim; ordinary label geometry remains exact.
 - [ ] UI: improve retained layout, focus, editing, sliders, popup, drag/drop,
   keyboard/accessibility, shaping, themes and usability; editor features
   explicitly deferred until stable engine APIs.

@@ -28,7 +28,7 @@ struct TextFont {
 }; // 0 uses atlas native size
 // Passive hover hint; borrowed immutable text/font, no separate entity or hit target.
 // The tooltip uses context theme colors, padding, border_width and spacing.
-struct Tooltip {Text text{};TextFont font{};uint64_t delay_ns{};bool show_disabled{};};
+struct Tooltip {Text text{};TextFont font{};uint64_t delay_ns{};bool show_disabled{};float max_width{};}; // outer logical width; zero uses viewport
 struct TextColor {
     ui::UiColor color;
 };
@@ -37,6 +37,7 @@ struct TextLayout {
     TextAlign align = TextAlign::Left;
     bool vertical_center = false;
     bool ellipsize = false; // opt-in single-line width fit; default remains unchanged
+    bool wrap_words = false; // opt-in word wrap in resolved content box; mutually exclusive with ellipsize
 };
 struct ImageNode {
     ui::UiTexture texture;

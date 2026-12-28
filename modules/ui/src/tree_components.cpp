@@ -69,6 +69,8 @@ bool validate(UiTree *t, Record &r) {
         float scale{};
         if (!r.tooltip->text.bytes || !r.tooltip->text.length || !text_scale(&r.tooltip->font, &scale))
             return false;
+        const float line=r.tooltip->font.font->line_height*scale;
+        if(!isfinite(line)||line<=0||!isfinite(r.tooltip->max_width)||r.tooltip->max_width<0)return false;
     }
     if (r.slider) {
         if (!r.interaction || !r.focus || !slider_valid(*r.slider))

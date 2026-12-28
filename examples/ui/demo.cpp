@@ -45,7 +45,7 @@ struct Demo {
     Palette colors;
     EcsEntity root, controls_panel, inc, toggle, track, name_field, count_label, toggle_label, exposure_label, selected_label,radio_label;
     uint32_t count = 0, selected = 0;
-    EcsEntity radio_group{},radio_choices[2]{},combo{},combo_popup{},combo_options[3]{};
+    EcsEntity radio_group{},radio_choices[2]{},combo{},combo_popup{},combo_options[3]{},wrap_label{};
     char count_text[64]{}, toggle_text[64]{}, exposure_text[64]{}, selected_text[64]{},radio_text[64]{};
     char name[64]="Veinbash";
     UiTextHistory *name_history{};
@@ -79,27 +79,27 @@ static void paint(Demo &d, EcsEntity e, UiColor color, float radius = 0, bool bo
     }
 }
 static void text(Demo &d, EcsEntity e, const char *value, UiColor color, float size,
-                 TextAlign align = TextAlign::Left) {
+                 TextAlign align = TextAlign::Left,bool fit=false) {
     Text t{value, strlen(value)};
     TextFont f{d.font, size};
     TextColor c{color};
-    TextLayout layout{align, true};
+    TextLayout layout{align, true, fit};
     add(d, e, d.ids.text, &t);
     add(d, e, d.ids.text_font, &f);
     add(d, e, d.ids.text_color, &c);
     add(d, e, d.ids.text_layout, &layout);
 }
 static EcsEntity label(Demo &d, EcsEntity p, int order, const char *value, UiColor color, float size = 18,
-                       float height = 30) {
+                       float height = 30,bool fit=false) {
     Node n{};
     n.height = px(height);
     n.flex_shrink = 0;
     auto e = node(d, p, order, n);
-    text(d, e, value, color, size);
+    text(d, e, value, color, size,TextAlign::Left,fit);
     return e;
 }
 static EcsEntity button(Demo &d, EcsEntity p, int order, const char *value, Action action,
-                        float height = 36) {
+                        float height = 36,bool fit=false) {
     Node n{};
     n.height = px(height);
     n.flex_shrink = 0;
@@ -107,7 +107,7 @@ static EcsEntity button(Demo &d, EcsEntity p, int order, const char *value, Acti
     n.border = all(px(1));
     auto e = node(d, p, order, n);
     paint(d, e, d.colors.normal, 7, true);
-    text(d, e, value, d.colors.text, 17, TextAlign::Left);
+    text(d, e, value, d.colors.text, 17, TextAlign::Left,fit);
     Interaction interaction{};
     add(d, e, d.ids.interaction, &interaction);
     add(d, e, d.action, &action);
@@ -170,9 +170,9 @@ static void construct(Demo &d) {
     auto middle = node(d, main, 1, center);d.controls_panel=middle;
     const ScrollPosition scroll{};add(d,middle,d.ids.scroll,&scroll);
     paint(d, middle, d.colors.panel, 10, true);
-    label(d, middle, 0, "COMPONENT-DRIVEN CONTROLS", d.colors.accent, 18);
-    label(d, middle, 1, "Node + BackgroundColor + Interaction", d.colors.muted, 16, 24);
-    d.inc = button(d, middle, 2, "Increment counter", {INCREMENT}, 42);
+    label(d, middle, 0, "COMPONENT-DRIVEN CONTROLS", d.colors.accent, 18,30,true);
+    label(d, middle, 1, "Node + BackgroundColor + Interaction", d.colors.muted, 16, 24,true);
+    d.inc = button(d, middle, 2, "Increment counter", {INCREMENT}, 42,true);
     const FocusTarget keyboard_button{true,true,true},reveal_field{true,false,true};
     add(d,d.inc,d.ids.focus,&keyboard_button);
     static constexpr char hint[]="Increment the counter\nDisabled when editing is off.";
@@ -187,9 +187,9 @@ static void construct(Demo &d) {
     check(ecs_set(d.world,d.toggle,d.ids.focus,&reveal_field)==ECS_OK,"toggle focus reveal policy");
     Node choice_label{};choice_label.flex_grow=1;
     auto caption=node(d,toggle_row,1,choice_label);
-    text(d,caption,"Enable slider",d.colors.text,17);
+    text(d,caption,"Enable slider",d.colors.text,17,TextAlign::Left,true);
 
-    label(d, middle, 4, "Exposure / drag or arrow keys", d.colors.muted, 16, 24);
+    label(d, middle, 4, "Exposure / drag or arrow keys", d.colors.muted, 16, 24,true);
     Node track{};
     track.height = px(28);
     track.flex_shrink = 0;
@@ -219,7 +219,7 @@ static void construct(Demo &d) {
         add(d,d.radio_choices[i],d.ids.radio_button,&option);add(d,d.radio_choices[i],d.ids.choice_style,&choice_skin);
         check(ecs_set(d.world,d.radio_choices[i],d.ids.focus,&reveal_field)==ECS_OK,"radio focus reveal policy");
         auto caption=node(d,d.radio_group,int(i*2+1),choice_label);
-        text(d,caption,i?"Precise":"Balanced",d.colors.text,17);
+        text(d,caption,i?"Precise":"Balanced",d.colors.text,17,TextAlign::Left,true);
     }
     const RadioGroup group{d.radio_choices[0]};
     add(d,d.radio_group,d.ids.radio_group,&group);
@@ -239,7 +239,7 @@ static void construct(Demo &d) {
         cell.border = all(px(1));
         auto e = node(d, grid_e, i, cell);
         paint(d, e, d.colors.normal, 10, true);
-        text(d, e, names[i], d.colors.text, 17, TextAlign::Center);
+        text(d, e, names[i], d.colors.text, 17, TextAlign::Center,true);
         if (i == 3) {
             GridPlacement placement{0, 1, 2, 1};
             add(d, e, d.ids.placement, &placement);
@@ -255,7 +255,7 @@ static void construct(Demo &d) {
     d.exposure_label = label(d, inspector, 3, d.exposure_text, d.colors.text);
     d.selected_label = label(d, inspector, 4, d.selected_text, d.colors.text);
     d.radio_label=label(d,inspector,5,d.radio_text,d.colors.text);
-    label(d, inspector, 6, "All values live in ECS", d.colors.muted, 16, 26);
+    d.wrap_label=label(d, inspector, 6, "All values live in ECS", d.colors.muted, 16, 26);
     label(d,inspector,7,"Quality / ComboBox",d.colors.muted,16,24);
     Node dropdown{};dropdown.height=px(36);dropdown.flex_shrink=0;dropdown.padding=all(px(8));
     d.combo=node(d,inspector,8,dropdown);
@@ -428,9 +428,65 @@ static bool keyboard_adapter_smoke(){
     event.repeat=false;
     return ex::ui_keyboard(in,event)&&in.keys_pressed==UI_ENTER;
 }
+// Authored narrow-window fixture, using the same retained text and passive
+// tooltip paths as the ordinary demo; both are verified from the actual
+// generated glyph stream before the captured OpenGL frame is accepted.
+static void setup_wrap_smoke(Demo &d){
+    static constexpr char paragraph[]="One source of truth keeps UI labels readable without extra widgets.";
+    static constexpr char hint[]="Every tooltip uses the same ECS text and font data. It wraps across the available viewport instead of cutting off the end of a long sentence. AV kerning and Cyrillic: \xD0\x90.";
+    auto *node=static_cast<Node *>(ecs_get(d.world,d.wrap_label,d.ids.node));
+    auto *tooltip=static_cast<Tooltip *>(ecs_get(d.world,d.inc,d.ids.tooltip));
+    check(node&&tooltip,"wrap smoke fixture");
+    node->height=px(72);
+    const Text text{paragraph,sizeof(paragraph)-1};
+    const TextLayout wrap{TextAlign::Left,true,false,true};
+    check(ecs_set(d.world,d.wrap_label,d.ids.text,&text)==ECS_OK&&
+          ecs_set(d.world,d.wrap_label,d.ids.text_layout,&wrap)==ECS_OK,"wrapped retained fixture");
+    tooltip->text={hint,sizeof(hint)-1};
+    tooltip->max_width=360; // authored fixture width independent of viewport
+}
+static uint32_t glyph_quads(const UiFont &font,Text text){
+    uint32_t count=0;
+    for(size_t offset=0;offset<text.length;){
+        const auto cp=ui_utf8_next(text.bytes,text.length,&offset);
+        if(cp=='\r'||cp=='\n')continue;
+        if(const auto *glyph=ui_font_glyph(font,cp);glyph&&glyph->width>0&&glyph->height>0)++count;
+    }
+    return count;
+}
+static bool wrapped_glyph_stream(const UiDrawData &data,const UiCommand &cmd,uint32_t expected,float line_height){
+    if(!expected||cmd.count%6||cmd.count/6!=expected||cmd.first>data.vertex_count||
+       cmd.count>data.vertex_count-cmd.first)return false;
+    float low=INFINITY,high=-INFINITY;
+    for(uint32_t i=0;i<cmd.count;i+=6){
+        const float y=data.vertices[cmd.first+i].position[1];
+        low=fminf(low,y);high=fmaxf(high,y);
+    }
+    return high-low>=line_height; // fixture needs multiple actual lines
+}
+static bool verify_wrap_smoke(const Demo &d,const UiDrawData &data){
+    const auto *label=static_cast<const ComputedNode *>(ecs_get_const(d.world,d.wrap_label,d.ids.computed));
+    const auto *text=static_cast<const Text *>(ecs_get_const(d.world,d.wrap_label,d.ids.text));
+    const auto *face=static_cast<const TextFont *>(ecs_get_const(d.world,d.wrap_label,d.ids.text_font));
+    const auto *tip=static_cast<const Tooltip *>(ecs_get_const(d.world,d.inc,d.ids.tooltip));
+    if(!label||!text||!face||!tip||!data.command_count)return false;
+    const auto expected_label=glyph_quads(*d.font,*text),expected_hint=glyph_quads(*d.font,tip->text);
+    const float nominal=d.font->nominal_size>0?d.font->nominal_size:d.font->line_height;
+    const auto box=label->content;bool label_ok=false;
+    for(uint32_t i=0;i<data.command_count;++i){
+        const auto cmd=data.commands[i];const auto clip=cmd.clip;
+        if(cmd.texture==d.font->texture&&clip.x==box.x&&clip.y==box.y&&clip.width==box.width&&clip.height==box.height&&
+           wrapped_glyph_stream(data,cmd,expected_label,d.font->line_height*face->size/nominal))label_ok=true;
+    }
+    const auto &last=data.commands[data.command_count-1];
+    const bool hint_ok=last.texture==d.font->texture&&last.clip.width<=tip->max_width&&wrapped_glyph_stream(data,last,expected_hint,d.font->line_height*tip->font.size/nominal);
+    printf("UI demo: wrapped label %u glyphs, tooltip %u glyphs, retained/tooltip multiline %d/%d\n",
+           expected_label,expected_hint,int(label_ok),int(hint_ok));
+    return label_ok&&hint_ok;
+}
 int main(int argc, char **argv) {
     bool smoke = false, light = false, focus_scroll_smoke=false, kerning=false;
-    bool popup_smoke=false,popup_near_bottom=false;
+    bool popup_smoke=false,popup_near_bottom=false,wrap_smoke=false;
     const char *capture_path = nullptr, *path = nullptr;
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--smoke"))
@@ -441,6 +497,8 @@ int main(int argc, char **argv) {
             popup_near_bottom=popup_smoke=smoke=true;
         else if (!strcmp(argv[i], "--popup-below-smoke"))
             popup_smoke=smoke=true;
+        else if (!strcmp(argv[i], "--wrapped-text-smoke"))
+            wrap_smoke=smoke=true;
         else if (!strcmp(argv[i], "--kerning"))
             kerning = true;
         else if (!strcmp(argv[i], "--light"))
@@ -475,7 +533,7 @@ int main(int argc, char **argv) {
     RenderError error{};
     Texture font_texture{};
     UiGlRenderer render{};
-    check(window_open(&window, {"Veingine ECS UI", popup_near_bottom?720:1120, popup_near_bottom?560:700, 3, 3, 0, smoke, true}, &we), we.message);
+    check(window_open(&window, {"Veingine ECS UI", (popup_near_bottom||wrap_smoke)?720:1120, (popup_near_bottom||wrap_smoke)?560:700, 3, 3, 0, smoke, true}, &we), we.message);
     SDL_SetWindowMinimumSize(window.handle, 720, 560);
     if(smoke)check(keyboard_adapter_smoke(),"shared SDL keyboard event policy");
     check(texture_create(&font_texture, int(atlas.width), int(atlas.height), TextureFormat::mask8,
@@ -499,6 +557,7 @@ int main(int argc, char **argv) {
     demo.name_history=ui_text_history_create(64,sizeof(demo.name)*8);
     check(demo.name_history,"text history reserve");
     construct(demo);
+    if(wrap_smoke)setup_wrap_smoke(demo);
     if(popup_near_bottom){
         // Authored test layout: anchor the actual trigger at the panel's foot.
         // The popup uses the same placement policy as the ordinary demo.
@@ -607,6 +666,14 @@ int main(int argc, char **argv) {
             const auto *field=static_cast<const ComputedNode *>(ecs_get_const(demo.world,demo.name_field,demo.ids.computed));
             ok=ok&&scroll&&scroll->y>0&&field&&field->rect.y>=field->clip.y&&field->rect.y+field->rect.height<=field->clip.y+field->clip.height;
             if(ok)printf("UI demo: actual SDL Tab reveals text field; scroll=%.2f, focused field visible PASS\n",scroll->y);
+        }else if(wrap_smoke){
+            const auto *source=static_cast<const ComputedNode *>(ecs_get_const(demo.world,demo.inc,demo.ids.computed));
+            SDL_Event motion{};motion.type=SDL_EVENT_MOUSE_MOTION;
+            motion.motion.x=source->rect.x+source->rect.width*.5f;
+            motion.motion.y=source->rect.y+source->rect.height*.5f;
+            SDL_Event gained{};gained.type=SDL_EVENT_WINDOW_FOCUS_GAINED;
+            ok=deliver(gained)&&deliver(motion)&&dispatch(ex::ui_snapshot(input_state))&&!ui_tree_tooltip(tree).generation;
+            SDL_Delay(375); // same real hover delay as the normal smoke
         }else if(popup_smoke){
             if(frames==0){
                 const auto *anchor=static_cast<const ComputedNode *>(ecs_get_const(demo.world,demo.combo,demo.ids.computed));
@@ -744,6 +811,10 @@ int main(int argc, char **argv) {
         glClear(GL_COLOR_BUFFER_BIT);
         if (!ui_gl_draw(&render, data, w, h, {0, 0, pw, ph}, &error))
             break;
+        if(wrap_smoke){
+            success=ui_tree_tooltip(tree)==demo.inc&&verify_wrap_smoke(demo,data)&&capture(pw,ph,capture_path,&error);
+            break;
+        }
         if(popup_smoke){
             if(frames==0&&!capture(pw,ph,capture_path,&error))break;
             if(frames==2){

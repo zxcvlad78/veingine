@@ -363,9 +363,30 @@ TreeStatus ui_tree_draw(UiTree *t, ui::UiContext *ctx) {
                 auto *layout = static_cast<const TextLayout *>(
                     ecs::ecs_get_const(t->world, r.entity, t->ids.text_layout));
                 float scale{};
-                if (!tree_detail::text_scale(font, &scale) || (layout && layout->align > TextAlign::Right))
+                if (!tree_detail::text_scale(font, &scale) || (layout && (layout->align > TextAlign::Right ||
+                        (layout->ellipsize&&layout->wrap_words))))
                     ok = false;
-                else {
+                else if(layout&&layout->wrap_words){
+                    detail::WrapBudget budget{};
+                    ok=detail::wrap_budget(*font->font,scale,n.content.width,n.content.height,&budget);
+                    if(ok&&budget.lines){
+                        auto box=n.content;
+                        if(layout->vertical_center){
+                            detail::WrappedMetrics metrics{};
+                            ok=detail::wrapped_lines(*font->font,text->bytes,text->length,budget.width,budget.lines,&metrics);
+                            if(ok){
+                                const float offset=float(fmax(0.,double(box.height)-double(metrics.lines)*budget.line_height)*.5);
+                                box.y+=offset;box.height-=offset;
+                            }
+                        }
+                        if(ok)ok=ui_push_clip(ctx,n.content);
+                        if(ok){
+                            ok=detail::draw_wrapped_lines(ctx,*font->font,box,text->bytes,text->length,
+                                color?color->color:ctx->config.style.text,scale,budget,layout->align);
+                            const bool popped=ui_pop_clip(ctx);ok=ok&&popped;
+                        }
+                    }
+                }else {
                     ui::UiPoint pos{n.content.x, n.content.y};UiTextFit fit{};
                     const bool fitted=layout&&layout->ellipsize;
                     if(fitted&&!ui_fit_text_line(*font->font,text->bytes,text->length,fmaxf(0,n.content.width/scale),&fit))ok=false;

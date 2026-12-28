@@ -2495,3 +2495,80 @@ RGB pixels in 784,000. Actual Veinbash river scene retains 1411 ticks,
 9 draws, 48,556 triangles, 904,144 B asset payload and 1,027,736 B render
 scratch; 3/614,400 differing RGB pixels vs V282. No owner GPU, native
 Windows/macOS or game-wide responsiveness claim.
+
+## V284 — bounded multiline retained text and tooltips
+
+Native V283 preflight: the passive tooltip in a 60×80 logical viewport
+with 16 source glyphs generated only 9 glyph quads on y21 with panel
+y18..34. The shared V284 wrap path generates all 16 over y21/31, panel
+y18..44. It uses actual viewport and optional authored outer max width;
+at 40px outer width four readable lines fit. At viewport height25 only
+8 complete-word glyphs on one line are drawn, at height14 none. The
+line budget derives from the scaled font line height and available height;
+overflow/underflow from finite line inputs and negative authored width
+reject. The measured first line is reused directly for the common
+single-line hint. Text and line data are borrowed; no per-line allocation.
+
+Retained TextLayout.wrap_words is opt-in and mutually exclusive with
+single-line ellipsize. Native regression verifies center/left/right per-line
+alignment, vertical centering of complete visible lines, overwide word/
+scalar forward progress + actual scissor, zero width/tiny height,
+CRLF/trailing blank, Cyrillic/malformed UTF-8 fallback and kerning reset
+on next line, invalid mutually exclusive modes. Intrinsic Text measurement
+remains natural unwrapped size; callers allocate the content height.
+No wrapping auto-height reflow, multiline field editing, shaping, bidi,
+IME or last-line ellipsis claim. See [public contract](ui_tree.md#bounded-multiline-text).
+
+Actual SDL/Mesa GL720×560 uses real DejaVu Sans glyph atlas and ECS retained
+label+passive tooltip, both actual vertex streams checked: label57,
+tooltip139 submitted glyph quads on multiple lines, authored360px tooltip
+outer width. Dark and light/native kerning (130 pairs) captures visually
+inspected. Default demo closed1120×700 capture preserves all784,000 RGB
+pixels and7992 vertices; opt-in scissor for selective narrow demo labels
+changes commands12→30 (initial all labels65 rejected). Narrow labels no
+longer spill across neighboring columns, but some captions are abbreviated,
+not a complete responsive layout redesign.
+
+Actual native serialized 7 alternating process pairs pinned to CPUs0,1;
+tooltip draw includes ui_begin/tree_draw/ui_end/data using the real
+passive source, 101 samples short,31 samples4KiB,7 samples1MiB. Stress
+viewport60×25 shows one full line. Median of process timings:
+
+| Tooltip bytes | Baseline p50/p95 ms | Candidate p50/p95 ms |
+|---:|---:|---:|
+| 4 | 0.000762 / 0.000792 | 0.000821 / 0.000832 |
+| 4095 | 0.180658 / 0.298590 | 0.001102 / 0.001172 |
+| 1048575 | 49.831294 / 54.938789 | 0.001092 / 0.001252 |
+
+Short exact glyph stream hash e5ce11c0e16ca2a8, 4 glyphs. Long intentionally
+9 clipped glyphs baseline→8 whole-word glyphs in the one-line region,
+identical output for both long lengths within each build. This measures
+bounded real tooltip work, not universal rendering FPS; short tooltip
+cost increases ~59ns. UI allocation135,344 B unchanged.
+
+Actual 10,000 retained ordinary nonwrapped labels, 31 measured frames in
+each of seven serial alternate pairs, exact240,000 vertices and one
+draw command, full vertex/command digest 9265ef21936aea7f.
+
+| Phase | Baseline p50/p95 ms | Candidate p50/p95 ms |
+|---|---:|---:|
+| Layout | 4.553889 / 5.672213 | 4.538760 / 7.167854 |
+| CPU draw | 3.960537 / 5.778051 | 3.849089 / 5.677182 |
+
+Exact retained tree3,972,064 B; ECS3,958,662→3,968,663 B (+10,001 B
+reserved sparse TextLayout stride; native size3→4 B). Tooltip size48 B
+unchanged. Layout p95 regression observed, no general ordinary speedup
+claim. Native test bench source and commands kept in milestone evidence.
+Reproduce actual OpenGL fixtures in a Release UI example build:
+```sh
+./examples/ui/veingine_ui_demo --wrapped-text-smoke --capture /tmp/wrap.bmp
+./examples/ui/veingine_ui_demo --wrapped-text-smoke --light --kerning --capture /tmp/wrap-light.bmp
+```
+
+Final root Werror cold1158 steps and final2; CPU266/266 (55.59s),
+actual SDL/Mesa GL28/28 (183.35s), SDK inner12/12; standalone UI
+Release12/12 (0.15s), Debug ASan/UBSan12/12 (0.72s, LSan disabled),
+standalone actual SDL/Mesa GL7/7 (5.86s). Actual Veinbash river scene
+1411ticks,9 draws,48,556 triangles,904,144 B asset payload/1,027,736 B
+render scratch; 3/614,400 differing RGB pixels vs V283. Owner GPU,
+native Windows/macOS and production FPS not verified here.

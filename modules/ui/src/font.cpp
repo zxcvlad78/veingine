@@ -1,6 +1,7 @@
 #include "veingine/algorithm/utf8.hpp"
 #include "internal.hpp"
 #include <math.h>
+#include <float.h>
 
 namespace veingine::ui {
 uint32_t ui_utf8_next(const char *text, size_t bytes, size_t *offset) {
@@ -180,5 +181,41 @@ bool ui_wrap_text_line(const UiFont &font,const char *text,size_t bytes,float av
         if(cp!=' '&&cp!='\t')breakable=false;
     }
     *out=line;return true;
+}
+bool detail::wrap_budget(const UiFont &font,float scale,float width,float height,WrapBudget *out){
+    if(!out||!font_metrics_valid(font)||!isfinite(scale)||scale<=0||
+       !isfinite(width)||width<0||!isfinite(height)||height<0)return false;
+    const float line=font.line_height*scale;
+    // A nonrepresentable scaled line is invalid, not a silently empty box.
+    if(!isfinite(line)||line<=0)return false;
+    const double n=floor(double(height)/line);
+    const float native_width=float(fmin(double(FLT_MAX),double(width)/scale));
+    *out={native_width,line,native_width<=0?0:n>=double(SIZE_MAX)?SIZE_MAX:size_t(n)};
+    return true;
+}
+bool detail::wrapped_lines(const UiFont &font,const char *text,size_t bytes,float width,size_t max_lines,
+                           WrappedMetrics *out,WrappedLineSink sink,void *user){
+    if((!out&&!sink)||(bytes&&!text)||!font_metrics_valid(font)||!isfinite(width)||width<=0)return false;
+    WrappedMetrics metrics{};size_t consumed=0;bool blank=bytes==0;
+    while(metrics.lines<max_lines&&(consumed<bytes||blank)){
+        UiWrappedLine line{};
+        const size_t offset=consumed;
+        if(offset<bytes){
+            if(!ui_wrap_text_line(font,text+offset,bytes-offset,width,&line)||
+               !line.consumed||line.consumed>bytes-offset||line.bytes>line.consumed)return false;
+            consumed+=line.consumed;
+            // A final explicit newline retains the final blank line.
+            blank=consumed==bytes&&line.consumed>line.bytes&&
+                (text[bytes-1]=='\n'||text[bytes-1]=='\r');
+        }else blank=false;
+        if(out){
+            metrics.width=fmaxf(metrics.width,line.width);
+            if(!metrics.lines)metrics.first_bytes=line.bytes;
+        }
+        if(sink&&!sink(user,offset,line,metrics.lines))return false;
+        ++metrics.lines;
+    }
+    if(out)*out=metrics;
+    return true;
 }
 } // namespace veingine::ui

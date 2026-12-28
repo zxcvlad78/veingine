@@ -73,6 +73,16 @@ bool quad(UiContext *, UiRect, UiRect uv, UiTexture, UiColor);
 bool append(UiContext *, const UiVertex *, uint32_t count, UiTexture);
 // The sole UTF-8 reducer and glyph/selection painter; neither owns event routing.
 // text_edit length must be initialized via text_buffer_length before routing.
+// Shared bounded word-wrapped line traversal for measure and draw. Width is
+// in native font units. The caller derives the line budget from its box.
+struct WrappedMetrics {float width{};size_t lines{},first_bytes{};}; // reuse measured first line in single-line tooltips
+using WrappedLineSink=bool (*)(void *,size_t offset,const UiWrappedLine &,size_t line_index);
+struct WrapBudget {float width{},line_height{};size_t lines{};}; // width native font units, height logical pixels
+bool wrap_budget(const UiFont &,float scale,float available_width,float available_height,WrapBudget *);
+bool wrapped_lines(const UiFont &,const char *,size_t,float width,size_t max_lines,
+                   WrappedMetrics *,WrappedLineSink=nullptr,void *user=nullptr);
+bool draw_wrapped_lines(UiContext *,const UiFont &,UiRect,const char *,size_t,UiColor,float scale,
+                        const WrapBudget &,TextAlign align=TextAlign::Left);
 bool text_buffer_length(const char *,size_t,size_t *);
 bool text_edit(UiTextEditState &,UiRect,const UiFont &,float scale,float caret_width,
                char *,size_t,const UiInput &,bool focused,bool already_focused,bool pressed,bool dragging,
