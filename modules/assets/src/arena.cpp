@@ -35,12 +35,15 @@ void budget_free(AssetServer *s, void *p, size_t size) {
         threading::atomic_sub_relaxed(s->payload_bytes,size);
     }
 }
-void arena_clear(AssetArena *a) {
-    while (a->head) {
-        auto *b = a->head;
-        a->head = b->next;
-        budget_free(a->server, b, b->size);
+void arena_clear_blocks(AssetServer *server,ArenaBlock *&head) {
+    while (head) {
+        auto *b = head;
+        head = b->next;
+        budget_free(server, b, b->size);
     }
+}
+void arena_clear(AssetArena *a) {
+    arena_clear_blocks(a->server,a->head);
     a->status = ASSET_OK;
 }
 bool arena_owns(const AssetArena *a, const void *p) {

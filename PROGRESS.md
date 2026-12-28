@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V278 — Veingine Viewer portable PBR inspection (28.12.2026). Ранее записанные
+Текущий проверенный срез: V279 — compact AssetServer resident metadata (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -31,6 +31,54 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 28 декабря — V279: компактные metadata/resident AssetServer
+
+- Подтверждённое дублирование: каждый live slot хранил полную
+  AssetArena (owner pointer и staging-only allocation status), хотя
+  после публикации нужен только block chain. Shared arena_clear_blocks
+  освобождает точный payload budget; direct decode/finalize, failed
+  reload и callback ownership unchanged. Resident head и free-list
+  link теперь в явном union (несовместимые live/free lifetimes, без
+  type punning). Hot ready revision/status в прежнем 40B Slot; cold
+  signed detail только при presence flag в бывшем padding, даже если
+  ASSET_OK вернул ненулевой diagnostic. Native API/AssetInfo/handles,
+  canonical keys, variant, pins, queued cancel/revival, public formats
+  unchanged. x86-64 metadata72→48B, Slot40B unchanged.
+- Actual 10k resources: metadata1,272,272→1,032,272B (−240k),
+  payload508,890B unchanged. Actual 100k: metadata12,269,776→9,869,776B
+  (−2,400,000B, −19.56% metadata), payload5,188,890B unchanged.
+  Exact native values, handles/revisions and release budget; requested
+  bytes exclude allocator bookkeeping. Three measured intermediate/final
+  variants: head-only 56B; head + hot revision 56B, cold full error;
+  selected final with inline status/nonzero detail indicator48B.
+- Seven counterbalanced process triples, 12 interleaved rounds per API
+  ×1m actual native visits per round. 100k median of run p50 ns:
+  raw23.118→22.520, typed ready37.702→24.841,
+  native tag ready with optional type omitted38.562→25.481,
+  full AssetInfo27.098→13.518. Observed highest sample/12 medians
+  34.935→29.577, 48.744→35.036, 54.211→36.274,30.626→17.592.
+  Candidate B tag ready21.985ns faster in this paired set, but info
+  27.135ns and 800k more metadata. 10k raw9.479→9.825 (+3.65%),
+  typed14.599→14.019, tag14.066→13.923, info13.832→12.979;
+  noisy upper tails, no claim of universal speed or hardware cache
+  counters/game FPS. Exact digest across all hot API modes.
+- Actual new regression: separate staging and finalize multi-block
+  resources, invalid optional allocation followed by valid success,
+  exact INT_MIN/INT_MAX success detail and clear after subsequent
+  publication, wrong tag/type no revision output mutation, revision
+  exhaustion, failed decode and failed finalize with old ready
+  identity/budget, exact destroy counts, pinned unpin, stale/reused
+  handle, teardown with pending/ready assets. Final Werror root246 steps,
+  CPU262/262 (44.10s); actual SDL/Mesa GL22/22 (134.99s) including
+  existing Veinbash and Viewer/VMAT fixtures, SDK inner12/12.
+  Standalone Release17/17; ASan/UBSan17/17 (.48s, leak detection
+  disabled); separate TSan3/3 (.19s), worker/callback/pin contract.
+  No owner build/GPU, stable binaries unchanged, no Windows/macOS claim.
+- [Ownership and measured table](docs/assets.md#compact-resident-metadata).
+  Next: inspect redundant arena block size accounting with exact
+  alignment/budget tests; then representative other core/MatchRuntime
+  bottlenecks. Editor remains deferred.
 
 ### 28 декабря — V278: Veingine Viewer — просмотр реальных VMAT
 

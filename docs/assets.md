@@ -10,6 +10,7 @@ registered with its own decode/finalize/destroy functions.
 
 - [Request, lookup and lifetime](#request-lookup-and-lifetime)
 - [Threading and memory](#threading-and-memory)
+  - [Compact resident metadata](#compact-resident-metadata)
 - [Custom types](#custom-types)
 - [Mesh and file catalog](#mesh-and-file-catalog)
 - [Native file metadata comparisons](#native-file-metadata-comparisons)
@@ -641,3 +642,60 @@ uses this same native binding for packaged resources. Veinbash's existing Lua ma
 same runtime path; no game content was converted. The native regression uses
 actual textured PBR and layered terrain draws from disk and VNGPCK, compared
 byte-for-byte against independently acquired native texture handles.
+
+## Compact resident metadata
+
+The loader's `AssetArena` is a staging/finalization allocation context.
+Once admitted, the immutable resident object owns only its block chain.
+The owning AssetServer is already known, and allocation status is meaningful
+only inside a loader callback. The native slot therefore retains the chain
+head, not a second resident arena containing the same owner pointer and
+unused status. A shared `arena_clear_blocks` loop releases the exact budget
+on retirement, successful replacement and whole-server teardown. Staging
+arenas still reset their allocation status on clear. Failed reload leaves
+the old chain and revision intact; a finalization candidate rejected after
+returning an arena-owned native object gets its destroy callback before the
+candidate blocks are freed.
+
+A free metadata record uses the same storage for its free-list link that an
+admitted record uses for its resident head. These are disjoint lifetimes:
+canceled but still draining work remains admitted, and a released slot only
+joins the free list after its resident chain is destroyed. No generation,
+key, variant, pending work, pin or reference semantics change.
+
+The ready revision and last status now live in the existing hot slot. An
+exact nonzero loader detail is kept in cold metadata with an explicit
+presence bit in previously unused slot padding. Typical ready reads and
+successful info reads no longer touch cold metadata. Nonzero detail is not
+restricted to failure: the regression verifies INT_MIN/INT_MAX success
+diagnostics and their later reset. `AssetInfo`, native handles, serialized
+keys and typed leases are unchanged. The native owner/read-phase rule
+remains unchanged; this is not a new concurrent mutation API.
+
+On the Linux x86-64 Release fixture (actual native AssetServer resources,
+same byte content, same capacity and ownership), the hot slot remains
+40 B. Cold metadata 72 → 48 B. Requested metadata bytes, excluding
+allocator bookkeeping:
+
+| Actual resources/capacity | Before metadata | After metadata | Resident payload unchanged |
+|---:|---:|---:|---:|
+| 10,000 | 1,272,272 B | 1,032,272 B | 508,890 B |
+| 100,000 | 12,269,776 B | 9,869,776 B | 5,188,890 B |
+
+Seven counterbalanced process triples, each 12 interleaved rounds per
+method of one million native handle visits, same exact sum and content.
+Median of run medians (ns per visit at 100k):
+
+| Method | Before | Final |
+|---|---:|---:|
+| Raw typed ID lookup | 23.118 | 22.520 |
+| Native ready lookup, required type and tag | 37.702 | 24.841 |
+| Native ready lookup, tag with optional type omitted | 38.562 | 25.481 |
+| AssetInfo, full native status/type/ref/revision/error | 27.098 | 13.518 |
+
+The candidate storing revision hot but the complete error cold (56 B
+metadata) had tag-only ready lookup 21.985 ns but info 27.135 ns. The final
+48 B layout is chosen for the memory and info benefit. Small 10k raw lookup
+9.479 → 9.825 ns; small typed/info improved or remained near prior timing.
+Upper-tail measurements vary. No hardware cache-counter, all-workload
+speedup or game FPS claim.

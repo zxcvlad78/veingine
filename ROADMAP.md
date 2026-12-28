@@ -205,6 +205,9 @@
   exact duplicate/reference rollback, owner/callback admission, reverse
   teardown; SchemaBundle uses shared kernel with unchanged row footprint.
   Actual 10k/100k resident resources measured.
+- [x] AssetServer: compact resident ownership, disjoint free/live metadata,
+  ready revision/status in existing hot slot; exact cold diagnostics,
+  no format/API changes, actual 100k memory and lookup measurements.
 - [ ] AssetServer: custom types/leases, безопасная загрузка и единая
   schema/codec, async/hot reload diagnostics, зависимые asset references,
   portable mounts, packaged mod pipeline and version compatibility.

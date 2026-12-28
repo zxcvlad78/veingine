@@ -105,7 +105,7 @@ void retire(AssetServer *s, uint32_t id) {
     else if (slot.state == ASSET_FAILED)
         --s->failed;
     destroy_value(s, id, slot.value);
-    detail::arena_clear(&m.resident);
+    detail::arena_clear_blocks(s,m.resident);
     if(!m.borrowed)detail::budget_free(s, m.key, m.length + 1);
     // Generation changes at final strong release (not deferred cleanup), so
     // a canceled job revived by key cannot resurrect any old handle.
@@ -205,8 +205,8 @@ AssetStatus request(AssetServer *s, AssetTypeId type, const char *path, uint64_t
     auto &meta = s->meta[id];
     s->free_slot = meta.next;
     const uint32_t generation = slot.generation;
-    slot = {nullptr, generation, 1, type.index, none, 0, ASSET_LOADING, {ASSET_OK, 0}};
-    meta = {key, length, hash, variant, 0, {s, nullptr, ASSET_OK}, none, memory, false};
+    slot = {nullptr, generation, 1, type.index, none, 0, ASSET_LOADING, ASSET_OK, false, 0};
+    meta = {key, length, hash, variant, nullptr, 0, memory, false};
     if(entry){meta.entry=entry;meta.borrowed=true;}
     s->table[bucket] = id + 1;
     ++s->entries;
@@ -228,11 +228,16 @@ AssetStatus reload(AssetServer *s, AssetHandle h, bool memory, const void *bytes
         return ASSET_STALE;
     if (memory != s->meta[h.slot].memory || (size && !bytes))
         return ASSET_INVALID;
-    if (size > s->config.max_source_bytes || s->meta[h.slot].revision == UINT64_MAX)
+    if (size > s->config.max_source_bytes || slot->revision == UINT64_MAX)
         return ASSET_LIMIT;
     if (slot->work != none || slot->pins)
         return ASSET_BUSY;
     return enqueue(s, h.slot, bytes, size);
+}
+void set_error(Slot &slot,Metadata &meta,AssetError error){
+    slot.last_status=error.status;
+    slot.has_error_detail=error.detail!=0;
+    meta.error_detail=error.detail;
 }
 void publish(AssetServer *s, uint32_t index) {
     auto &w = s->work[index];
@@ -279,21 +284,22 @@ void publish(AssetServer *s, uint32_t index) {
             value = w.decoded;
         }
     }
-    slot.error = result;
+    set_error(slot,meta,result);
     if (result.status == ASSET_OK) {
         if (slot.state == ASSET_READY) {
             if (!destroy_value(s, id, slot.value))
-                slot.error = {ASSET_CALLBACK_EXCEPTION, ASSET_CALLBACK_DESTROY};
+                set_error(slot,meta,{ASSET_CALLBACK_EXCEPTION, ASSET_CALLBACK_DESTROY});
         } else {
             if (slot.state == ASSET_FAILED)
                 --s->failed;
             ++s->ready;
         }
-        detail::arena_clear(&meta.resident);
-        meta.resident = resident;
+        detail::arena_clear_blocks(s,meta.resident);
+        meta.resident = resident.head;
+        resident.head = nullptr;
         slot.value = value;
         slot.state = ASSET_READY;
-        ++meta.revision;
+        ++slot.revision;
         ++s->publications;
         if (s->ready_revision) ++s->ready_revision;
     } else {
@@ -329,7 +335,7 @@ static AssetStatus destroy_server(AssetServer *s) {
             if (detail::metadata_key(s->meta[i])) {
                 if (!destroy_value(s, i, s->slots[i].value))
                     ok = false;
-                detail::arena_clear(&s->meta[i].resident);
+                detail::arena_clear_blocks(s,s->meta[i].resident);
                 if(!s->meta[i].borrowed)detail::budget_free(s, s->meta[i].key, s->meta[i].length + 1);
             }
     if (s->cond_ready)
@@ -644,7 +650,7 @@ const void *asset_get_ready(const AssetServer *s,AssetHandle h,AssetTypeId expec
     if(!slot||slot->state!=ASSET_READY||!slot->value||!tag||
        ((expected.owner||expected.index)&&(expected.owner!=s->owner||expected.index!=slot->type))||
        s->types[slot->type-1].type_tag!=tag)return nullptr;
-    const auto value=s->meta[h.slot].revision;
+    const auto value=slot->revision;
     if(!value)return nullptr;
     if(revision)*revision=value;
     return slot->value;
@@ -662,8 +668,8 @@ AssetStatus asset_info(const AssetServer *s, AssetHandle h, AssetInfo *out) {
     if (!slot)
         return ASSET_STALE;
     *out = {
-        slot->state, slot->work != none, slot->references, {s->owner, slot->type}, s->meta[h.slot].revision,
-        slot->error};
+        slot->state, slot->work != none, slot->references, {s->owner, slot->type}, slot->revision,
+        {slot->last_status,slot->has_error_detail?s->meta[h.slot].error_detail:0}};
     return ASSET_OK;
 }
 namespace {

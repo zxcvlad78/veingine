@@ -17,14 +17,18 @@ struct Slot {
     void *value;
     uint32_t generation, references, type, work, pins;
     AssetState state;
-    AssetError error;
+    AssetStatus last_status;
+    bool has_error_detail; // exact optional cold diagnostic, including successful nonzero detail
+    uint64_t revision; // hot typed ready reads, alongside handle/value
 };
 struct Metadata {
     union {char *key;const PackEntry *entry;}; // owned normalized key or borrowed immutable TOC entry
     size_t length;
-    uint64_t hash, variant, revision;
-    AssetArena resident;
-    uint32_t next;
+    uint64_t hash, variant;
+    // Live metadata owns the published block chain. Only free metadata is
+    // linked through next; the two lifetimes never overlap.
+    union {ArenaBlock *resident;uint32_t next;};
+    int error_detail;
     bool memory,borrowed;
 };
 struct Work {
@@ -84,6 +88,7 @@ MeshInputFormat mesh_input_format(const char *path);
 bool owner(const AssetServer *);
 void *budget_alloc(AssetServer *, size_t, AssetStatus *);
 void budget_free(AssetServer *, void *, size_t);
+void arena_clear_blocks(AssetServer *,ArenaBlock *&);
 void arena_clear(AssetArena *);
 bool arena_owns(const AssetArena *, const void *);
 void queue_push(Queue &, uint32_t, uint32_t);
