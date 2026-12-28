@@ -1,4 +1,5 @@
 #include "tree_internal.hpp"
+#include "veingine/algorithm/heap_sort.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/query.hpp"
@@ -210,48 +211,62 @@ static void insert(UiTree *t, uint32_t n) {
         i = (i + 1) & (t->hash_capacity - 1);
     t->hash[i] = n + 1;
 }
-static bool less(const UiTree *t, uint32_t a, uint32_t b) {
+static bool sibling_less(const UiTree *t, uint32_t a, uint32_t b) {
     const auto &x = t->records[a], &y = t->records[b];
-    if (x.parent != y.parent)
-        return x.parent == none || (y.parent != none && x.parent < y.parent);
     if (x.order != y.order)
         return x.order < y.order;
     return x.entity.index < y.entity.index;
 }
-// In-place heapsort (libc qsort may allocate scratch memory).
-static void sift(UiTree *t, uint32_t n, uint32_t root) {
-    for (;;) {
-        uint64_t wide = uint64_t(root) * 2 + 1;
-        if (wide >= n)
-            return;
-        uint32_t child = uint32_t(wide);
-        if (child + 1 < n && less(t, t->preorder[child], t->preorder[child + 1]))
-            ++child;
-        if (!less(t, t->preorder[root], t->preorder[child]))
-            return;
-        uint32_t v = t->preorder[root];
-        t->preorder[root] = t->preorder[child];
-        t->preorder[child] = v;
-        root = child;
-    }
+static bool parent_order_less(const UiTree *t, uint32_t a, uint32_t b) {
+    const auto &x = t->records[a], &y = t->records[b];
+    if (x.parent != y.parent)
+        return x.parent == none || (y.parent != none && x.parent < y.parent);
+    return sibling_less(t, a, b);
 }
-static void sort(UiTree *t) {
+// Only siblings compete for order. Already ordered rows keep the original
+// linear path. On interleaved archetypes, partition actual parents once,
+// then order each sibling range instead of comparing unrelated records.
+// paint and paint-group links are still scratch here; refresh_paint owns
+// them only after the actual hierarchy preorder has been established.
+static const uint32_t *ordered_siblings(UiTree *t) {
     bool ordered = true;
     for (uint32_t i = 1; i < t->count; ++i)
-        if (less(t, t->preorder[i], t->preorder[i - 1])) {
+        if (parent_order_less(t, t->preorder[i], t->preorder[i - 1])) {
             ordered = false;
             break;
         }
     if (ordered)
-        return;
-    for (uint32_t i = t->count / 2; i > 0; --i)
-        sift(t, t->count, i - 1);
-    for (uint32_t i = t->count; i > 1; --i) {
-        uint32_t v = t->preorder[0];
-        t->preorder[0] = t->preorder[i - 1];
-        t->preorder[i - 1] = v;
-        sift(t, i - 1, 0);
+        return t->preorder;
+    uint32_t roots = 0;
+    for (uint32_t i = 0; i < t->count; ++i) {
+        const auto parent = t->records[i].parent;
+        if (parent == none)
+            ++roots;
+        else
+            ++t->records[parent].paint_first;
     }
+    uint32_t offset = roots;
+    for (uint32_t i = 0; i < t->count; ++i) {
+        auto &r = t->records[i];
+        r.paint_last = offset;
+        offset += r.paint_first;
+    }
+    uint32_t root_cursor = 0;
+    for (uint32_t i = 0; i < t->count; ++i) {
+        const auto parent = t->records[i].parent;
+        if (parent == none)
+            t->paint[root_cursor++] = i;
+        else
+            t->paint[t->records[parent].paint_last++] = i;
+    }
+    const auto less = [t](uint32_t a, uint32_t b) { return sibling_less(t, a, b); };
+    algorithm::heap_sort(t->paint, roots, less);
+    for (uint32_t i = 0; i < t->count; ++i) {
+        const auto &r = t->records[i];
+        if (r.paint_first > 1)
+            algorithm::heap_sort(t->paint + r.paint_last - r.paint_first, r.paint_first, less);
+    }
+    return t->paint;
 }
 namespace tree_detail {
 bool within(const UiTree *t,uint32_t node,uint32_t root){return root==none||(node!=none&&t->records[node].pre>=t->records[root].pre&&t->records[node].pre<t->records[root].subtree_end);}
@@ -372,9 +387,9 @@ static TreeStatus layout_impl(UiTree *t, ecs::EcsWorld *world, const UiComponent
             if(selected==none||t->records[selected].parent!=i||!t->records[selected].radio)return TREE_INVALID;
         }
     }
-    sort(t);
+    const uint32_t *siblings = ordered_siblings(t);
     for (uint32_t i = 0; i < t->count; ++i) {
-        uint32_t n = t->preorder[i];
+        uint32_t n = siblings[i];
         auto &r = t->records[n];
         uint32_t *first = &t->root_first, *last = &t->root_last;
         if (r.parent != none) {

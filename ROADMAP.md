@@ -311,6 +311,10 @@
   authored tooltip max width, one measured-line reuse, actual long-text
   workload and SDL/OpenGL narrow light/dark fixtures. No auto-height,
   bidi, shaping or IME claim; ordinary label geometry remains exact.
+- [x] Retained ECS UI: order only actual sibling/root ranges in reserved
+  paint scratch; common heap sort, deterministic hit/paint order, real
+  10k mixed hierarchy p50 improvement17–24%, identical geometry and bytes.
+  Ordinary flat/ordered full layout remained approximately neutral.
 - [ ] UI: improve retained layout, focus, editing, sliders, popup, drag/drop,
   keyboard/accessibility, shaping, themes and usability; editor features
   explicitly deferred until stable engine APIs.

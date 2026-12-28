@@ -351,3 +351,26 @@ The UI demo has an ordinary scrollable controls panel and opts its standard
 controls into focus reveal. `veingine_ui_demo --focus-scroll-smoke --capture
 path.bmp` deliberately constrains the panel and drives real SDL Tab events
 to reveal the text field; the normal demo layout is not constrained.
+
+
+## Sibling ordering and temporary layout scratch (V289)
+
+Sibling order is authored Parent.order, then entity index, including roots.
+The Node rows are gathered from actual ECS archetypes, not guaranteed to
+arrive in parent/sibling order. Already ordered rows skip sorting entirely.
+Otherwise group by actual mapped parent using the reserved paint-index
+array and pre-publication paint-group fields, then order each sibling or
+root range with the shared allocation-free heap sort. Establish the
+hierarchy preorder before the paint pass reuses this scratch. No new
+per-node storage, recursion or allocation. Visibility, hierarchy validity,
+cycle detection, clipping, popup ordering and pointer/focus semantics
+are unchanged.
+
+The independent tree_order_test checks authored order, ties, actual
+computed position, emitted vertex colors and order, and pointer ownership.
+Run the native executable with --benchmark for full ECS layout timing.
+Four final alternating pairs of process-CPU samples: 128 parents with
+10240 children 6.222/8.117→5.139/6.219ms p50/p95; 2048 parents
+6.809/9.618→5.174/6.321ms. Ordered/flat layouts were roughly neutral,
+and scratch, ECS bytes and draw digests were exactly unchanged. These
+are CPU UI fixtures, not a full game or GPU FPS measurement.

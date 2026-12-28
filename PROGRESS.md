@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V288 — typed shader source assets (28.12.2026). Ранее записанные
+Текущий проверенный срез: V289 — retained UI sibling-group ordering (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -25,12 +25,45 @@
   измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний full verified build V288: Linux Release Werror CPU allowlist
-  270/270 (including nested relocated SDK12/12 with actual render),
-  actual SDL/Mesa GL44/44; standalone assets Debug ASan/UBSan19/19,
-  standalone graphics actual GL2/2 under ASan/UBSan (LSan disabled).
+- Последний full verified build V289: Linux Release Werror CPU allowlist
+  271/271, actual SDL/Mesa GL44/44, nested relocated SDK12/12;
+  standalone UI Debug ASan/UBSan13/13 (LSan disabled).
   Official Bullet/Jolt/Box2D3 optional backends included. Owner GPU,
   native Windows/macOS, .NET runtime and user binary not revalidated here.
+
+### 28 декабря — V289: parent-grouped ECS UI ordering
+
+- Audit: tree.cpp still had a private heap sort comparing unrelated parents
+  and their children. Preserve earlier fast path for already ordered rows.
+  Otherwise count/prefix/fill actual parent groups in existing paint scratch
+  with temporary paint-group counts/cursors, sort only root/sibling ranges
+  by (authored order, entity index) via algorithm::heap_sort. Consume
+  that index stream to link children and run the same preorder/layout.
+  No new allocations/fields/per-node bytes; popup paint grouping owns the
+  same scratch later. No change to layout or widget semantics.
+- Independent native reference sorts compact authored test records,
+  verifies every computed rect and emitted vertex position/tint in exact
+  sibling order, actual pointer hit; separately swaps overlapping roots'
+  authored order and tests topmost hit. Mixed archetypes and authored
+  ties, grouped/flat/ordered rows, exact paint digest and memory.
+- Four final alternating AB/BA process pairs, 51 process-CPU-time samples
+  with 5 warmups each, full actual ECS UI layout (not a sort-only microbench):
+  ordered10k p50/p95 3.686/4.651→3.711/4.697ms (roughly neutral);
+  shuffled flat10k 6.569/7.792→6.406/7.381ms;
+  128 parents/10240 children 6.222/8.117→5.139/6.219ms (−17.4% p50);
+  2048 parents/10240 children 6.809/9.618→5.174/6.321ms (−24.0% p50).
+  Earlier three alternating pairs corroborate grouped gain; noisy ordered
+  tails, not a blanket speedup. Test digests respectively
+  5588cfaee33f0df9 / 1c8ca9a0c3ac7e81 / 6a20deba3cbb98d7 /
+  9b408713fcb8484f. Scratch3972448/3972448/4113376/4850656B unchanged,
+  ECS allocation3533316/4174388/4303588/4971268B unchanged; no game FPS claim.
+- Final Werror incremental25 steps, CPU allowlist271/271 (45.63s),
+  real SDL/Mesa GL44/44 (147.40s), nested SDK12/12,
+  procedural_style/module_boundaries PASS. Standalone UI ASan/UBSan
+  13/13 (1.51s), LSan disabled. Actual Veinbash river reference:
+  1411 ticks/9 draws/48556 triangles, scratch1027776B/payload904144B,
+  0/614400 differing RGB pixels, maximum per-channel difference 0 vs V288. No art or owner GPU acceptance claim.
+  Original stable binaries untouched; editor remains deferred.
 
 ### 28 декабря — V288: typed shader source ownership and transactional GL reload
 

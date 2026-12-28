@@ -2873,3 +2873,17 @@ on source decode, stage compile and link failure. Unchanged successful
 AssetServer payload/metadata; not a frame benchmark. Actual legacy GL
 texture and shader APIs pass and Veinbash river capture pixel-identical
 to V287. Native owner GPU, Windows/macOS and public WAN not tested here.
+
+
+## V289 grouped retained UI ordering (28 December 2026)
+
+`veingine_ui_tree_order_test` covers authored order/ties, mixed archetypes,
+actual computed geometry, independent ordered draw vertices/colors,
+pointer ownership and overlapping root reorder. The optional
+`--benchmark` compares real full UI layout on 10k flat/ordered and
+10240 grouped children. Compare matching geometry/draw digests and memory,
+not only timing. Native root Release Werror CPU allowlist271/271
+(45.63s), actual SDL/Mesa GL44/44 (147.40s), nested SDK12/12;
+standalone UI Debug ASan/UBSan13/13 (1.51s), LSan disabled.
+Actual Veinbash river same simulation/render budgets; 0/614400 differing RGB pixels, maximum per-channel difference 0 vs V288.
+No owner GPU, native OS or game-scale FPS assertion.

@@ -73,3 +73,18 @@ graphics GL2/2 under ASan/UBSan (LSan disabled), Veinbash river unchanged
 No full-project re-audit or all-defects-closed assertion. Other P2,
 portability, material/view authoring, UI ergonomics and game-scale goals
 remain open; built-in internal shader source is not an AssetServer asset.
+
+
+## V289 retained UI sort recheck (28 December 2026)
+
+Remaining repeated work: global UI tree sort and a local duplicate heap
+implementation compared children belonging to unrelated parents. Group
+actual parent ranges in already reserved scratch and use common
+algorithm::heap_sort for local ordering; retain already sorted path.
+Independent geometry/paint/hit oracle and real SDL/Mesa tests verify
+unchanged semantics. Four final paired process-CPU fixture runs showed
+17–24% median layout reduction for the 128/2048-parent mixed workload
+with exact retained allocation sizes and paint digests. Ordered/flat
+fixtures remain approximately neutral; no global FPS or full-project
+closure claim. CPU allowlist271/271, real GL44/44, standalone UI
+ASan/UBSan13/13 (LSan disabled). Other audit and roadmap items remain open.
