@@ -10,6 +10,9 @@
 #include "veingine/loop/clock.hpp"
 #include "veingine/jobs/async.hpp"
 #include "veingine/script/vm.hpp"
+#include "veingine/particles/system.hpp"
+#include "veingine/particles/schema.hpp"
+#include "veingine/scene/hierarchy.hpp"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -46,6 +49,26 @@ int main(){
     const auto *actual=static_cast<const int *>(e::ecs_get_const(world,entity,value));
     check(actual&&*actual==answer,"actual ECS value");
     e::ecs_destroy(world);
+
+    namespace particle=veingine::particles;
+    namespace scene=veingine::scene;
+    world=e::ecs_create({8,scene::scene_component_count+particle::component_count,8});
+    scene::SceneComponents scene_ids{};particle::Components particle_ids{};
+    check(world&&scene::scene_register(world,&scene_ids)==e::ECS_OK&&
+          particle::register_components(world,scene_ids,&particle_ids)==e::ECS_OK&&
+          veingine::schema::schema_valid(particle::emitter_schema()),"installed authored particle components");
+    auto *hierarchy=scene::hierarchy_create(2);
+    auto *system=particle::create(world,scene_ids,particle_ids,{1,4,10000000});
+    const scene::Transform transform{};
+    const particle::Emitter emitter{10000000,20000000,1,{0,1,0},{0,1,0},{0,0,0},
+        {.2f,.2f,0,0,0,{0,0,1,1},{1,1,1,1},0,.5f},true};
+    const e::EcsComponent particle_types[]{scene_ids.local,particle_ids.emitter};
+    const void *particle_values[]{&transform,&emitter};
+    e::EcsEntity emitter_entity{};
+    check(hierarchy&&system&&e::ecs_spawn_many_values(world,{particle_types,2},particle_values,1,&emitter_entity)==e::ECS_OK&&
+          scene::hierarchy_update(hierarchy,world,scene_ids)==scene::HIERARCHY_OK&&
+          particle::tick(system)==e::ECS_OK&&particle::stats(system).live==1,"installed actual ECS particle spawn");
+    particle::destroy(system);scene::hierarchy_destroy(hierarchy);e::ecs_destroy(world);
 
     auto *assets=a::asset_server_create({nullptr,8,4,4,1,128,4096,4096,256});
     a::AssetTypeId type{}, shader_type{};
@@ -97,5 +120,5 @@ int main(){
     const char program[]="assert(6 * 7 == 42)";
     check(vm&&s::script_load(vm,"sdk",program,sizeof(program)-1,error,sizeof(error))==s::SCRIPT_OK,error);
     s::script_destroy(vm);
-    puts("Installed SDK: real ECS + AssetServer + LuaJIT PASS");
+    puts("Installed SDK: real ECS + particles + AssetServer + LuaJIT PASS");
 }

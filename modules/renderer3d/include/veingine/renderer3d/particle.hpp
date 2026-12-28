@@ -1,6 +1,7 @@
 #pragma once
 #include "veingine/renderer3d/camera.hpp"
 #include "veingine/graphics/texture.hpp"
+#include "veingine/particles/components.hpp"
 
 namespace veingine::renderer3d {
 // Camera-facing, world-space rectangular sprite, rotation in radians.
@@ -31,4 +32,9 @@ bool particle_pass_draw_visible(ParticlePass *, const graphics::Texture &, const
                                 const ParticleSprite *, uint32_t count, graphics::RenderError *);
 uint32_t particle_pass_submitted(const ParticlePass *);
 bool particle_sprite_valid(const ParticleSprite &);
+// Extract actual presentation ECS rows into caller-owned sprite scratch.
+// Expired rows are skipped; invalid data or insufficient capacity return
+// false with zero count (scratch may have been written). No ECS mutation.
+bool particle_extract_sprites(ecs::EcsWorld *,const particles::Components &,ParticleSprite *out,
+                              uint32_t capacity,uint32_t *count);
 } // namespace veingine::renderer3d

@@ -354,6 +354,10 @@
   index lists including implicit full tiles. Actual GL exact linear/tiled
   frames for perspective/ortho/offset/skin/alpha/shadow/HDR; measured
   spread speedup and dense regression, no universal FPS claim.
+- [x] Particles: independent ECS fixed-tick module, authored emitter schema,
+  bounded deterministic capacity/lifetime/seed, dense actual 10k/100k work,
+  renderer3d extraction with exact actual GL reference and SDK use.
+  Existing game impact_fx migration and burst/atlas features remain open.
 - [ ] 3D: further LOD/particles and advanced material/lighting features.
 - [ ] 2D/3D: advance batching, materials, lighting/shadows, culling, animated
   assets, transparent rendering, particles, LOD/streaming, profiling actual

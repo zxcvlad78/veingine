@@ -50,7 +50,7 @@ clients submit commands, not arbitrary ECS property writes.
 
 ## Module dependencies
 
-All 27 independent targets use `veingine::<name>`. Direct engine dependencies
+All 28 independent targets use `veingine::<name>`. Direct engine dependencies
 below follow their CMake declarations (including private link dependencies);
 external dependencies are described in [build](build.md).
 
@@ -64,6 +64,7 @@ external dependencies are described in [build](build.md).
 | animation | assets, ecs, schema |
 | schedule | ecs, jobs, loop |
 | scene | ecs, schema, algorithm |
+| particles | scene, ecs, schema, algorithm |
 | level | scene, schema, assets, memory, algorithm |
 | physics | scene, assets, algorithm, threading (Jolt) |
 | script | schedule, assets, algorithm, threading |
@@ -74,7 +75,8 @@ external dependencies are described in [build](build.md).
 | rpc | session, schema, memory |
 | ui | ecs, algorithm |
 | graphics | assets |
-| renderer2d, renderer3d | graphics, scene, animation, algorithm |
+| renderer2d | graphics, scene, animation, algorithm |
+| renderer3d | graphics, scene, animation, schema, particles, algorithm |
 | audio | scene, assets, algorithm |
 | ui_gl | ui, graphics |
 

@@ -21,6 +21,7 @@ available through [history](history.md), not mixed into the active roadmap.
 | `spatial` | Spatial indexing and bounded queries | [Guide](spatial.md) |
 | `assets` | Typed asynchronous resources, leases and pack catalog | [Guide](assets.md), [pack format](../modules/assets/PACK_FORMAT.md) |
 | `scene` | Transform hierarchy and visibility | [Guide](scene.md) |
+| `particles` | Authored ECS emitters and bounded fixed-tick presentation particles | [Guide](particles.md), [tests](../modules/particles/tests) |
 | `animation` | Atlas/skeleton assets and playback | [Atlas](scene.md#variable-duration-atlas-animation-optional-renderer2d-binding), [rig](scene.md#portable-skeletal-animation-and-native-skin-projection) |
 | `physics` | Generic solver contracts, optional Bullet/Jolt and Box2D | [3D](physics.md), [Jolt](physics-jolt.md), [2D](physics2d.md) |
 | `level` | Stable authored entity IDs, transactional scene editing/history | [Guide](level.md), [example](../examples/level), [editor](../editor/README.md) |

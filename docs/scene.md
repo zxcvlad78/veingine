@@ -833,6 +833,9 @@ Veinbash visual material definitions accept optional boolean `alpha_blend`.
 
 ## 3D particle ordering
 
+For the ECS fixed-step producer and caller-owned sprite extraction, see [particles](particles.md).
+
+
 `ParticlePass` owns only bounded render scratch and native GL resources; the
 caller provides the simulation's camera-facing sprites and owns the typed
 atlas. It shares the 3D transparent mesh indirect depth sorter but uses

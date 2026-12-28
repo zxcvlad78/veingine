@@ -3614,3 +3614,45 @@ GPU, native Windows/macOS, .NET or binary revalidation.
 Release Werror CPU289/289 (60.84s), SDL/Mesa GL56/56 (271.92s), relocated SDK14/14,
 ASan/UBSan4/4 (2.56s), actual native AssetServer group TSan1/1 +5 repeated passes. LSan disabled; no owner GPU,
 native Windows/macOS, .NET or binary revalidation.
+
+## V313 — ECS particles (2026-12-28)
+
+- Independent particles module, ECS-first: native authored Emitter
+  requires actual scene local/global transform and EmitterState; runtime
+  Motion requires Lifetime and Visual. One presentation-world owner
+  system, explicitly configured fixed step, max emitters/particles, actual
+  dense columns, native archetype reserve and bounded reusable scratch.
+  No GL, sound, game categories or persistent parallel particle array.
+  Authored emitter Schema includes all scalar fields, validated canonical
+  wire roundtrip and actual registry binding; installed SDK core consumes
+  the new module and creates real ECS particles.
+- Native fixed tick: deterministic shared SplitMix64 output permutation
+  for per-axis velocity range, explicit seed and sequence; overflow-safe
+  period quotient/remainder, disabled pauses phase, dropped births still
+  advance sequence. Old particles survive emitter removal; deterministic
+  stable entity-index admission, bulk spawn and expired row retirement
+  outside the query. Existing particles integrate finite world-space
+  constant acceleration/size/angular changes; invalid authored enabled
+  emitter rejects before mutation, invalid runtime particle retires.
+  Newborns age zero at end of tick, no arbitrary-delta deterministic claim.
+  Owner structural scope only, no per-particle steady-state heap.
+- Real renderer3d ECS extraction into the existing ParticleSprite type
+  and existing sorted/culling pass, no changed GL shader or ABI type.
+  Actual two-emitter smoke/spark test fixture (not production art), 64x64
+  SDL/Mesa framebuffer: 172 changed pixels, exact RGBA independent reference
+  and expiry/zero submission. Focused capture RGBA SHA256 5e8289ccbc36ff464e9f4ebd74588ed00628328cb147aea7ac5a5905475f3ed5.
+- Deterministic replay across identical ECS worlds, stable capacity,
+  overflow/wrap, pause/removal, malformed emitter and native lock rejection,
+  invalid runtime retirement, actual 10k/100k dense tick test with
+  unchanged requested ECS bytes over 60 ticks. Final native CPU2,4:
+  Actual ECS particles n=10000 spawn_ms=1.055 tick_p50_ms=0.566 p95_ms=1.158 world_bytes=1322224 scratch_bytes=80176 digest=0a3e2176611ad61e;
+  Actual ECS particles n=100000 spawn_ms=52.559 tick_p50_ms=4.887 p95_ms=7.734 world_bytes=13202224 scratch_bytes=800176 digest=e4649bd4ff8b3f60.
+  These are actual particle-only CPU workloads, not game FPS or general
+  100k unit simulation. No per-particle allocation added per steady tick.
+  Veinbash existing impact FX not migrated; generic one-shot bursts,
+  advanced effect curves, asset atlas binding, production art, and
+  game integration remain open. No user hardware test.
+
+Release Werror CPU290/290 (107.12s), SDL/Mesa GL57/57 (425.11s), SDK14/14,
+standalone particles ASan/UBSan1/1 (3.19s), actual GL sanitizer1/1 (0.30s).
+LSan disabled; no new TSan or owner GPU/native OS tests.
