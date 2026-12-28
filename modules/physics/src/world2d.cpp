@@ -43,7 +43,7 @@ bool config_valid2(const PhysicsConfig2D &c,uint32_t capabilities){
     const bool solver=substeps?c.native_substeps&&c.native_substeps<=INT_MAX&&!c.velocity_iterations&&!c.position_iterations:
         !c.native_substeps&&c.velocity_iterations&&c.position_iterations&&c.velocity_iterations<=INT_MAX&&c.position_iterations<=INT_MAX;
     return c.max_bodies&&c.max_bodies<=UINT32_MAX/4&&c.max_query_hits<=c.max_bodies&&c.fixed_step_ns&&c.fixed_step_ns<=1000000000ULL&&
-        detail::compound_config_valid(c.compounds,c.max_bodies)&&detail::chain_config_valid2(c.chains,c.max_bodies)&&c.max_polygons<=UINT32_MAX/4&&c.max_contact_pairs<=UINT32_MAX/4&&c.max_overlap_pairs<=UINT32_MAX/4&&solver&&
+        detail::compound_config_valid(c.compounds,c.max_bodies)&&detail::chain_config_valid2(c.chains,c.max_bodies)&&c.max_polygons<=UINT32_MAX/4&&c.max_contact_pairs<=UINT32_MAX/4&&c.max_overlap_pairs<=UINT32_MAX/4&&solver&&(!c.job_pool||(capabilities&physics2d_shared_jobs))&&
         (c.max_constraints?(detail::positive(c.max_constraint_anchor)&&detail::positive(c.max_constraint_length)&&
          c.max_constraint_length>=c.limits.min_extent&&detail::positive(c.max_constraint_angle)&&
          double(c.max_constraint_angle)*c.max_constraint_angle<FLT_MAX):
@@ -53,13 +53,14 @@ bool config_valid2(const PhysicsConfig2D &c,uint32_t capabilities){
 }
 bool physics2d_backend_valid(const Backend2D &b){
     return b.version==physics_backend2d_abi&&b.size==sizeof(Backend2D)&&
-        !(b.capabilities&~(physics2d_rays|physics2d_contacts|physics2d_loads|physics2d_sensors|physics2d_ccd|physics2d_constraints|physics2d_edges|physics2d_compound|physics2d_polygons|physics2d_chains|physics2d_sweeps|physics2d_volume_queries|physics2d_substep_solver|physics2d_contact_pairs))&&b.create&&b.destroy&&b.add&&
+        !(b.capabilities&~(physics2d_rays|physics2d_contacts|physics2d_loads|physics2d_sensors|physics2d_ccd|physics2d_constraints|physics2d_edges|physics2d_compound|physics2d_polygons|physics2d_chains|physics2d_sweeps|physics2d_volume_queries|physics2d_substep_solver|physics2d_contact_pairs|physics2d_shared_jobs))&&b.create&&b.destroy&&b.add&&
         b.remove&&b.write&&b.read&&b.step&&bool(b.capabilities&physics2d_rays)==bool(b.raycast)&&
         bool(b.capabilities&physics2d_contacts)==bool(b.contacts)&&
         bool(b.capabilities&physics2d_contact_pairs)==bool(b.contact_pairs)&&(!b.contact_pairs||b.contacts)&&bool(b.capabilities&physics2d_loads)==bool(b.apply_load)&&
         bool(b.capabilities&physics2d_sensors)==bool(b.overlaps)&&bool(b.capabilities&physics2d_ccd)==bool(b.configure_ccd)&&
         bool(b.capabilities&physics2d_constraints)==bool(b.add_constraint)&&bool(b.capabilities&physics2d_constraints)==bool(b.remove_constraint)&&
-        bool(b.capabilities&physics2d_compound)==bool(b.add_compound)&&bool(b.capabilities&physics2d_polygons)==bool(b.add_polygon)&&bool(b.capabilities&physics2d_chains)==bool(b.add_chain)&&bool(b.capabilities&physics2d_sweeps)==bool(b.sweep)&&bool(b.capabilities&physics2d_volume_queries)==bool(b.query_overlap);
+        bool(b.capabilities&physics2d_compound)==bool(b.add_compound)&&bool(b.capabilities&physics2d_polygons)==bool(b.add_polygon)&&bool(b.capabilities&physics2d_chains)==bool(b.add_chain)&&bool(b.capabilities&physics2d_sweeps)==bool(b.sweep)&&bool(b.capabilities&physics2d_volume_queries)==bool(b.query_overlap)&&
+        bool(b.capabilities&physics2d_shared_jobs)==bool(b.begin_step)&&bool(b.capabilities&physics2d_shared_jobs)==bool(b.end_step);
 }
 PhysicsWorld2D *physics2d_create(ecs::EcsWorld *ecs,const scene::SceneComponents &scene,const PhysicsComponents &ids,
         const PhysicsConfig2D &config,const Backend2D &backend){

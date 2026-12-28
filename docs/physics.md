@@ -423,7 +423,7 @@ disables; at most `max_bodies`). A backend must advertise
 query stamp, second result buffer, or ECS/query-body allocation is needed in
 Bullet: each native DBVT proxy identifies one rigid-body root. ABI 10
 appends the capability/callback; prior 3D tables require recompilation.
-The Box2D backend table is independently versioned (ABI 10; native substeps config, optional pair-only contact history). Both dimensions now share
+The Box2D backend table is independently versioned (ABI 11; native substeps, pair-only contact history, optional shared JobPool admission). Both dimensions now share
 `PhysicsVolumeHit` (the dimension-specific public names are aliases),
 root resolution, bounded staging, in-place unsigned radix ordering and
 transactional publication. Recompile callers of the C++ API.
@@ -728,7 +728,7 @@ This policy uses official Bullet APIs; no vendored solver fork or stripped
 collision checks. Results are workload-specific real rigid body tests, not
 100,000 units in a full RTS or graphics/network frame rate.
 
-The 2D distance and revolute joints (introduced in ABI 3, current ABI 10) share the same ECS-local `ConstraintBodies` relation and bounded generation-qualified joint cache. `ConstraintBodies3D` remains a source-compatible alias. Do not attach both joint descriptors to a single entity; either world rejects that composition. See [Physics 2D](physics2d.md).
+The 2D distance and revolute joints (introduced in ABI 3, current ABI 11) share the same ECS-local `ConstraintBodies` relation and bounded generation-qualified joint cache. `ConstraintBodies3D` remains a source-compatible alias. Do not attach both joint descriptors to a single entity; either world rejects that composition. See [Physics 2D](physics2d.md).
 
 ## Actual convex collision mesh (introduced in ABI 5, current ABI 15)
 
@@ -1010,7 +1010,7 @@ for densely interacting convex bodies. The engine does not teleport or
 clamp those shapes to the ground.
 
 This is a verified first 3D backend, not the finished physics engine.
-The independently versioned 2D ABI 10 uses the same bounded parent-index/counting-scatter/sorted-child/cache owner implementation and common compound configuration, but true native Box2D fixtures and planar COM semantics. There is no 3D backend ABI or layout change. See [Physics 2D](physics2d.md).
+The independently versioned 2D ABI 11 uses the same bounded parent-index/counting-scatter/sorted-child/cache owner implementation and common compound configuration, but true native Box2D fixtures and planar COM semantics. There is no 3D backend ABI or layout change. See [Physics 2D](physics2d.md).
 
 Follow-up: other constraint types, articulated mechanisms, nested/static
 triangle compound semantics if required, additional rotating/multi-hit or

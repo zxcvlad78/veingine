@@ -1,6 +1,7 @@
 #include "fixture2d.hpp"
 #include "veingine/physics/box2d3.hpp"
 #include "veingine/threading/thread.hpp"
+#include "veingine/jobs/async.hpp"
 #include "veingine/threading/atomic.hpp"
 
 namespace p=veingine::physics;
@@ -11,7 +12,7 @@ void config_contract(){
     auto f=fixture();
     const auto backend=p::box2d3_backend();
     check(p::physics2d_backend_valid(backend)&&backend.capabilities==
-        (p::physics2d_substep_solver|p::physics2d_loads|p::physics2d_rays|p::physics2d_ccd|p::physics2d_sweeps|p::physics2d_volume_queries|p::physics2d_sensors|p::physics2d_contacts|p::physics2d_constraints|p::physics2d_edges|p::physics2d_polygons|p::physics2d_compound|p::physics2d_chains|p::physics2d_contact_pairs),"exact implemented capability mask");
+        (p::physics2d_substep_solver|p::physics2d_loads|p::physics2d_rays|p::physics2d_ccd|p::physics2d_sweeps|p::physics2d_volume_queries|p::physics2d_sensors|p::physics2d_contacts|p::physics2d_constraints|p::physics2d_edges|p::physics2d_polygons|p::physics2d_compound|p::physics2d_chains|p::physics2d_contact_pairs|p::physics2d_shared_jobs),"exact implemented capability mask");
     auto malformed=backend;malformed.contact_pairs=nullptr;
     check(!p::physics2d_backend_valid(malformed),"pair capability requires callback");
     malformed=backend;malformed.capabilities&=~p::physics2d_contact_pairs;
@@ -36,8 +37,8 @@ void config_contract(){
     check(e::ecs_add(f.ecs,ent,f.ids.sensor2d,nullptr)==e::ECS_OK&&p::physics2d_step(w).status==p::PhysicsStatus::ok&&p::physics2d_stats(w).sensors==1,"native sensor supported");
     p::physics2d_destroy(w);e::ecs_destroy(f.ecs);
 }
-void floor_rays_and_lifecycle(){
-    auto f=fixture();auto cfg=config2_v3(4);
+void floor_rays_and_lifecycle(veingine::jobs::JobPool *pool=nullptr){
+    auto f=fixture();auto cfg=config2_v3(4);cfg.job_pool=pool;
     auto floor=spawn2(f,body(p::Motion2D::static_body),rectangle({8,.5f}),{0,-.5f});
     auto ball=spawn2(f,body(p::Motion2D::dynamic_body),circle(.5f),{0,3},12);
     auto filtered=spawn2(f,body(p::Motion2D::dynamic_body,2,2),circle(.4f),{4,3});
@@ -68,8 +69,8 @@ void floor_rays_and_lifecycle(){
     printf("Box2D3 floor y=%.5f; wake/edit/recycle PASS\n",double(t.translation.y));
     p::physics2d_destroy(w);e::ecs_destroy(f.ecs);
 }
-void loads_and_motion(){
-    auto f=fixture();auto cfg=config2_v3(2);cfg.gravity={};
+void loads_and_motion(veingine::jobs::JobPool *pool=nullptr){
+    auto f=fixture();auto cfg=config2_v3(2);cfg.job_pool=pool;cfg.gravity={};
     const auto rotor=spawn2(f,body(p::Motion2D::dynamic_body),circle(.5f),{0,0},33);
     const auto mover=spawn2(f,body(p::Motion2D::kinematic_body),rectangle({.4f,.4f}),{-5,-5},2,0,{{2,0},.5f});
     auto *w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,p::box2d3_backend());check(w,"v3 load world");
@@ -102,8 +103,8 @@ void loads_and_motion(){
     check(fabsf(fabsf(cos_delta)-cosf(v.angular*float(double(cfg.fixed_step_ns)*.5e-9)))<.001f,"native rotation preserved across turns");
     p::physics2d_destroy(w);e::ecs_destroy(f.ecs);
 }
-void ccd(){
-    auto f=fixture();auto cfg=config2_v3(2);cfg.gravity={};
+void ccd(veingine::jobs::JobPool *pool=nullptr){
+    auto f=fixture();auto cfg=config2_v3(2);cfg.job_pool=pool;cfg.gravity={};
     const auto wall=spawn2(f,body(p::Motion2D::static_body),rectangle({.0051f,.6f}),{0,0});
     const auto shot=spawn2(f,body(p::Motion2D::dynamic_body),circle(.1f),{-.5f,0},7,0,{{70,0},0});
     cfg.limits.min_extent=.0051f;
@@ -121,8 +122,8 @@ void ccd(){
     printf("Box2D3 default thin static CCD x=%.5f\n",double(stop));
     p::physics2d_destroy(w);e::ecs_destroy(f.ecs);
 }
-void dynamic_ccd(){
-    auto f=fixture();auto cfg=config2_v3(2);cfg.gravity={};cfg.native_substeps=1;
+void dynamic_ccd(veingine::jobs::JobPool *pool=nullptr){
+    auto f=fixture();auto cfg=config2_v3(2);cfg.job_pool=pool;cfg.gravity={};cfg.native_substeps=1;
     auto heavy=body(p::Motion2D::dynamic_body);heavy.mass=100;
     const auto target=spawn2(f,heavy,rectangle({.02f,.6f}),{0,0});
     const auto mover=spawn2(f,body(p::Motion2D::dynamic_body),circle(.06f),{-.6f,0},7,0,{{90,0},0});
@@ -168,8 +169,8 @@ void native_slot_and_ray_tie(){
     backend.destroy(context);
 }
 
-void ecs_queries(){
-    auto f=fixture();auto cfg=config2_v3(5);cfg.gravity={};cfg.max_query_hits=3;
+void ecs_queries(veingine::jobs::JobPool *pool=nullptr){
+    auto f=fixture();auto cfg=config2_v3(5);cfg.job_pool=pool;cfg.gravity={};cfg.max_query_hits=3;
     const auto a=spawn2(f,body(p::Motion2D::static_body),circle(.5f),{-4,0});
     const auto b=spawn2(f,body(p::Motion2D::dynamic_body),circle(.5f),{0,0});
     const auto c=spawn2(f,body(p::Motion2D::kinematic_body),rectangle({.2f,.6f}),{4,0},7,.6f);
@@ -262,4 +263,12 @@ void world_lifecycle(){
 }
 
 }
-int main(){config_contract();floor_rays_and_lifecycle();loads_and_motion();ccd();dynamic_ccd();native_slot_and_ray_tie();ecs_queries();world_lifecycle();puts("Box2D3 ECS primitive adapter PASS");}
+int main(int argc,char **argv){
+    if(argc==2&&!strcmp(argv[1],"--shared-jobs")){
+        namespace j=veingine::jobs; j::JobPool pool{};
+        check(j::job_pool_open(&pool,{1,4,1,1,0,4}).status==j::job_ok,"shared test pool");
+        floor_rays_and_lifecycle(&pool);loads_and_motion(&pool);ccd(&pool);dynamic_ccd(&pool);ecs_queries(&pool);
+        check(j::job_pool_close(&pool).status==j::job_ok,"shared test pool closes");puts("Box2D3 shared jobs same floor/filters/loads/CCD/queries contracts PASS");return 0;
+    }
+    check(argc==1,"valid test option");config_contract();floor_rays_and_lifecycle();loads_and_motion();ccd();dynamic_ccd();native_slot_and_ray_tie();ecs_queries();world_lifecycle();puts("Box2D3 ECS primitive adapter PASS");
+}

@@ -7,10 +7,12 @@ namespace veingine::physics::box2d3_detail {
 // Pinned 3.1.1 src/constants.h, SI length units (no global scale changes).
 inline constexpr float native_linear_slop=.005f;
 struct Geometry;
+struct NativeJobs;
 enum class RootKind : uintptr_t {primitive,compound,chain};
 inline constexpr uintptr_t root_kind_bits=2,root_kind_mask=(uintptr_t(1)<<root_kind_bits)-1;
 struct Context {
     b2WorldId world{};
+    NativeJobs *jobs{};
     b2BodyId *bodies{};
     uint32_t capacity{},substeps{};
     float min_extent{},max_extent{};
@@ -92,6 +94,11 @@ inline bool duplicate(Context &c,uint32_t slot){
     if(seen(c,slot))return true;
     mark_seen(c,slot);return false;
 }
+bool configure_jobs(Context &,jobs::JobPool *,b2WorldDef &);
+void destroy_jobs(Context &);
+PhysicsStatus begin_step(void *);
+void end_step(void *);
+bool jobs_ready(const Context &);
 b2BodyId create_native_body(Context &,uint32_t,const RigidBody2D &,const BodyState2D &,RootKind);
 void set_native_velocity(b2BodyId,Motion,const Velocity2D &);
 void wake_near(Context &,b2BodyId);

@@ -1,63 +1,22 @@
-#include "veingine/jobs/pool.hpp"
-#include "veingine/jobs/dispatch.hpp"
+#include "internal.hpp"
 #include "veingine/jobs/policy.hpp"
-#include "veingine/threading/thread.hpp"
-#include "veingine/threading/sync.hpp"
 #include <errno.h>
 #include <stdlib.h>
 
 namespace veingine::jobs {
-
-
-struct JobRange {
-    size_t begin, end;
-};
-
-struct JobState {
-    JobConfig config;
-    threading::Mutex mutex;
-    threading::Condition available;
-    threading::Condition completed;
-    threading::Thread *workers;
-    JobRange *queue;
-    JobRangeFn fn;
-    void *context;
-    size_t next, count, remaining;
-    size_t caller_ranges, worker_ranges, failed_ranges;
-    size_t nested_running; // Synchronous nested calls still hold the target pool alive.
-    bool running, stopping;
-};
-
-static thread_local bool inside_callback = false;
-
-static JobResult result(JobStatus status, int error = 0) { return {status, error}; }
-
-// Resource creation and join errors have explicit recovery. A broken native
-// synchronization invariant after admission cannot safely continue mutating a
-// shared queue or release storage that may still have waiters.
-static void sync_or_abort(int error){threading::require_sync(error,"jobs");}
-
-static bool execute(JobRangeFn fn, void *context, JobRange range) {
-    const bool previous = inside_callback;
-    inside_callback = true;
-    bool ok = true;
-    try {
-        fn(context, range.begin, range.end);
-    } catch (...) {
-        ok = false;
-    }
-    inside_callback = previous;
-    return ok;
-}
+namespace detail {thread_local bool inside_callback=false;}
+using namespace detail;
 
 static void *worker_main(void *opaque) {
-    auto *state = static_cast<JobState *>(opaque);
+    const auto &worker=*static_cast<JobWorker*>(opaque);
+    auto *state=worker.state;
     sync_or_abort(threading::mutex_lock(&state->mutex));
     for (;;) {
-        while (!state->stopping && state->next == state->count)
+        while (!state->stopping && state->next == state->count && !(state->async&&state->async->count))
             sync_or_abort(threading::condition_wait(&state->available, &state->mutex));
         if (state->stopping)
             break;
+        if(state->async&&state->async->count){async_run_one(state,worker.index);continue;}
         const JobRange range = state->queue[state->next++];
         JobRangeFn fn = state->fn;
         void *context = state->context;
@@ -74,6 +33,7 @@ static void *worker_main(void *opaque) {
 }
 
 static void free_state(JobState *state) {
+    async_destroy(state->async);
     free(state->workers);
     free(state->queue);
     free(state);
@@ -81,7 +41,7 @@ static void free_state(JobState *state) {
 
 bool job_config_valid(const JobConfig &config){
     return config.queue_capacity&&config.grain&&config.queue_capacity<=SIZE_MAX/sizeof(JobRange)&&
-           (!config.worker_count||sizeof(threading::Thread)<=SIZE_MAX/config.worker_count);
+           config.worker_count<UINT32_MAX&&(!config.worker_count||sizeof(JobWorker)<=SIZE_MAX/config.worker_count)&&async_config_valid(config);
 }
 
 JobResult job_pool_open(JobPool *pool, JobConfig config) {
@@ -93,8 +53,9 @@ JobResult job_pool_open(JobPool *pool, JobConfig config) {
     state->config = config;
     state->queue = static_cast<JobRange *>(malloc(config.queue_capacity * sizeof(JobRange)));
     if (config.worker_count)
-        state->workers = static_cast<threading::Thread *>(calloc(config.worker_count,sizeof(threading::Thread)));
-    if (!state->queue || (config.worker_count && !state->workers)) {
+        state->workers = static_cast<JobWorker *>(calloc(config.worker_count,sizeof(JobWorker)));
+    state->async=async_create(config);
+    if (!state->queue || (config.worker_count && !state->workers)||(config.async_task_capacity&&!state->async)) {
         free_state(state);
         return result(job_system_error, ENOMEM);
     }
@@ -120,7 +81,8 @@ JobResult job_pool_open(JobPool *pool, JobConfig config) {
 
     uint32_t started = 0;
     for (; started < config.worker_count; ++started) {
-        error = threading::thread_start(&state->workers[started],worker_main,state);
+        auto &worker=state->workers[started];worker.state=state;worker.index=started+1;
+        error=threading::thread_start(&worker.thread,worker_main,&worker);
         if (error)
             break;
     }
@@ -131,8 +93,8 @@ JobResult job_pool_open(JobPool *pool, JobConfig config) {
         sync_or_abort(threading::mutex_unlock(&state->mutex));
         // Preserve the stopped state if a native join unexpectedly fails:
         // never free worker-visible memory until every started handle joins.
-        for (uint32_t i=0;i<started;++i)if(state->workers[i].active){
-            const int join_error=threading::thread_join(&state->workers[i]);
+        for (uint32_t i=0;i<started;++i)if(state->workers[i].thread.active){
+            const int join_error=threading::thread_join(&state->workers[i].thread);
             if(join_error){state->config.worker_count=started;pool->state=state;return result(job_system_error,join_error);}
         }
         sync_or_abort(threading::condition_destroy(&state->completed));
@@ -159,8 +121,8 @@ JobResult job_pool_close(JobPool *pool) {
     state->stopping = true;
     sync_or_abort(threading::condition_broadcast(&state->available));
     sync_or_abort(threading::mutex_unlock(&state->mutex));
-    for (uint32_t i=0;i<state->config.worker_count;++i)if(state->workers[i].active){
-        const int error=threading::thread_join(&state->workers[i]);
+    for (uint32_t i=0;i<state->config.worker_count;++i)if(state->workers[i].thread.active){
+        const int error=threading::thread_join(&state->workers[i].thread);
         if(error)return result(job_system_error,error); // stopped, retry close
     }
     sync_or_abort(threading::condition_destroy(&state->completed));
@@ -262,13 +224,8 @@ JobResult job_parallel_for(JobPool *pool, size_t count, uint64_t cost, JobMode m
     }
 
     // Balanced, disjoint ranges using quotient/remainder, without multiplication overflow.
-    const size_t base = count / ranges, extra = count % ranges;
-    size_t offset = 0;
-    for (size_t i = 0; i < ranges; ++i) {
-        const size_t end = offset + base + (i < extra);
-        state->queue[i] = {offset, end};
-        offset = end;
-    }
+    auto split=partition(count,ranges);
+    for(size_t i=0;i<ranges;++i)state->queue[i]=next_range(split,i);
     state->fn = fn;
     state->context = context;
     state->next = 0;

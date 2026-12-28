@@ -38,6 +38,7 @@ void destroy(void *opaque){
     delete w->world;free(w->chain_scratch);free(w->joints);free(w->overlap_stamp);free(w->sensor_slots);free(w->bodies);free(w);
 }
 void *create(const PhysicsConfig2D &config){
+    if(config.job_pool)return nullptr;
     // Native 2.4 clamps per-tick displacement/rotation; do not silently
     // approve authored velocity bounds above those intrinsic limitations.
     const double seconds=double(config.fixed_step_ns)*1e-9;

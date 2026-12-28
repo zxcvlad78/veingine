@@ -167,6 +167,14 @@ PhysicsResult physics2d_step(PhysicsWorld2D *w){
     if(!w)return {PhysicsStatus::invalid,{}};
     if(w->busy)return {PhysicsStatus::busy,{}};
     if(w->faulted)return {PhysicsStatus::faulted,{}};
-    w->busy=true;const auto result=tick(*w);if(result.status!=PhysicsStatus::ok){detail::discard_polygons2(*w);detail::discard_chains2(*w);}w->busy=false;return result;
+    w->busy=true;
+    if(w->config.job_pool){
+        const auto admitted=w->backend.begin_step(w->context);
+        if(admitted!=PhysicsStatus::ok){w->busy=false;return {admitted,{}};}
+    }
+    const auto result=tick(*w);
+    if(w->config.job_pool)w->backend.end_step(w->context);
+    if(result.status!=PhysicsStatus::ok){detail::discard_polygons2(*w);detail::discard_chains2(*w);}
+    w->busy=false;return result;
 }
 } // namespace veingine::physics

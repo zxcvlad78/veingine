@@ -86,8 +86,13 @@
   generation-qualified radix sorting for unordered snapshots with existing
   ordered fast path. Actual interleaved 100k native fixture and exact
   differential; p50 full tick improved 12.11%, p95 nearly unchanged.
-- [ ] Shared physical job budget and active-world scale remain open;
-  stable60Hz is unproven. Reprioritize broader core quality now.
+- [x] Jobs/Box2D3: optional bounded asynchronous scope in existing persistent
+  JobPool, stable worker indices, shared range queue, exclusive pre-step
+  admission/ABA-safe tickets and actual native barrier groups (ABI11).
+  Actual 100k ECS state/contact/load differential and performance, native
+  ASan/UBSan and TSan. Small scenes remain serial by default.
+- [ ] Shared physical job budget across other backends and active-world
+  scale remain open; Jolt shared pool and stable60Hz are unproven.
 - [ ] Jolt: расширять заявленные capabilities только реальными операциями
   (additional CCD source geometry/rotational semantics, positive outward hull margin).
   Public solid contacts/actual normal impulses are explicitly unsupported by

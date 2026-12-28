@@ -8,6 +8,7 @@
 #include "veingine/assets/server.hpp"
 #include "veingine/assets/watch.hpp"
 #include "veingine/loop/clock.hpp"
+#include "veingine/jobs/async.hpp"
 #include "veingine/script/vm.hpp"
 #include <stdio.h>
 #include <stdlib.h>
@@ -82,6 +83,14 @@ int main(){
           a::asset_unpin(assets,handle)==a::ASSET_OK,"installed terminal lease lifecycle");
     check(a::asset_release(assets,shader)==a::ASSET_OK&&a::asset_release(assets,handle)==a::ASSET_OK&&
           a::asset_server_destroy(assets)==a::ASSET_OK,"asset lifetime");
+
+    namespace j=veingine::jobs;
+    j::JobPool pool{};j::JobAsyncScope scope{};j::JobTaskHandle ticket{};size_t counted=0;
+    const auto range=[](void *context,size_t begin,size_t end,uint32_t worker){
+        check(worker==0,"installed caller worker index");*static_cast<size_t*>(context)+=end-begin;};
+    check(j::job_pool_open(&pool,{0,4,1,1,0,2}).status==j::job_ok&&j::job_async_begin(&pool,&scope).status==j::job_ok&&
+          j::job_async_submit(scope,7,1,range,&counted,&ticket).status==j::job_ok&&j::job_async_finish(scope,&ticket).status==j::job_ok&&
+          counted==7&&j::job_async_end(&scope).status==j::job_ok&&j::job_pool_close(&pool).status==j::job_ok,"installed shared async jobs");
 
     char error[256]{};
     auto *vm=s::script_create({1024*1024,4096,10000},error,sizeof(error));

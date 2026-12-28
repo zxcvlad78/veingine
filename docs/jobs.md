@@ -9,7 +9,7 @@ explicitly submits thread-safe code.
 
 ## API and ownership
 
-`pool.hpp` owns lifetime and configuration; `dispatch.hpp` defines range dispatch; `policy.hpp` selects a dispatch mode from measurements. All declarations are in `veingine::jobs`.
+`pool.hpp` owns lifetime and configuration; `dispatch.hpp` defines synchronous range dispatch; `async.hpp` defines exclusive asynchronous task scopes; `policy.hpp` selects a dispatch mode from measurements. All declarations are in `veingine::jobs`.
 
 ```cpp
 #include "veingine/jobs/pool.hpp"
@@ -65,7 +65,7 @@ visibility checks and other computational kernels. Keep input polling,
 graphics submission, order-dependent gameplay, and state updates requiring
 main-thread affinity serial unless their API explicitly permits otherwise.
 
-Each pool accepts one concurrent top-level batch; independent submitters see
+Each pool accepts one concurrent top-level batch or exclusive asynchronous scope; independent submitters see
 `job_busy` rather than silently queueing an unbounded batch. Nested calls from
 callbacks run synchronously on the current thread, even when targeting a
 different pool; they do not consume queue capacity or wait for workers.
@@ -80,6 +80,49 @@ must serialize lifetime operations and keep pools alive until all callers
 against a new submission or copy an owning pool. The consuming MatchRuntime
 and example teardown check pool closure before destroying dependent storage;
 if it cannot be closed, they refuse to continue destruction.
+
+## Exclusive indexed asynchronous scope (V299)
+
+Some native solvers enqueue multiple tasks that rendezvous with each other;
+a synchronous parallel-for is not a valid implementation of their task API.
+Set `JobConfig.async_task_capacity` to the explicit maximum simultaneously
+live tasks (zero disables the optional storage). The existing persistent
+workers and bounded range queue are shared, not a second pool. Each task
+owns disjoint balanced ranges, at most caller + worker_count participants,
+meeting both configured and requested minimum grain (except a single short
+range). No task or range allocation after pool creation.
+
+`job_async_begin` acquires an exclusive owner-thread `JobAsyncScope`,
+rejects a busy pool or a callback reentry and leaves the output unchanged on
+failure. Submit with `job_async_submit(scope, count, minimum_grain, fn,
+context, &ticket)`, with an empty ticket and live context storage. Entire
+submission succeeds or returns `job_capacity` without modifying the queue
+or ticket. Each indexed callback receives physical worker index 0 for the
+caller, 1..worker_count for the persistent workers. A single physical index
+is never concurrently reused. Scope ID and task serial/slot identify exact
+live ownership; stale tickets cannot finish another task after reuse.
+
+`job_async_finish(scope, &ticket)` waits for the selected task **while
+helping other admitted tasks**. All its ranges are attempted once; ordinary
+callback exceptions report `job_callback_exception`, consuming the ticket
+just as on success. A stale/foreign/rejected request does not consume it.
+`job_async_end` returns busy while any tickets remain outstanding, even if
+all ranges already completed. Finish every admitted task before ending or
+destroying its context; close and concurrent top-level synchronous dispatch
+return busy during an active scope. Nested synchronous callbacks retain the
+existing serial behavior. Do not copy the owning scope for independent use
+or let callbacks wait for tasks which have not been admitted. This is a
+bounded execution group, not a general dependency graph or cancellation API.
+
+The Box2D 3.1.1 backend is the first actual consumer; see
+[Physics 2D](physics2d.md#optional-shared-jobs-for-box2d-311-v299).
+Its worker count is fixed per native world, so small scenes should keep the
+default single-worker mode. The normal synchronous `job_auto` policy and
+range partition remain unchanged. `JobConfig` has an appended field;
+recompile C++ consumers. `JobPool` wrapper lifetime remains externally
+synchronized with dispatch and close. Tests include 200 real two-way task
+rendezvous, queue/task exhaustion, stale/foreign/busy ownership, callback
+exceptions and nested calls, allocation fault injection, ASan/UBSan and TSan.
 
 ## Performance policy
 

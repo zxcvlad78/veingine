@@ -58,7 +58,7 @@ endforeach()
 # Compile and run against installed production libraries only.
 enable_testing()
 add_executable(sdk_core core.cpp)
-target_link_libraries(sdk_core PRIVATE veingine::memory veingine::ecs veingine::assets veingine::script veingine::loop)
+target_link_libraries(sdk_core PRIVATE veingine::memory veingine::ecs veingine::assets veingine::script veingine::loop veingine::jobs)
 add_test(NAME sdk_core COMMAND sdk_core)
 add_executable(sdk_umbrella core.cpp)
 target_link_libraries(sdk_umbrella PRIVATE veingine::veingine)

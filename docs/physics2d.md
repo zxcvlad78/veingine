@@ -4,10 +4,10 @@ The physics module has a separate planar rigid-body contract and an actual
 Box2D **2.4.x** backend and an optional **3.1.1** backend. Neither is
 a constrained Bullet 3D scene, a hand-written AABB collision substitute, or
 automatically enabled in Veinbash. Default engine/game configuration remains
-unchanged. The versioned in-process `Backend2D` ABI 10 table explicitly
+unchanged. The versioned in-process `Backend2D` ABI 11 table explicitly
 distinguishes legacy iterations from native substeps.
 
-**Backend status:** Box2D 2.4.x (Backend2D ABI 10) implements the
+**Backend status:** Box2D 2.4.x (Backend2D ABI 11) implements the
 independent planar solver with the full capability set described below. Box2D 3.1.1 supports a smaller [verified set](#optional-box2d-311-backend). Bullet and [Jolt](physics-jolt.md) are separate optional 3D backends; neither
 replaces this 2D implementation.
 
@@ -15,6 +15,7 @@ replaces this 2D implementation.
 
 - [Build and run](#build-and-run)
 - [Optional Box2D 3.1.1 backend](#optional-box2d-311-backend)
+  - [Optional shared jobs for Box2D 3.1.1 (V299)](#optional-shared-jobs-for-box2d-311-v299)
 - [Data and authority](#data-and-authority)
   - [Lua/ECSDB authoring example](#luaecsdb-authoring-example)
 - [Actual multi-fixture compounds and edge geometry (ABI 4)](#actual-multi-fixture-compounds-and-edge-geometry-abi-4)
@@ -61,9 +62,11 @@ history (V251), native solid final-pose contact witnesses matched to
 stored solver features and shared solid history (V252), native rigid distance
 and revolute constraints (V253), native continuous collision (static default and dynamic
 bullet opt-in).
-The solver runs on one caller worker, without a second worker pool. World
-creation/destruction synchronizes the process-wide native registry; distinct
-world owners can step independently. Native radians are represented as
+The solver defaults to one caller worker. V299 optionally borrows the
+host's existing `JobPool` (see below); there is never a separate per-world
+thread pool. World creation/destruction synchronizes the process-wide
+native registry; independent worlds can step concurrently with separate
+budgets, or sequentially through a shared pool. Native radians are represented as
 sine/cosine; no unwrapped-angle or identical numerical result promise.
 Bounds follow the pinned 3.1.1 native linear slop, default linear-speed cap,
 angular cap (pi/4 per fixed step) and coordinate operating limit; no global
@@ -471,7 +474,7 @@ counting-scatter/sorted child order, staged/active ownership, and scratch
 allocation. Validate each exact parent/root once per staged group (edge motion remains checked where needed), then reuse its existing hash bucket; no repeated string/parent lookup per sibling or extra per-body group data. The actual native compound
 capability is `physics2d_compound` (synchronous borrowed
 `BackendCompoundChild2D` descriptors); `physics2d_edges` is separate and
-required for edge shapes. ABI 3 introduced joints, ABI 4 introduced edges/compounds; ABI 5 introduced polygons, ABI 6 terrain chains, ABI 7 sweeps; ABI 8 added volume queries; ABI 9 adds explicit native substeps to the config; ABI 10 appends optional contact-pair traversal. The table is version-checked.
+required for edge shapes. ABI 3 introduced joints, ABI 4 introduced edges/compounds; ABI 5 introduced polygons, ABI 6 terrain chains, ABI 7 sweeps; ABI 8 added volume queries; ABI 9 adds explicit native substeps to the config; ABI 10 appends optional contact-pair traversal; ABI 11 appends the borrowed pool configuration and optional pre-step admission/release callbacks. The table is version-checked.
 Canonical child order and exact authored geometry comparison avoid root
 recreation when the sparse pool order changes. Real edit, removal or
 reparent retires existing native joints before body/fixture destruction,
@@ -1049,3 +1052,46 @@ column-wise across lanes rather than row-wise. It exercises actual
 out-of-order canonical pair keys and validates all final body poses,
 raw contacts and ordered history. The option is test-only; no game
 or backend config changes.
+
+
+### Optional shared jobs for Box2D 3.1.1 (V299)
+
+`physics2d_shared_jobs` is a real Box2D3 capability in ABI11. It does not
+change body components, persisted schemas or the network format. The
+optional `PhysicsConfig2D.job_pool` is a **borrowed runtime pointer**, not
+serialized content. Leave it null for the existing single-caller solver.
+Legacy Box2D 2.4 rejects a nonnull pool. Configure the existing shared pool
+with `JobConfig.async_task_capacity`, and keep the pool wrapper alive and
+externally synchronized for the world lifetime. Native participants equal
+`worker_count + 1`; the pinned SDK caps at 64 participants, so the adapter
+rejects exceeding that cap instead of silently clamping. Both task and
+range budgets must be at least `participants + 2` (one separately enqueued
+solver task per participant, optionally concurrent native tree and island
+split; other range phases finish before the next phase). This is derived
+from the pinned SDK task lifecycle, not gameplay tuning. Actual range
+splits honor native minimum and configured grain. Zero additional workers
+or insufficient async storage rejects opt-in construction.
+
+Before any ECS-to-native reconciliation or load, the shared pool scope is
+reserved on the calling thread. Busy returns `PhysicsStatus::busy` with no
+native mutation, ECS output write or consumed load. A reopened idle pool
+with mismatched configuration/native worker count rejects step admission
+instead of silently changing solver semantics. The scope ends on all
+admitted step outcomes. The actual solver enqueues multiple barrier tasks;
+the caller helps the queue while waiting, rather than trying to run a
+synchronous `parallel_for` callback to completion. The native SDK cannot
+report callback admission failure after entering the solver, so a broken
+admitted invariant fails-stop rather than falling back to a potentially
+hanging serial barrier or partial result.
+
+Choose opt-in from actual workload profiling; native worker count is fixed
+for a world's lifetime. Small scenes remain faster in serial, and default
+configuration is unchanged. No per-world thread pool, no user pressure to
+oversubscribe CPU, no automatic Jolt adapter, no engine/game claim of stable
+100k at 60Hz. Native measurements and actual ECS traces are in
+[validation](validation.md#v299-shared-asynchronous-physics-jobs-28-december-2026).
+The standalone `veingine_physics_box2d3_jobs_test` executable has a verified
+small default test and explicit `10000 120` or `100000 120 --reverse`
+benchmark arguments. Benchmarks include actual loads, body states and
+canonical contact history; keep heavy native tests supervised and respect
+CPU/thermal limits. Recompile ABI11 C++ clients.

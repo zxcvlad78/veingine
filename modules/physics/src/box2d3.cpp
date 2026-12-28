@@ -22,6 +22,7 @@ void destroy(void *opaque){
         b2DestroyWorld(c->world);
         threading::require_sync(threading::mutex_unlock(&registry_mutex),"Box2D3 world registry");
     }
+    destroy_jobs(*c);
     free(c->chain_points);free(c->seen_slots);free(c->shape_scratch);free(c->geometry_scratch);free(c->sensor_joints);free(c->joints);free(c->contact_hits);free(c->contact_slots);free(c->sensor_hits);free(c->sensor_slots);free(c->bodies);free(c);
 }
 void *create(const PhysicsConfig2D &cfg){
@@ -42,6 +43,7 @@ void *create(const PhysicsConfig2D &cfg){
        double(cfg.limits.max_position)+2*double(cfg.limits.max_extent)>=huge)return nullptr;
     auto *c=static_cast<Context *>(calloc(1,sizeof(Context)));
     if(!c)return nullptr;
+    if(!configure_jobs(*c,cfg.job_pool,def)){destroy(c);return nullptr;}
     c->capacity=cfg.max_bodies;c->substeps=cfg.native_substeps;c->min_extent=cfg.limits.min_extent;c->max_extent=cfg.limits.max_extent;c->contact_tracking=cfg.max_contact_pairs!=0;
     c->compounds=cfg.compounds;c->shape_budget=cfg.max_bodies+cfg.compounds.max_children+cfg.chains.max_segments;
     c->chain_root_limit=cfg.chains.max_chains;c->chain_vertex_limit=cfg.chains.max_vertices;c->chain_segment_limit=cfg.chains.max_segments;
@@ -53,8 +55,8 @@ void *create(const PhysicsConfig2D &cfg){
         if(!c->joints){destroy(c);return nullptr;}
     }
     def.gravity=native(cfg.gravity);
-    // SDK default continuous collision is on; null application task callbacks
-    // use one worker. No separate per-world thread pool is created.
+    // Default callbacks use one worker. Opt-in jobs borrow the existing
+    // persistent host pool; no separate per-world thread pool is created.
     if(threading::mutex_lock(&registry_mutex)){destroy(c);return nullptr;}
     c->world=b2CreateWorld(&def);
     threading::require_sync(threading::mutex_unlock(&registry_mutex),"Box2D3 world registry");
@@ -107,6 +109,7 @@ bool read(void *opaque,uint32_t slot,BodyState2D *out){
 }
 bool step(void *opaque,float seconds){
     auto &c=*static_cast<Context *>(opaque);
+    if(!jobs_ready(c))return false;
     b2World_Step(c.world,seconds,int(c.substeps));c.stepped=true;return true;
 }
 bool apply(void *opaque,uint32_t slot,const Load2D &l){
@@ -135,12 +138,13 @@ bool configure_ccd(void *opaque,uint32_t slot,bool enabled){
 Backend2D box2d3_backend(){
     Backend2D b{};
     b.version=physics_backend2d_abi;b.size=sizeof(b);
-    b.capabilities=physics2d_substep_solver|physics2d_rays|physics2d_loads|physics2d_ccd|physics2d_sweeps|physics2d_volume_queries|physics2d_sensors|physics2d_contacts|physics2d_constraints|physics2d_edges|physics2d_polygons|physics2d_compound|physics2d_chains|physics2d_contact_pairs;
+    b.capabilities=physics2d_substep_solver|physics2d_rays|physics2d_loads|physics2d_ccd|physics2d_sweeps|physics2d_volume_queries|physics2d_sensors|physics2d_contacts|physics2d_constraints|physics2d_edges|physics2d_polygons|physics2d_compound|physics2d_chains|physics2d_contact_pairs|physics2d_shared_jobs;
     b.create=create;b.destroy=destroy;b.add=box2d3_detail::add;b.add_polygon=box2d3_detail::add_polygon;b.add_compound=box2d3_detail::add_compound;b.add_chain=box2d3_detail::add_chain;b.remove=remove;b.write=write;b.read=read;b.step=step;
     b.raycast=box2d3_detail::raycast;b.apply_load=apply;b.configure_ccd=configure_ccd;
     b.overlaps=box2d3_detail::overlaps;b.contacts=box2d3_detail::contacts;b.contact_pairs=box2d3_detail::contact_pairs;
     b.add_constraint=box2d3_detail::add_constraint;b.remove_constraint=box2d3_detail::remove_constraint;
     b.sweep=box2d3_detail::sweep;b.query_overlap=box2d3_detail::query_overlap;
+    b.begin_step=box2d3_detail::begin_step;b.end_step=box2d3_detail::end_step;
     return b;
 }
 } // namespace veingine::physics

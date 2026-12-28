@@ -3067,3 +3067,44 @@ linker. River1411 ticks/9 draws/48556 triangles, V297 0/614400 pixels; max 0; RG
 variant. Host-driven checks, no OS event backend or dependency graph.
 Owner GPU, native Windows/macOS, WAN and actual game mod hot-reload UI
 not validated in this slice.
+
+
+## V299 shared asynchronous physics jobs (28 December 2026)
+
+Native pinned Box2D3.1.1 feasibility one vs two participants, 100000 actual
+active dynamic circles, 120 ticks at 1/60s and four substeps, four pinned AB/BA
+pairs: p50/p95 50.998/70.263→28.0945/48.352ms, all120 trace ticks identical,
+100000 contact events and 9750000 cumulative native contacts each, exact body
+counts. Prototype not shipped; production borrows common `JobPool` with
+stable physical worker index and bounded exclusive async groups (no extra
+threads). Native solver barrier groups are separately enqueued, never
+synchronously substituted. Pool admission before reconciliation/loads, busy
+and insufficient/mismatched config control, two worlds, stale ticket,
+foreign/nested/exception, queue/task exhaustion, 200 actual two-way
+rendezvous, five allocation failure prefixes with full reclaim/retry.
+Actual legacy rejection, SDK ABI11 and public scope linkage.
+
+Actual full ECS adapter benchmark (not native-only), contact history on,
+real periodic loads, 120 ticks. Final AB/BA2 pairs under pinned CPUs2,4:
+10k p50/p95 7.811/12.2855→6.751/9.143ms, 100k
+120.670/170.577→98.4295/140.490ms. Exact every tick; 100k digest
+7006b9cdd2ebaff3, pair sum9178654, phases225304/8953350/143274,
+core allocated32195156B both; same loads consumed once. Earlier four AB/BA
+pairs 115.431/159.3495→92.6045/129.008ms with identical trace. Small
+256-body workload p50 .188→.255ms: explicitly opt-in for suitable scale,
+no automatic fixed-world downgrade or 60Hz claim. Optional pool storage272B
+(4 tasks/ranges), native adapter tokens/context200B, worker launch context
++16B/helper, no per-body change. V298 versus candidate synchronous dispatch
+comparison large parallel p50 988→1011µs, p95 1218.95→1157.84µs (variable).
+
+Final Release Jobs2/2 (0.17s), Box2D3 14/14 (0.51s), legacy Box2D13/13
+(0.51s). ASan/UBSan Jobs2/2 (0.38s), native-instrumented Box2D3 14/14
+(7.80s), LSan disabled. Jobs TSan1/1 (0.02s), native C SDK freshly built
+from exact pinned3.1.1 archive with TSan, actual shared ECS adapter and
+floor/CCD/queries2/2 (2.20s), no blanket race-free claim. Separate reused shared sensor/joint/fault
+fixture passed Release + ASan/UBSan + native TSan (evidence, not new CTest).
+Root Release
+Werror CPU278/278 (47.71s), GL52/52 (194.26s), relocated SDK13/13. River
+1411 ticks/9 draws/48556 triangles, V298 3/614400 pixels; max 78; RGB SHA f2fa819a8273550f22545ba604777a796b57dad9d8ac3fd16858ff9a2a573db3; V295 alternate exact.
+Scene payload904200B vs earlier904144B. Native Windows/macOS,
+owner GPU, public WAN, Jolt shared pool and full game100k remain open.

@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V298 — bounded disk AssetServer source checks (28.12.2026). Ранее записанные
+Текущий проверенный срез: V299 — shared asynchronous JobPool for Box2D3 (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -25,11 +25,59 @@
   измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний full verified build V298: Linux Release Werror CPU allowlist
-  275/275, actual SDL/Mesa GL52/52, nested relocated SDK13/13;
-  standalone AssetServer Release20/20, ASan/UBSan20/20, focused TSan1/1, actual shader GL ASan/UBSan1/1.
-  LSan disabled. Optional Bullet/Jolt/Box2D3 included in Release. Native
-  Windows/macOS, owner GPU, .NET runtime and user binary not revalidated.
+- Последний full verified build V299: Linux Release Werror CPU allowlist
+  278/278, actual SDL/Mesa GL52/52, nested relocated SDK13/13;
+  standalone Jobs2/2, Box2D3 14/14, legacy Box2D13/13;
+  ASan/UBSan16/16 and TSan3/3 including instrumented native C SDK.
+  LSan disabled. Native Windows/macOS, owner GPU, Jolt shared jobs, .NET
+  runtime and user binary not revalidated.
+
+### 28 декабря — V299: shared asynchronous JobPool for Box2D3
+
+- Native solver separately enqueues barrier-participating worker tasks;
+  synchronous parallel-for adapter is invalid. Exact pinned Box2D3.1.1
+  feasibility two participants vs caller alone: 100k dynamic bodies/120
+  ticks, same native transforms/velocities/contact counts + event indices,
+  native p50/p95 50.998/70.263→28.0945/48.352ms (four AB/BA pairs).
+- Actual production async scope in existing `JobPool`: optional bounded
+  task capacity, reuse range storage/mutex/conditions/persistent workers;
+  stable native worker index, unique scope+serial task handle, all-or-none
+  submission, caller helps any admitted task, callback errors consume
+  finished ticket, stale/foreign/over-capacity rejected, scope close waits
+  for explicit ticket consumption. Original sync dispatch shared balanced
+  partition/policy/nested serial unchanged. No extra physics worker pool.
+  Opt-in async heap272B (4 tasks/ranges), native adapter200B, worker launch
+  context +16B per actual helper. No per-body memory/format change.
+- Box2D3 ABI11 optional borrowed pool, explicit native W≤64/required W+2
+  task and range budget from pinned SDK concurrent tree/split/solver groups.
+  Pre-step admission before any native/ECS mutation or load consumption;
+  busy/invalid pool can retry, on all admitted outcomes release scope.
+  Reject silent native clamp or legacy Box2D use; single caller remains
+  default. Actual busy before body creation, retained impulse, mismatch
+  reopen, two native worlds, native CCD/queries and old backend contract;
+  separate reused joint/sensor/fault fixture with shared pool passes Release,
+  ASan/UBSan and full native TSan. No silent serial fallback after admitted native task.
+- Final same-source ECS AB/BA pairs (120 ticks, two physical CPUs2,4):
+  10k p50/p95 7.811/12.2855→6.751/9.143ms;
+  100k 120.670/170.577→98.4295/140.490ms (−18.4/−17.6%). Exact
+  per-tick transforms, velocities, loads and canonical event trace;
+  100k digest7006b9cdd2ebaff3, begin/persist/end225304/8953350/143274,
+  cumulative pairs9178654, core32,195,156B identical. Previous four pairs
+  p50/p95 115.431/159.3495→92.6045/129.008ms, same exact trace.
+  Small256-body p50 regressed .188→.255ms in initial control; opt-in
+  large worlds only, no dynamic native worker count or 60Hz claim.
+  V298 vs candidate sync opt-out benchmark large p50 parallel988→1011µs
+  (+2.3%), p95 1218.95→1157.84µs; variable, not universal speedup.
+- Jobs Release2/2 (0.17s), native legacy13/13 (0.51s), Box2D3 Release14/14 (0.51s);
+  checked ASan/UBSan Jobs2/2 (0.38s), actual instrumented Box2D3 14/14
+  (7.80s), TSan jobs1/1 (0.02s) and fully instrumented official native
+  Box2D3 SDK shared paths2/2 (2.20s); LSan disabled. Root Release Werror
+  CPU278/278 (47.71s), GL52/52 (194.26s), relocated SDK13/13. River1411
+  ticks/9 draws/48556 triangles, V298 3/614400 pixels; max 78;,
+  same known RGB variant SHA f2fa819a8273550f22545ba604777a796b57dad9d8ac3fd16858ff9a2a573db3 (V295 exact; V298 3 pixels).
+  Actual scene payload 904200B vs earlier904144B (+56B), no causal memory
+  claim. Jolt shared jobs,
+  100k full-game scale and native Windows/macOS/owner GPU remain open.
 
 ### 28 декабря — V298: bounded disk AssetServer source checks
 
