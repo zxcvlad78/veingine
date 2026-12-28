@@ -22,10 +22,6 @@ SchemaBundle *schema_bundle_pin(assets::AssetServer *,const assets::AssetHandle 
 // Otherwise consumes the bundle, returning the first unpin failure (if any).
 // Null is a no-op. Destroy all reading registries/worlds before releasing.
 assets::AssetStatus schema_bundle_destroy(SchemaBundle *);
-// Exceptional owner teardown only: server has already been destroyed (workers
-// joined, all resident pins invalidated), no other consumers remain. Frees
-// bundle metadata without calling the destroyed server or touching descriptors.
-void schema_bundle_discard_after_server_destroy(SchemaBundle *);
 const Schema *const *schema_bundle_data(const SchemaBundle *,uint32_t *count);
 // The shared Registry validates native and data-defined schemas together.
 // Requirement names are borrowed during this call; each source/target must be

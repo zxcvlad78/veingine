@@ -142,9 +142,25 @@ the handle regardless of destructor exception; inspect the counter for
 cleanup diagnostics instead of retrying a stale release.
 `asset_server_destroy` returns `ASSET_CALLBACK_EXCEPTION` if a destructor
 threw during completed teardown (pointer is no longer valid); ASSET_BUSY /
-ASSET_INVALID perform no teardown. The server joins workers and attempts
-remaining resident destructors even after one throws. Existing normal
-destroy callers can ignore ASSET_OK. If a valid initialized synchronization
+ASSET_INVALID perform no teardown. In particular any immutable pin blocks
+ordinary destroy, before worker shutdown or payload release. The owner-local
+count of pinned slots changes only at first/last pin, including batch
+rollback; ordinary retained references do not prevent final owner teardown.
+
+If a startup decoder may still borrow an immutable dependency, first call
+`asset_server_quiesce` on the owner. It terminally stops and joins every
+worker, without publishing pending work or invalidating live residents.
+It immediately reclaims pending staging and retires already-released
+entries; a canceled first load is FAILED, a canceled reload retains the
+old READY value/revision, both report appended ASSET_CANCELLED. No
+deferred work ownership prevents normal release of a dependent resident.
+New requests/register/retain/pin/reload are BUSY and pump returns zero;
+existing reads, release and unpin remain available. Quiesce is idempotent
+and not a reusable pause. Then
+destroy dependent consumers, release their pins, and call
+`asset_server_destroy` normally. Destroy joins if not already stopped and
+attempts remaining resident destructors even after one throws.
+Existing normal destroy callers can ignore ASSET_OK. If a valid initialized synchronization
 operation or worker join unexpectedly fails after shutdown has begun, the
 shared native invariant handler diagnoses the error and fails-stop before
 any worker-visible allocation or resident destructor is released. This

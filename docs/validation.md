@@ -2940,3 +2940,19 @@ Root CPU272/272 (55.56s), actual GL44/44 (199.38s),
 relocated SDK13/13, standalone Level/dependencies ASan/UBSan41/41
 (7.49s), headless game save/dedicated TLS admission3/3
 (5.72s), LSan disabled. Veinbash river reference 0/614400 differing RGB pixels, maximum per-channel difference 0.
+
+
+## V293 immutable lease shutdown (28 December 2026)
+
+Actual V292 baseline returned ASSET_OK on destroy with an immutable
+lease; test exits without using the consumed pointer. New fixture
+checks busy refusal and continued unrelated loading, duplicate group
+pins, rollback, idempotent terminal join, new work rejection, canceled
+initial loads and ready reloads, exact resident release and destruction. Native x64 server416/slot40/metadata48/work72
+B unchanged. Delayed real Veinbash schema decoder reads pinned data
+while owner joins; session release/destroy follows normally. Root
+CPU272/272 (44.86s), GL44/44 (142.23s), SDK13/13,
+focused2/2, standalone Level/dependencies ASan/UBSan
+41/41 (6.65s), headless game4/4 (5.84s),
+LSan disabled. Native focused TSan2/2 (0.09s).
+River reference 0/614400 differing RGB pixels, maximum per-channel difference 0. No owner GPU/native OS test.

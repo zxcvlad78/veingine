@@ -55,7 +55,7 @@ struct AssetServer {
     Metadata *meta;
     AssetLoader *types;
     uint32_t *table;
-    uint32_t hash_capacity, free_slot, type_count;
+    uint32_t hash_capacity, free_slot, type_count, pinned_slots; // owner-local count of slots with at least one pin
     char *scratch;
     Work *work;
     uint32_t free_work;

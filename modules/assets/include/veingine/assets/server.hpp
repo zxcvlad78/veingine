@@ -25,7 +25,15 @@ AssetServer *asset_server_create_packed(const AssetConfig &,const char *,const P
 // Borrow the immutable mounted TOC; null for an ordinary root/memory server.
 // Valid until server destruction; no second archive or index is opened.
 const AssetPack *asset_server_pack(const AssetServer *);
-// Owner-only. ASSET_CALLBACK_EXCEPTION means teardown completed but one or
+// Terminal owner-only shutdown preparation: stop and join every worker
+// without publishing pending staging. Reclaims canceled staging, retires
+// already-released entries and preserves live resident values/revisions.
+// A canceled initial load is FAILED; a canceled reload retains READY and
+// reports ASSET_CANCELLED. Idempotent; no new work/references are admitted.
+// Existing read/release/unpin remain available after the join.
+AssetStatus asset_server_quiesce(AssetServer *);
+// Owner-only. Live immutable pins return ASSET_BUSY without stopping workers.
+// ASSET_CALLBACK_EXCEPTION means teardown completed but one or
 // more native destroy callbacks threw during teardown; do not retry on this
 // pointer. ASSET_BUSY / ASSET_INVALID mean no destruction was performed.
 // Native worker join/synchronization invariant failure after shutdown starts
@@ -61,7 +69,7 @@ AssetStatus asset_release_typed(AssetServer *, AssetHandle, AssetTypeId expected
 // reload/reload_memory until matching unpin. The returned pointer and nested
 // borrowed memory remain valid across other asset mutations/unrelated pumps.
 // Out is untouched on failure. Destroy dependent consumers before unpin, and
-// release all pins before destroying the server. Ordinary release cannot consume a pin.
+// release all pins before destroying the server (otherwise ASSET_BUSY). Ordinary release cannot consume a pin.
 AssetStatus asset_pin_ready(AssetServer *,AssetHandle,AssetTypeId expected,const void **out);
 AssetStatus asset_unpin(AssetServer *,AssetHandle);
 // A group of immutable dependency leases sharing a declared native tag.

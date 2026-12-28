@@ -14,7 +14,8 @@ enum AssetStatus : uint8_t {
     ASSET_FINALIZE,
     ASSET_STALE,
     ASSET_BUSY,
-    ASSET_CALLBACK_EXCEPTION
+    ASSET_CALLBACK_EXCEPTION,
+    ASSET_CANCELLED // terminal quiesce abandoned a pending load/reload
 };
 // AssetError.detail for ASSET_CALLBACK_EXCEPTION only.
 enum AssetCallbackPhase : uint8_t { ASSET_CALLBACK_DECODE=1, ASSET_CALLBACK_FINALIZE, ASSET_CALLBACK_DESTROY };

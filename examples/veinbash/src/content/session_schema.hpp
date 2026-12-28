@@ -21,5 +21,4 @@ bool session_schemas_load(SessionSchemas &,assets::AssetServer *,assets::AssetTy
     const char *const *keys,uint32_t count,ContentLimits &,uint64_t authority,uint64_t *fingerprint,
     SessionAssetWait,void *context);
 assets::AssetStatus session_schemas_release(SessionSchemas &); // owner after Content and World; BUSY keeps bundle
-void session_schemas_discard_after_server_destroy(SessionSchemas &); // timeout/cancel teardown after actual worker join
 }

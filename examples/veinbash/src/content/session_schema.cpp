@@ -51,5 +51,4 @@ assets::AssetStatus session_schemas_release(SessionSchemas &s){
     if(status!=assets::ASSET_BUSY)s.bundle=nullptr;
     return status;
 }
-void session_schemas_discard_after_server_destroy(SessionSchemas &s){schema::schema_bundle_discard_after_server_destroy(s.bundle);s.bundle=nullptr;}
 }

@@ -133,3 +133,16 @@ Existing root/chosen path and native permission checks remain intact.
 Root CPU272/272, actual GL44/44, SDK13/13, ASan/UBSan standalone
 Level/deps41/41 and headless game3/3. The larger filesystem
 portability and final architecture audit remain open.
+
+
+## V293 immutable asset shutdown P1 recheck (28 December 2026)
+
+The native server previously consumed live immutable leases on destroy.
+Checked busy refusal is now constant-time via first/last pinned-slot
+transitions (no server/slot size increase). The actual canceled startup
+ownership case uses terminal worker join followed by normal consumer
+release, unpin and destroy rather than exceptional discard of metadata.
+No new work accepted after the join. Baseline failure, actual delayed
+decoder, group rollback and installed API verified. Root CPU272/272,
+GL44/44, SDK13/13, standalone ASan/UBSan41/41 and headless
+game4/4. Larger review remains open.

@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V292 — native opened-file metadata (28.12.2026). Ранее записанные
+Текущий проверенный срез: V293 — checked immutable asset lease shutdown (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -25,13 +25,50 @@
   измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний full verified build V292: Linux Release Werror CPU allowlist
+- Последний full verified build V293: Linux Release Werror CPU allowlist
   272/272, actual SDL/Mesa GL44/44, nested relocated SDK13/13;
   standalone Level and dependencies Debug ASan/UBSan41/41;
-  headless game save/dedicated admission ASan/UBSan3/3
-  (LSan disabled). Optional Bullet/Jolt/Box2D3 included in Release.
-  Native Windows metadata test executable cross-compiled only; owner
-  GPU, native Windows/macOS, .NET runtime and user binary not revalidated.
+  headless session schema/save/dedicated admission ASan/UBSan4/4
+  (LSan disabled); native focused TSan2/2.
+  Optional Bullet/Jolt/Box2D3 included in Release.
+  Native Windows/macOS, owner GPU, .NET runtime and user binary not revalidated.
+
+### 28 декабря — V293: immutable lease shutdown and native worker join
+
+- Reproduced actual V292 error: destroying a server with a live immutable
+  lease returned ASSET_OK (no access to the consumed pointer). V293
+  refuses ASSET_BUSY before stopping workers or releasing any storage.
+  A derived owner-local count of slots with at least one pin is maintained
+  only at first/last pin transitions, including group rollback. No scan or
+  extra per-asset allocation: native x64 AssetServer416, Slot40,
+  Metadata48, Work72 bytes all unchanged vs pinned old header.
+- Terminal owner-only asset_server_quiesce idempotently joins workers
+  without publishing pending staging. Reclaims abandoned work immediately,
+  retires entries already released, and preserves live resident values and
+  revisions. Canceled first loads become FAILED; canceled reloads keep
+  READY with appended ASSET_CANCELLED diagnostic. Ordinary release can
+  therefore run the old resident destructor before its dependencies are
+  unpinned. New work/references rejected; read/info/release/unpin and final
+  destruction remain possible. Foreign/reentrant rejection preserved.
+- Actual Veinbash client/server shutdown now joins before releasing the
+  Content/schema leases even on canceled startup. Removed obsolete
+  metadata-only discard-after-destroy API and its caller wrapper;
+  normal release after quiesce is authoritative. Actual delayed canceled
+  decoder fixture validates a live immutable schema while owner joins,
+  normal release and final destroy; no dangling bundle discard.
+- Native API test covers busy no-side-effect refusal, duplicate pins,
+  rollback (including limit), stopped admission, canceled initial and
+  ready-reload staging, ordinary destruction and exact release, callback
+  refusal. Actual focused tests2/2
+  (0.05s), root CPU272/272 (44.86s), real SDL/Mesa GL44/44
+  (142.23s), installed SDK13/13 including terminal lease lifecycle,
+  procedural_style/module_boundaries PASS. Standalone Level/dependencies
+  ASan/UBSan41/41 (6.65s) and headless session schema/V3 save/
+  dedicated/TLS admission4/4 (5.84s), LSan disabled.
+  Native focused pin/worker-join TSan2/2 (0.09s).
+  Actual river 1411 ticks/9 draws/48556 triangles, 0/614400 differing RGB pixels, maximum per-channel difference 0 vs V292.
+- No new owner binaries, native OS or game-scale FPS claim. Broader
+  AssetServer dependency/hot reload features and final audit remain open.
 
 ### 28 декабря — V292: native opened-file metadata boundary
 

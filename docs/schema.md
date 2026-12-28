@@ -71,11 +71,16 @@ on destroy leaves the bundle valid for retry on the owner. An admitted
 owner destroy delegates to `asset_unpin_many` (reverse order), attempts
 every exact pin and consumes the bundle, reporting
 the first unpin failure (unexpected under the ownership contract); do not
-retry the consumed bundle. A null bundle is a successful no-op. Exceptional
-`schema_bundle_discard_after_server_destroy` is only for the already
-destroyed server, after workers and all consumers are gone. Veinbash session
-release preserves its live bundle on BUSY. This is not a second schema
-database. Ordinary retain alone does **not** prevent reload.
+retry the consumed bundle. A null bundle is a successful no-op. A server
+with a pinned bundle refuses destruction (ASSET_BUSY). For a canceled
+startup decoder that may still borrow the bundle, call
+`asset_server_quiesce` to join workers without destroying residents,
+then release the Content consumer and bundle normally before destroying
+the server. The old exceptional metadata-only discard-after-destroy
+function is removed; there is no alternate post-destruction ownership
+route. Veinbash session release preserves its live bundle on BUSY.
+This is not a second schema database. Ordinary retain alone does **not**
+prevent reload.
 
 For insertion-time ECS dependencies, authors may opt into format
 `veingine-schema<TAB>2` and add a line inside a component:

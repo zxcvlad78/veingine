@@ -77,7 +77,7 @@ int main(){
               !state.bundle&&!configured.schema_bundle&&output==777);
         // All ordinary request refs released; only canceled pending work can remain.
         CHECK(a::asset_stats(server).ready==0);
-        a::asset_server_destroy(server);v::session_schemas_discard_after_server_destroy(state);
+        CHECK(a::asset_server_destroy(server)==a::ASSET_OK);
     }
     {
         a::AssetTypeId raw{};auto *server=open(dir,&raw);CHECK(server);
@@ -111,11 +111,16 @@ int main(){
         for(unsigned i=0;i<2000&&!__atomic_load_n(&d.started,__ATOMIC_ACQUIRE);++i)nanosleep(&poll,nullptr);
         CHECK(__atomic_load_n(&d.started,__ATOMIC_ACQUIRE)&&!__atomic_load_n(&d.done,__ATOMIC_ACQUIRE)&&
               a::asset_stats(server).pending==1&&a::asset_release(server,loading)==a::ASSET_OK);
-        // This is the exceptional runtime path: server joins the canceled
-        // decoder before freeing pinned descriptor bytes; metadata follows.
+        // Ordinary destruction cannot invalidate the immutable bundle.
+        // Terminal join waits for the canceled decoder before normal release.
+        CHECK(a::asset_server_destroy(server)==a::ASSET_BUSY);
         pthread_t permit{};CHECK(pthread_create(&permit,nullptr,permit_after_destroy,&d)==0);
         __atomic_store_n(&d.destroying,true,__ATOMIC_RELEASE);
-        a::asset_server_destroy(server);v::session_schemas_discard_after_server_destroy(state);CHECK(pthread_join(permit,nullptr)==0);
+        CHECK(a::asset_server_quiesce(server)==a::ASSET_OK&&pthread_join(permit,nullptr)==0&&
+              !a::asset_stats(server).pending);
+        CHECK(a::asset_server_destroy(server)==a::ASSET_BUSY);
+        CHECK(v::session_schemas_release(state)==a::ASSET_OK&&!state.bundle);
+        CHECK(a::asset_server_destroy(server)==a::ASSET_OK);
         CHECK(__atomic_load_n(&d.done,__ATOMIC_ACQUIRE)&&__atomic_load_n(&d.read,__ATOMIC_ACQUIRE));
     }
     const char *cleanup[]{"a.schema","b.schema","bad.schema"};

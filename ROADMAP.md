@@ -222,6 +222,10 @@
   exact duplicate/reference rollback, owner/callback admission, reverse
   teardown; SchemaBundle uses shared kernel with unchanged row footprint.
   Actual 10k/100k resident resources measured.
+- [x] AssetServer: enforce immutable lease destruction guard; terminal
+  worker join followed by normal dependent release, no discard-after-free
+  path, O(1) pinned-slot count without additional server/slot bytes.
+  Actual canceled startup decoder, installed SDK and root/sanitizer tests.
 - [x] AssetServer: compact resident ownership, disjoint free/live metadata,
   ready revision/status in existing hot slot; exact cold diagnostics,
   no format/API changes, actual 100k memory and lookup measurements.

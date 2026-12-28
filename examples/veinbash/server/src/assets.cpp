@@ -55,12 +55,16 @@ MatchSaveStatus session_save(const MatchSession &s,const Options &o){
 void session_close(MatchSession *s){
     if(!s||(s->assets&&!assets::asset_server_can_mutate(s->assets)))return;
     match_destroy(s->match);s->match=nullptr;
-    if(s->schemas.bundle&&!assets::asset_stats(s->assets).pending){
+    if(s->assets&&assets::asset_server_quiesce(s->assets)!=assets::ASSET_OK)return;
+    if(s->schemas.bundle){
         if(s->content_handle.generation)assets::asset_release(s->assets,s->content_handle);
         session_schemas_release(s->schemas);
     }
-    assets::asset_server_destroy(s->assets);s->assets=nullptr;
-    session_schemas_discard_after_server_destroy(s->schemas);
+    if(s->assets&&assets::asset_server_destroy(s->assets)==assets::ASSET_BUSY){
+        fprintf(stderr,"Dedicated AssetServer shutdown: immutable leases still live\n");
+        return;
+    }
+    s->assets=nullptr;
     s->schemas={};s->limits.schema_bundle=nullptr;s->content_handle={};
     s->selection_fingerprint=0;s->authority_fingerprint=0;s->resolved_mods=0;
     s->limits.has_seed_override=false;s->limits.seed_override=0;s->limits.generation_version_override=map_generation_version;

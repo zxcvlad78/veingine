@@ -25,6 +25,7 @@ void destroy(void *,void *opaque){
         AssetPinned row{state.live,&tag};
         CHECK(asset_pin_ready_many(state.server,&state.live,1,&tag,&row)==ASSET_BUSY);
         CHECK(row.value==&tag&&asset_unpin_many(state.server,&row,1)==ASSET_BUSY);
+        CHECK(asset_server_quiesce(state.server)==ASSET_BUSY&&asset_server_destroy(state.server)==ASSET_BUSY);
         state.callback_checked=true;
     }
 }
@@ -50,6 +51,59 @@ void *foreign(void *opaque){
     f.pin=asset_pin_ready_many(f.server,&f.handle,1,&tag,&f.result);
     f.unpin=asset_unpin_many(f.server,&f.result,1);return nullptr;
 }
+void shutdown_lease(){
+    State state{};auto *s=asset_server_create(config(4));CHECK(s);state.server=s;
+    AssetTypeId type{};CHECK(asset_register(s,{decode,nullptr,destroy,&state,&tag},&type)==ASSET_OK);
+    const auto h=load(s,type,"shutdown",42);drain(s);
+    const void *value=nullptr;CHECK(asset_pin_ready(s,h,type,&value)==ASSET_OK);
+    CHECK(asset_release(s,h)==ASSET_OK);
+    const auto status=asset_server_destroy(s);
+    if(status!=ASSET_BUSY){
+        fprintf(stderr,"live lease destroy returned %u, expected ASSET_BUSY=%u\n",unsigned(status),unsigned(ASSET_BUSY));
+        exit(1); // The legacy implementation may have consumed the server.
+    }
+    CHECK(!state.destroyed&&*static_cast<const uint32_t *>(value)==42&&refs(s,h)==1&&s->pinned_slots==1);
+    // Refusal must not stop workers or publish/destroy resident values.
+    const auto unrelated=load(s,type,"unrelated",17);drain(s);
+    const AssetHandle handles[]{h,unrelated,h};
+    AssetPinned rows[3]{};
+    CHECK(asset_pin_ready_many(s,handles,3,&tag,rows)==ASSET_OK&&s->pinned_slots==2);
+    CHECK(asset_server_destroy(s)==ASSET_BUSY&&!state.destroyed);
+    CHECK(asset_server_quiesce(s)==ASSET_OK&&asset_server_quiesce(s)==ASSET_OK&&s->started==0);
+    CHECK(asset_server_destroy(s)==ASSET_BUSY&&*static_cast<const uint32_t *>(value)==42);
+    AssetTypeId rejected_type{};AssetHandle rejected{};
+    const uint32_t new_value=9;const void *unused=&tag;
+    CHECK(asset_register(s,{decode,nullptr,destroy,&state,&tag},&rejected_type)==ASSET_BUSY&&!rejected_type.index);
+    CHECK(asset_request_memory(s,type,"stopped",0,&new_value,sizeof(new_value),&rejected)==ASSET_BUSY&&!rejected.owner);
+    CHECK(asset_retain(s,unrelated)==ASSET_BUSY&&asset_reload_memory(s,unrelated,&new_value,sizeof(new_value))==ASSET_BUSY);
+    CHECK(asset_pin_ready(s,unrelated,type,&unused)==ASSET_BUSY&&unused==&tag);
+    AssetPinned denied{h,&tag};
+    CHECK(asset_pin_ready_many(s,&unrelated,1,&tag,&denied)==ASSET_BUSY&&denied.value==&tag&&asset_pump(s,4)==0);
+    CHECK(asset_unpin_many(s,rows,3)==ASSET_OK&&s->pinned_slots==1);
+    CHECK(asset_unpin(s,h)==ASSET_OK&&state.destroyed==1&&s->pinned_slots==0);
+    CHECK(asset_release(s,unrelated)==ASSET_OK&&state.destroyed==2);
+    CHECK(asset_server_destroy(s)==ASSET_OK);
+}
+void shutdown_pending(){
+    State state{};auto *s=asset_server_create(config(4));CHECK(s);state.server=s;
+    AssetTypeId type{};CHECK(asset_register(s,{decode,nullptr,destroy,&state,&tag},&type)==ASSET_OK);
+    const auto h=load(s,type,"old",17);drain(s);
+    const auto before=asset_stats(s);
+    AssetInfo old{};CHECK(asset_info(s,h,&old)==ASSET_OK&&old.state==ASSET_READY);
+    const uint32_t new_value=19;CHECK(asset_reload_memory(s,h,&new_value,sizeof(new_value))==ASSET_OK);
+    const auto loading=load(s,type,"loading",21);
+    CHECK(asset_server_quiesce(s)==ASSET_OK&&asset_stats(s).pending==0);
+    AssetInfo info{};
+    CHECK(asset_info(s,h,&info)==ASSET_OK&&info.state==ASSET_READY&&!info.pending&&
+          info.revision==old.revision&&info.error.status==ASSET_CANCELLED&&
+          *static_cast<const uint32_t *>(asset_get(s,h,type))==17);
+    CHECK(asset_info(s,loading,&info)==ASSET_OK&&info.state==ASSET_FAILED&&!info.pending&&
+          info.error.status==ASSET_CANCELLED&&!asset_get(s,loading,type));
+    CHECK(asset_stats(s).publications==before.publications&&!state.destroyed);
+    CHECK(asset_release(s,h)==ASSET_OK&&state.destroyed==1); // old resident destructor now, not at server destruction
+    CHECK(asset_release(s,loading)==ASSET_OK&&!asset_stats(s).entries&&!asset_stats(s).payload_bytes);
+    CHECK(asset_server_destroy(s)==ASSET_OK);
+}
 void contract(){
     State state{};auto *s=asset_server_create(config(16));CHECK(s);state.server=s;
     AssetTypeId a{},b{},c{};
@@ -68,7 +122,7 @@ void contract(){
     auto reject=[&](AssetHandle last,AssetStatus status){
         const AssetHandle handles[]{h,h,last};
         CHECK(asset_pin_ready_many(s,handles,3,&tag,rows)==status);
-        CHECK(!memcmp(rows,before,sizeof(rows))&&refs(s,h)==1&&state.destroyed==0);
+        CHECK(!memcmp(rows,before,sizeof(rows))&&refs(s,h)==1&&state.destroyed==0&&!s->pinned_slots);
     };
     reject(pending,ASSET_BUSY);reject(wrong,ASSET_INVALID);reject(failed,ASSET_INVALID);
     auto stale=h;++stale.generation;reject(stale,ASSET_STALE);
@@ -77,7 +131,7 @@ void contract(){
     s->slots[h.slot].references=UINT32_MAX-1;
     const AssetHandle twice[]{h,h};
     CHECK(asset_pin_ready_many(s,twice,2,&tag,rows)==ASSET_LIMIT);
-    CHECK(refs(s,h)==UINT32_MAX-1&&!s->slots[h.slot].pins&&!memcmp(rows,before,sizeof(rows)));
+    CHECK(refs(s,h)==UINT32_MAX-1&&!s->slots[h.slot].pins&&!s->pinned_slots&&!memcmp(rows,before,sizeof(rows)));
     s->slots[h.slot].references=1;
     CHECK(asset_pin_ready_many(s,&h,1,nullptr,rows)==ASSET_INVALID);
     CHECK(asset_pin_ready_many(s,&rows[0].handle,1,&tag,rows)==ASSET_INVALID);
@@ -88,15 +142,15 @@ void contract(){
     CHECK(f.pin==ASSET_BUSY&&f.unpin==ASSET_BUSY&&f.result.value==&tag&&refs(s,h)==1);
     const AssetHandle handles[]{h,compatible,h};
     CHECK(asset_pin_ready_many(s,handles,3,&tag,rows)==ASSET_OK);
-    CHECK(refs(s,h)==3&&refs(s,compatible)==2&&rows[0].value==rows[2].value);
+    CHECK(refs(s,h)==3&&refs(s,compatible)==2&&rows[0].value==rows[2].value&&s->pinned_slots==2);
     CHECK(*static_cast<const uint32_t *>(rows[0].value)==7&&*static_cast<const uint32_t *>(rows[1].value)==9);
     drain(s); // unrelated publication cannot change a leased value
     const uint32_t replacement=11;
     CHECK(asset_reload_memory(s,h,&replacement,sizeof(replacement))==ASSET_BUSY);
     CHECK(asset_release(s,h)==ASSET_OK&&asset_release(s,h)==ASSET_INVALID);
     CHECK(asset_release(s,compatible)==ASSET_OK);
-    CHECK(asset_unpin(s,compatible)==ASSET_OK&&state.destroyed==1&&state.callback_checked);
-    CHECK(asset_unpin_many(s,rows,3)==ASSET_STALE&&state.destroyed==2);
+    CHECK(asset_unpin(s,compatible)==ASSET_OK&&state.destroyed==1&&state.callback_checked&&s->pinned_slots==1);
+    CHECK(asset_unpin_many(s,rows,3)==ASSET_STALE&&state.destroyed==2&&!s->pinned_slots);
     AssetInfo i{};CHECK(asset_info(s,h,&i)==ASSET_STALE);
     CHECK(asset_release(s,wrong)==ASSET_OK&&asset_release(s,pending)==ASSET_OK&&asset_release(s,failed)==ASSET_OK);
     CHECK(state.destroyed==4&&!asset_stats(s).entries&&!asset_stats(s).payload_bytes);
@@ -140,7 +194,9 @@ void benchmark(uint32_t count){
 }
 }
 int main(int argc,char **argv){
+    shutdown_lease();
+    shutdown_pending();
     contract();
     if(argc==2&&strcmp(argv[1],"--bench")==0){benchmark(10000);benchmark(100000);}
-    puts("Asset dependency batch: exact typed pins, rollback, duplicate counts, foreign and callback refusal, teardown.");
+    puts("Asset dependency batch: checked pinned teardown, terminal join, exact typed pins, rollback, duplicate counts, foreign and callback refusal.");
 }

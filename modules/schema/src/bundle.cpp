@@ -67,7 +67,6 @@ a::AssetStatus schema_bundle_destroy(SchemaBundle *b){
     free_bundle_metadata(b);
     return result;
 }
-void schema_bundle_discard_after_server_destroy(SchemaBundle *b){free_bundle_metadata(b);}
 const Schema *const *schema_bundle_data(const SchemaBundle *b,uint32_t *count){
     if(count)*count=b?b->component_count:0;
     return b?b->components:nullptr;

@@ -72,6 +72,11 @@ int main(){
     const auto *shader_source=static_cast<const a::ShaderSource *>(a::asset_get(assets,shader,shader_type));
     check(shader_source&&shader_source->size==sizeof(shader_text)-1&&
           !memcmp(shader_source->bytes,shader_text,shader_source->size),"installed typed shader source");
+    const void *pinned=nullptr;
+    check(a::asset_pin_ready(assets,handle,type,&pinned)==a::ASSET_OK&&pinned==payload&&
+          a::asset_server_destroy(assets)==a::ASSET_BUSY&&
+          a::asset_server_quiesce(assets)==a::ASSET_OK&&a::asset_server_destroy(assets)==a::ASSET_BUSY&&
+          a::asset_unpin(assets,handle)==a::ASSET_OK,"installed terminal lease lifecycle");
     check(a::asset_release(assets,shader)==a::ASSET_OK&&a::asset_release(assets,handle)==a::ASSET_OK&&
           a::asset_server_destroy(assets)==a::ASSET_OK,"asset lifetime");
 

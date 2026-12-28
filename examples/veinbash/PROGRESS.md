@@ -5,6 +5,16 @@
 [история](../../docs/history.md). Текущий журнал изменений ядра:
 [корневой PROGRESS.md](../../PROGRESS.md).
 
+## 28 декабря — V293
+
+- Клиент и dedicated server при отменённой загрузке сначала завершают
+  worker-потоки AssetServer, затем штатно освобождают Content и pinned
+  schema bundle. Живые immutable leases теперь блокируют уничтожение
+  сервера. Проверен реальный задержанный декодер при отмене загрузки,
+  V3 save, локальный TLS admission под ASan/UBSan и реальные SDL/Mesa
+  кадры. Подробнее — корневой PROGRESS.md; пользовательский бинарник
+  и графика не изменены.
+
 ## Проверенные части
 
 - Shared CPU MatchRuntime и authored Lua/ECSDB prefabs/компоненты; отдельный

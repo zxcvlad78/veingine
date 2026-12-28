@@ -157,7 +157,7 @@ AssetStatus request(AssetServer *s, AssetTypeId type, const char *path, uint64_t
                     const void *bytes, size_t size, AssetHandle *out) {
     if (!s || !out)
         return ASSET_INVALID;
-    if (!detail::owner(s))
+    if (!detail::owner(s) || s->stopping)
         return ASSET_BUSY;
     if (!valid_type(s, type) || (!memory && s->root_fd < 0 && !s->pack) || (size && !bytes))
         return ASSET_INVALID;
@@ -218,7 +218,7 @@ AssetStatus request(AssetServer *s, AssetTypeId type, const char *path, uint64_t
 AssetStatus reload(AssetServer *s, AssetHandle h, bool memory, const void *bytes, size_t size) {
     if (!s)
         return ASSET_INVALID;
-    if (!detail::owner(s))
+    if (!detail::owner(s) || s->stopping)
         return ASSET_BUSY;
     const auto *slot = lookup(s, h);
     if (!slot)
@@ -313,8 +313,10 @@ void publish(AssetServer *s, uint32_t index) {
 }
 } // namespace
 
-static AssetStatus destroy_server(AssetServer *s) {
-    bool ok = true;
+// Native terminal join; caller owns subsequent staging/resident cleanup.
+static void stop_workers(AssetServer *s) {
+    if (s->stopping)
+        return;
     if (s->started) {
         detail::sync_or_abort(threading::mutex_lock(&s->mutex));
         s->stopping = true;
@@ -322,7 +324,15 @@ static AssetStatus destroy_server(AssetServer *s) {
         detail::sync_or_abort(threading::mutex_unlock(&s->mutex));
         for (uint32_t i = 0; i < s->started; ++i)
             detail::sync_or_abort(threading::thread_join(&s->workers[i]));
+        s->started = 0;
+    } else {
+        s->stopping = true;
     }
+}
+
+static AssetStatus destroy_server(AssetServer *s) {
+    bool ok = true;
+    stop_workers(s);
     if (s->pending && s->work)
         for (uint32_t i = 0; i < s->config.max_pending; ++i)
             if (s->work[i].active)
@@ -453,10 +463,43 @@ AssetServer *asset_server_create_packed(const AssetConfig &cfg,const char *path,
 
 const AssetPack *asset_server_pack(const AssetServer *s) { return s ? s->pack : nullptr; }
 
-AssetStatus asset_server_destroy(AssetServer *s) {
+AssetStatus asset_server_quiesce(AssetServer *s) {
     if (!s)
         return ASSET_INVALID;
     if (!detail::owner(s))
+        return ASSET_BUSY;
+    stop_workers(s);
+    // No worker can access a Work or resident dependency after joining.
+    // Reclaim abandoned staging and detach every work slot before callers
+    // release their dependent residents. A canceled reload must not defer
+    // the old resident's destruction until after its dependency was unpinned.
+    if (s->pending) {
+        s->jobs.read=s->jobs.write=s->jobs.count=0;
+        s->completed.read=s->completed.write=s->completed.count=0;
+        for (uint32_t i=0;i<s->config.max_pending;++i) {
+            if (!s->work[i].active)
+                continue;
+            const uint32_t id=s->work[i].slot;
+            auto &slot=s->slots[id];
+            slot.work=none;
+            recycle_work(s,i);
+            if (!slot.references) {
+                retire(s,id);
+                continue;
+            }
+            set_error(slot,s->meta[id],{ASSET_CANCELLED,0});
+            if (slot.state==ASSET_LOADING) {
+                slot.state=ASSET_FAILED;
+                ++s->failed;
+            }
+        }
+    }
+    return ASSET_OK;
+}
+AssetStatus asset_server_destroy(AssetServer *s) {
+    if (!s)
+        return ASSET_INVALID;
+    if (!detail::owner(s) || s->pinned_slots)
         return ASSET_BUSY;
     return destroy_server(s);
 }
@@ -464,7 +507,7 @@ bool asset_server_can_mutate(const AssetServer *s){return detail::owner(s);}
 AssetStatus asset_register(AssetServer *s, AssetLoader loader, AssetTypeId *out) {
     if (!s || !out || !loader.decode)
         return ASSET_INVALID;
-    if (!detail::owner(s))
+    if (!detail::owner(s) || s->stopping)
         return ASSET_BUSY;
     if (s->type_count == s->config.max_types)
         return ASSET_LIMIT;
@@ -490,7 +533,7 @@ AssetStatus asset_request_memory(AssetServer *s, AssetTypeId type, const char *k
 AssetStatus asset_retain(AssetServer *s, AssetHandle h) {
     if (!s)
         return ASSET_INVALID;
-    if (!detail::owner(s))
+    if (!detail::owner(s) || s->stopping)
         return ASSET_BUSY;
     const auto *slot = lookup(s, h);
     if (!slot)
@@ -533,7 +576,7 @@ AssetStatus asset_release(AssetServer *s, AssetHandle h) {
 AssetStatus asset_release_typed(AssetServer *s, AssetHandle h, AssetTypeId expected) {
     return release_reference(s,h,&expected);
 }
-static AssetStatus pin_live(Slot &slot) {
+static AssetStatus pin_live(AssetServer *s, Slot &slot) {
     if (slot.work!=none)
         return ASSET_BUSY;
     if (slot.state!=ASSET_READY || !slot.value)
@@ -541,22 +584,27 @@ static AssetStatus pin_live(Slot &slot) {
     if (slot.references==UINT32_MAX)
         return ASSET_LIMIT;
     ++slot.references;
-    ++slot.pins;
+    if (!slot.pins++)
+        ++s->pinned_slots;
     return ASSET_OK;
 }
 AssetStatus asset_pin_ready(AssetServer *s, AssetHandle h, AssetTypeId expected,const void **out) {
     if (!s || !out)
         return ASSET_INVALID;
-    if (!detail::owner(s))
+    if (!detail::owner(s) || s->stopping)
         return ASSET_BUSY;
     if (!lookup(s,h))
         return ASSET_STALE;
     auto &slot=s->slots[h.slot];
     if (expected.owner!=s->owner || expected.index!=slot.type)
         return ASSET_INVALID;
-    const auto status=pin_live(slot);
+    const auto status=pin_live(s,slot);
     if(status==ASSET_OK)*out=slot.value;
     return status;
+}
+static void drop_pin(AssetServer *s, Slot &slot) {
+    if (!--slot.pins)
+        --s->pinned_slots;
 }
 static AssetStatus unpin_one(AssetServer *s,AssetHandle h) {
     if (!lookup(s,h))
@@ -564,7 +612,7 @@ static AssetStatus unpin_one(AssetServer *s,AssetHandle h) {
     auto &slot=s->slots[h.slot];
     if (!slot.pins)
         return ASSET_INVALID;
-    --slot.pins;
+    drop_pin(s,slot);
     return release_live_reference(s,h,slot);
 }
 AssetStatus asset_unpin(AssetServer *s,AssetHandle h) {
@@ -579,6 +627,7 @@ AssetStatus asset_pin_ready_many(AssetServer *s,const AssetHandle *handles,uint3
     if(!s)return ASSET_INVALID;
     if(!detail::owner(s))return ASSET_BUSY;
     if(!count)return ASSET_OK;
+    if(s->stopping)return ASSET_BUSY;
     if(!handles||!tag||!out||size_t(count)>SIZE_MAX/sizeof(*handles)||
        size_t(count)>SIZE_MAX/sizeof(*out))return ASSET_INVALID;
     const uintptr_t input=reinterpret_cast<uintptr_t>(handles),output=reinterpret_cast<uintptr_t>(out);
@@ -594,13 +643,13 @@ AssetStatus asset_pin_ready_many(AssetServer *s,const AssetHandle *handles,uint3
         AssetStatus status=ASSET_STALE;
         if(lookup(s,h)){
             auto &slot=s->slots[h.slot];
-            status=s->types[slot.type-1].type_tag==tag?pin_live(slot):ASSET_INVALID;
+            status=s->types[slot.type-1].type_tag==tag?pin_live(s,slot):ASSET_INVALID;
         }
         if(status!=ASSET_OK){
             while(i){
                 auto &slot=s->slots[handles[--i].slot];
                 --slot.references;
-                --slot.pins;
+                drop_pin(s,slot);
             }
             return status;
         }
@@ -625,7 +674,7 @@ AssetStatus asset_reload_memory(AssetServer *s, AssetHandle h, const void *bytes
     return reload(s, h, true, bytes, size);
 }
 uint32_t asset_pump(AssetServer *s, uint32_t max_results) {
-    if (!detail::owner(s))
+    if (!detail::owner(s) || s->stopping)
         return 0;
     uint32_t count = 0;
     // No pending or completed work implies no queue lock on idle frames.

@@ -866,15 +866,18 @@ bool client_bind_regions(ClientAssets &a,const World &world){
 void client_assets_destroy(ClientAssets *a) {
     if (!a || (a->server && !assets::asset_server_can_mutate(a->server)))
         return;
+    // A canceled startup decoder may still borrow the pinned schema bundle.
+    // Join workers first; then release consumers and leases normally.
+    if(a->server&&assets::asset_server_quiesce(a->server)!=assets::ASSET_OK)return;
     console_assets_destroy(a->console,a->server);
-    if(a->schemas.bundle&&!assets::asset_stats(a->server).pending){
+    if(a->schemas.bundle){
         if(a->content.generation)assets::asset_release(a->server,a->content);
         session_schemas_release(a->schemas);
     }
-    assets::asset_server_destroy(a->server);
-    // If startup timed out while a Content decoder was pending, the server
-    // joined workers before releasing the pinned resident descriptors.
-    session_schemas_discard_after_server_destroy(a->schemas);
+    if(a->server&&assets::asset_server_destroy(a->server)==assets::ASSET_BUSY){
+        fprintf(stderr,"Client AssetServer shutdown: immutable leases still live\n");
+        return;
+    }
     free(a->ground_models);free(a->deposit_meshes);free(a->deposit_materials);free(a->scenery_meshes);free(a->scenery_materials);
     if(a->skins)for(uint32_t i=0;i<a->actor_count;++i){
         auto &skin=a->skins[i];
