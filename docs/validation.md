@@ -3414,3 +3414,36 @@ relocated SDK14/14, standalone actual native Jolt Debug ASan/UBSan11/11
 (12.57s), separate instrumented Jolt TSan2/2 (1.19s), five repeats each
 (5.21s). LSan disabled, no owner GPU or native Windows/macOS/WAN/.NET
 runtime claim, binary unchanged. River: 1411 ticks/9 draws/48556 triangles/payload904200B scratch1027776B; (960, 640) RGB SHA 564b119ef4e233ffea1458e32a418700033cf8a7fd8832c0b51f240351e00c3b; V306 0 / 614400 max 0.
+
+
+## V308 — AudioSystem authored transaction (2026-12-28)
+
+Actual two PCM loop sources: V307 failed control update with later NaN
+returned false but altered stereo PCM .0625/.0625→.25/.0625. Candidate
+same failure leaves PCM exact. Owner-thread read-only preflight all
+requested authored controls before callback lock/any mutation; same pure
+validators as mixer, immutable bus budget, intentional hard reject malformed
+even unavailable clip/new invalid bus; valid unavailable/voice limit still
+per-source rejected. Exact retained binding proof removes redundant ready
+asset lookup in same transaction; normal retire-before-admit order, asset
+reload/failure, one-shot/revision, despawn preserved. Nine real malformed
+requests preserve all playback fields, prior listener audible state, stats,
+exact PCM; valid recovery, capacity and asset rejection, same-update
+retirement/admission tested. No rollback claim on unexpected native device
+lock failure. Actual dummy SDL callback test.
+
+Real paired AudioSystem Release CPU2,4, 3 interleaved pairs per scene, 50
+updates with actual 8-frame PCM blocks, warmup10. 10k/10k playing p50/p95
+489.41/823.17→542.26/2199.38us (noisy tail); 10k/2500
+209.91/1096.1→212.67/783.82us; 100k/100k
+6192.32/10457.92→6434.29/8899.83us; 100k/25k
+2755.04/5384.3→3083.16/5091.02us. Exact same PCM hashes
+bcc5bae90fc18935,2179c609a6d969a5,3cf1d4c3eca79845,7f2d29d256a6ea4d
+respectively and binding bytes/no extra per-entity storage. p50 cost
+regression accepted for correctness; preflight occurs outside callback
+lock but no actual lock-hold/hardware latency improvement claim.
+
+Final Linux Release Werror CPU286/286 (60.30s), actual SDL/Mesa GL56/56
+(249.52s), relocated SDK14/14, focused audio ASan/UBSan4/4 (0.87s), dummy
+SDL callback. LSan disabled, no new TSan/owner GPU/native OS tests or
+binary release. River regression: 1411 ticks/9 draws/48556 triangles/payload904200B scratch1027776B; (960, 640) RGB SHA f2fa819a8273550f22545ba604777a796b57dad9d8ac3fd16858ff9a2a573db3; V307 3 / 614400 max 78.

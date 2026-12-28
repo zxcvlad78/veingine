@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V307 — Jolt без лишнего dispatch спящей физики (28.12.2026). Ранее записанные
+Текущий проверенный срез: V308 — атомарная валидация AudioSystem (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -25,12 +25,49 @@
   измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний full verified build V307: Linux Release Werror CPU allowlist
-  285/285 (52.51s), actual SDL/Mesa GL56/56 (251.31s), relocated SDK14/14;
-  standalone Jolt+native SDK ASan/UBSan11/11 (12.57s), actual separately
-  instrumented SDK TSan2/2 (1.19s) +5 repeats each (5.21s).
-  LSan disabled. Native Windows/macOS, owner GPU, .NET runtime and user
-  binary not revalidated.
+- Последний full verified build V308: Linux Release Werror CPU allowlist
+  286/286 (60.30s), actual SDL/Mesa GL56/56 (249.52s), relocated SDK14/14;
+  focused audio ASan/UBSan4/4 (0.87s), including SDL dummy playback.
+  LSan disabled; no new native TSan, native Windows/macOS, owner GPU,
+  .NET runtime or user binary revalidation.
+
+### 28 декабря — V308: атомарная валидация authored audio state
+
+- Actual V307 defect: two real ECS loop voices, first valid volume
+  .25→1, second invalid NaN, update returned false but actual stereo
+  PCM changed .0625/.0625→.25/.0625 (partial publication). V308
+  identical proof returns false and actual PCM .0625/.0625 unchanged.
+- Read-only ECS preflight of every requested control before locking
+  SDL callback stream and before any listener, binding, playback or
+  voice mutation; shared owning native gain/distance/listener validators,
+  immutable mixer bus capacity. Malformed requested data hard-rejects
+  entire tick even for unavailable clip or new voice with invalid bus
+  (intentional tighter invalid-input contract); valid unavailable asset
+  or exhausted capacity remains ordinary per-source rejection. Disabled
+  sources do not require valid audible controls. No extra per-source
+  storage. OS/device synchronization failures are not promised rollback.
+- Preserve retirement-before-admission, exact generation/voice/index
+  match proves retained live clip validated within same owner transaction,
+  skip duplicate AssetServer ready lookup only for that match; no cached
+  asset pointers between frames. Existing hot reload/failure/replay/
+  despawn tests pass. Nine malformed controls: gain/pan, changed listener,
+  invalid listener right axis/matrix, invalid spatial distance/bus for
+  both old/new source, invalid missing-asset request; exact playback IDs,
+  pending state, PCM and stats unchanged; valid recovery, capacity/asset
+  rejection and retirement order pass. Actual SDL dummy playback callback
+  (no hardware audio) verified.
+- Actual paired V307/V308 Release CPU2,4, three interleaved pairs per
+  workload, 50 real control updates and actual PCM mix each, warmup10,
+  identical PCM digests and core binding bytes in all four cases:
+  10k active p50/p95 489.41/823.17→542.26/2199.38us (+10.8%,
+  noisy tail); 10k/2500 active209.91/1096.1→212.67/783.82us;
+  100k active6192.32/10457.92→6434.29/8899.83us (+3.9% median);
+  100k/25k active2755.04/5384.3→3083.16/5091.02us (+11.9% median).
+  Correctness improvement, not a measured total CPU speedup; validation
+  moved outside callback lock but lock duration/hardware latency not measured.
+- Full Werror CPU286/286 (60.30s), actual SDL/Mesa GL56/56 (249.52s),
+  relocated SDK14/14, Audio ASan/UBSan4/4 (0.87s). LSan disabled,
+  no new TSan/hardware device/owner GPU/native OS tests. River: 1411 ticks/9 draws/48556 triangles/payload904200B scratch1027776B; (960, 640) RGB SHA f2fa819a8273550f22545ba604777a796b57dad9d8ac3fd16858ff9a2a573db3; V307 3 / 614400 max 78.
 
 ### 28 декабря — V307: Jolt idle без лишних helper tickets
 

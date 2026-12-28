@@ -15,6 +15,9 @@ AudioSystem *audio_system_create(ecs::EcsWorld *, audio::AudioMixer *, AudioComp
 void audio_system_destroy(AudioSystem *);
 AudioStats audio_system_stats(const AudioSystem *);
 // Optional listener entity (generation zero retains the mixer's current listener).
-// Update after hierarchy propagation. Retire voices if source/handle disappears.
+// Update after hierarchy propagation. Validate all requested authored controls
+// before changing playback or listener; malformed gains, buses, spatial
+// parameters or listener reject the complete tick. Unavailable valid assets or
+// voice capacity remain per-source rejection. Retire disappeared sources.
 bool audio_system_update(AudioSystem *, ecs::EcsEntity listener);
 } // namespace veingine::audio

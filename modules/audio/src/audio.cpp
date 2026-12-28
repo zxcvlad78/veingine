@@ -6,6 +6,7 @@
 #include "veingine/audio/spatial.hpp"
 #include "veingine/audio/voice.hpp"
 #include "voice_slots.hpp"
+#include "control_validation.hpp"
 
 #include <SDL3/SDL.h>
 #include <limits.h>
@@ -235,15 +236,7 @@ bool audio_unload(AudioMixer *m, AudioClipId id) {
     return true;
 }
 
-static bool valid_level(float gain) { return isfinite(gain) && gain >= 0.0f && gain <= 1.0f; }
-static bool valid_gain(float volume, float pan) {
-    return valid_level(volume) && isfinite(pan) && fabsf(pan) <= 1.0f;
-}
-static bool finite_vec(const AudioVec3 &v) { return isfinite(v.x) && isfinite(v.y) && isfinite(v.z); }
-static bool valid_source(const AudioSpatial &s) {
-    return finite_vec(s.position) && isfinite(s.reference_distance) && isfinite(s.max_distance) &&
-           s.reference_distance > 0.0f && s.max_distance > s.reference_distance;
-}
+uint32_t detail::bus_capacity(const AudioMixer *m){return m?m->config.max_buses:0;}
 static void update_gain(AudioMixer *m, AudioVoice *v) {
     float volume = v->volume;
     float pan = v->pan;
@@ -275,8 +268,8 @@ static void update_gain(AudioMixer *m, AudioVoice *v) {
 }
 static AudioVoiceId play_voice(AudioMixer *m, AudioClipId id, const AudioPlay &play, uint32_t bus,
                                const AudioSpatial *source) {
-    if (!m || bus >= m->config.max_buses || !valid_gain(play.volume, play.pan) ||
-        (source && !valid_source(*source)) || !lock(m))
+    if (!m || bus >= m->config.max_buses || !detail::valid_gain(play.volume, play.pan) ||
+        (source && !detail::valid_source(*source)) || !lock(m))
         return {};
     const AudioClip *c = find_clip(m, id);
     if (!c) {
@@ -314,21 +307,21 @@ AudioVoiceId audio_play_spatial(AudioMixer *m, AudioClipId id, const AudioPlay &
     return play_voice(m, id, play, bus, &source);
 }
 bool audio_set_master_gain(AudioMixer *m, float gain) {
-    if (!m || !valid_level(gain) || !lock(m))
+    if (!m || !detail::valid_level(gain) || !lock(m))
         return false;
     m->master_gain = gain;
     unlock(m);
     return true;
 }
 bool audio_set_bus_gain(AudioMixer *m, uint32_t bus, float gain) {
-    if (!m || bus >= m->config.max_buses || !valid_level(gain) || !lock(m))
+    if (!m || bus >= m->config.max_buses || !detail::valid_level(gain) || !lock(m))
         return false;
     m->buses[bus].gain = gain;
     unlock(m);
     return true;
 }
 bool audio_set_bus_peak_budget(AudioMixer *m,uint32_t bus,float budget,float release_seconds){
-    if(!m||bus>=m->config.max_buses||!valid_level(budget)||!isfinite(release_seconds)||
+    if(!m||bus>=m->config.max_buses||!detail::valid_level(budget)||!isfinite(release_seconds)||
        !(release_seconds>0)||!lock(m))return false;
     auto &b=m->buses[bus];b.budget=budget;b.release_seconds=release_seconds;
     if(!budget)b.scale=1;
@@ -355,7 +348,7 @@ bool audio_set_voice_bus(AudioMixer *m, AudioVoiceId id, uint32_t bus) {
     return v != nullptr;
 }
 bool audio_set_listener(AudioMixer *m, const AudioListener &listener) {
-    if (!m || !finite_vec(listener.position) || !finite_vec(listener.right))
+    if (!m || !detail::valid_listener(listener))
         return false;
     const AudioVec3 &right = listener.right;
     const double x = right.x, y = right.y, z = right.z;
@@ -373,7 +366,7 @@ bool audio_set_listener(AudioMixer *m, const AudioListener &listener) {
     return true;
 }
 bool audio_set_voice_spatial(AudioMixer *m, AudioVoiceId id, const AudioSpatial &source) {
-    if (!m || !valid_source(source) || !lock(m))
+    if (!m || !detail::valid_source(source) || !lock(m))
         return false;
     AudioVoice *v = find_voice(m, id);
     if (v) {
@@ -386,7 +379,7 @@ bool audio_set_voice_spatial(AudioMixer *m, AudioVoiceId id, const AudioSpatial 
 }
 bool audio_update_voice(AudioMixer *m, AudioVoiceId id, float volume, float pan, uint32_t bus,
                         const AudioSpatial *source) {
-    if (!m || !valid_gain(volume, pan) || bus >= m->config.max_buses || (source && !valid_source(*source)) ||
+    if (!m || !detail::valid_gain(volume, pan) || bus >= m->config.max_buses || (source && !detail::valid_source(*source)) ||
         !lock(m))
         return false;
     auto *v = find_voice(m, id);
@@ -433,7 +426,7 @@ bool audio_stop(AudioMixer *m, AudioVoiceId id) {
     return v != nullptr;
 }
 bool audio_set_voice(AudioMixer *m, AudioVoiceId id, float volume, float pan) {
-    if (!m || !valid_gain(volume, pan) || !lock(m))
+    if (!m || !detail::valid_gain(volume, pan) || !lock(m))
         return false;
     AudioVoice *v = find_voice(m, id);
     if (v) {

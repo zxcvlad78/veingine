@@ -286,6 +286,10 @@
 - [x] Audio: compact active/reusable slot masks and smallest-free-word hint,
   exact ordered callbacks, free/retired lifecycle and no callback allocation.
   Measured dense startup plus sparse 100k capacity; matching PCM/stat digests.
+- [x] AudioSystem: transactional authored preflight before callback lock,
+  exact failed-tick PCM/playback/listener preservation, shared validation,
+  retained binding proof removes repeated ready asset lookup, actual
+  10k/100k active/mixed PCM parity and explicit CPU tradeoffs.
 - [ ] Audio: real hardware/device queue latency, further efficient source
   selection and optional audio features only with actual reference tests.
 - [x] 2D extraction: exact finite planar projection, no unused Z work; measured

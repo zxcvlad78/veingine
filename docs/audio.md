@@ -135,3 +135,33 @@ A reproduced regression exposed a hidden memory-budget violation: a sparse 1 MiB
 ### Asset boundary
 
 Native PCM wire encode/decode (`assets::pcm_asset_size`, `assets::pcm_asset_encode`, `assets::pcm_decode_native`) and strict WAV CPU decode (`assets::pcm_decode_wav`, `assets::pcm_read_wav_file`) are declared in `veingine/assets/pcm.hpp`, headless and independent of SDL. `audio::pcm_asset_loader` and `audio::wav_asset_loader` use those decoders, then publish mixer-owned `AudioClipId` on the owner thread. The mixer is responsible for playback, device and resident PCM budget.
+
+## ECS authored update transaction
+
+`audio_system_update` checks the optional listener and every requested
+source's gain/pan, bus, spatial transform and distance before touching mixer
+or system-owned playback state. Malformed requested controls reject the
+entire tick, even if the asset is not ready or a new voice's bus is invalid;
+valid unavailable handles and voice capacity exhaustion are still ordinary
+per-source rejections. An inactive source does not need valid audible controls.
+Validation runs before acquiring the callback lock on the owning control thread
+(no concurrent ECS mutation permitted). Backend synchronization failures
+are not promised full rollback. Control-thread retirement before admission
+is preserved. A generation-qualified live binding validated during retirement
+can reuse its clip proof within the same locked update; no retained borrowed
+asset pointers or extra per-source allocations.
+
+V307 real defect: failed update with requested first-source volume changed
+and second-source NaN played partial values (.0625/.0625→.25/.0625).
+V308 same failed update produces identical prior PCM .0625/.0625. Nine
+malformed controls preserve playback, stats and listener; normal reload,
+one-shot/revision, capacity, asset and retirement semantics pass.
+
+Paired real AudioSystem 50 updates/mix buffers (10 warmup), 3 interleaved
+pairs each Linux Cloud CPU2,4, identical PCM hashes and binding bytes:
+10k active median update489.41→542.26us (+10.8%), 10k/2500 active
+209.91→212.67us, 100k active6192.32→6434.29us (+3.9%), 100k/25k
+2755.04→3083.16us (+11.9%), noisy p95. This is a correctness change,
+not an overall throughput win. Callback lock time and actual device
+latency are not measured by this offline benchmark; the dummy SDL playback
+test verifies callback lifecycle, not real speakers.
