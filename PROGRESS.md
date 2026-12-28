@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V290 — shared deterministic integer finalizer (28.12.2026). Ранее записанные
+Текущий проверенный срез: V291 — separated authored schema file ownership (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -25,12 +25,46 @@
   измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний full verified build V290: Linux Release Werror **cold** root
-  CPU allowlist272/272, actual SDL/Mesa GL44/44, relocated SDK recheck13/13;
-  standalone scene and dependent modules Debug ASan/UBSan37/37
+- Последний full verified build V291: Linux Release Werror CPU allowlist
+  272/272, actual SDL/Mesa GL44/44, nested relocated SDK13/13;
+  standalone Schema and dependent modules Debug ASan/UBSan36/36
   (LSan disabled). Official Bullet/Jolt/Box2D3 optional backends included.
   Owner GPU, native Windows/macOS, .NET runtime and user binary not
   revalidated here.
+
+### 28 декабря — V291: authored schema file responsibility separated
+
+- Audit: schema.cpp combined native descriptor/property/wire operations
+  with cold authored file/AssetServer ownership, TSV parser, file IO,
+  and schema file budget/lifetime. Split 936-line implementation into
+  schema.cpp 505, schema_file.cpp 382 and private schema_detail.hpp 83
+  lines. File-specific align/lifetime/limits/comparison stay with parser.
+  Native/wire/file use the same private exact width/key/decimal primitives,
+  not duplicate descriptor validation. Inline helpers have internal
+  linkage, no public header or native/wire API changes.
+- Before/after native Release object check: exact set26 strong public
+  function symbols from the pre-split V290 source to the new pair;
+  no externally linked private schema helpers. Explicit own CMake source,
+  installed SDK public headers unchanged. Compile/link verification does
+  not claim arbitrary binary compatibility beyond the unchanged tested API.
+- Actual independent direct-path, bounded heap decode, rooted AssetServer,
+  memory AssetServer and mounted vngpck after original source deletion:
+  descriptor key/label/type/order/offset/size/alignment/storage/version,
+  signature and 40 canonical default bytes all exact. AssetServer payload
+  zero after release, common parser/default validator still authoritative.
+  Existing required-edge v2/pinned bundle/parallel world registration,
+  malformed input, lifetime, wire and game save regressions pass.
+- Final Werror incremental201 steps, root CPU allowlist272/272
+  (45.18s), real SDL/Mesa GL44/44 (163.26s), nested SDK13/13,
+  procedural_style/module_boundaries PASS. Additional focused authored
+  parser/registry/save9/9 (1.07s); standalone Schema
+  + dependencies ASan/UBSan36/36 (6.79s), LSan disabled.
+  Actual river 1411 ticks/9 draws/48556 triangles, scratch1027776B/
+  asset payload904144B; 0/614400 differing RGB pixels, maximum per-channel difference 0 vs V290. No owner GPU
+  or native Windows/macOS test, no speedup or release claim.
+- Remaining native filesystem portability now has a more explicit file
+  boundary. Other core/game goals and full final review remain open;
+  stable user binaries untouched.
 
 ### 28 декабря — V290: shared deterministic integer finalizer and catalog order
 

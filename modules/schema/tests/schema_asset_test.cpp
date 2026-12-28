@@ -1,9 +1,12 @@
 #include "veingine/schema/asset.hpp"
 #include "veingine/assets/server.hpp"
+#include "veingine/assets/pack.hpp"
 #include <stdio.h>
 #include <pthread.h>
 #include <string.h>
 #include <time.h>
+#include <stdlib.h>
+#include <unistd.h>
 namespace assets = veingine::assets;
 using namespace veingine::schema;
 #define CHECK(v) do{if(!(v)){fprintf(stderr,"%d: %s\n",__LINE__,#v);return 1;}}while(0)
@@ -22,6 +25,75 @@ bool wait(assets::AssetServer *server,assets::AssetHandle h,assets::AssetInfo *o
     }
     return false;
 }
+// The same authored source can enter through a caller-chosen file, a
+// bounded heap decode, the ordinary rooted AssetServer or a mounted pack.
+// Compare actual native descriptors and canonical default bytes, not just
+// the presence of a successful load or a matching component name.
+bool exact_file(const SchemaFile *file,const Schema &reference){
+    uint32_t count{},requirements{};
+    const auto *s=schema_file_data(file,&count);
+    schema_file_requirements(file,&requirements);
+    if(!s||count!=1||requirements||!schema_valid(*s)||!schema_default_valid(*s)||
+       strcmp(s->key,reference.key)||strcmp(s->label,reference.label)||
+       s->storage.size!=reference.storage.size||s->storage.alignment!=reference.storage.alignment||
+       s->storage.storage!=reference.storage.storage||
+       s->property_count!=reference.property_count||s->version!=reference.version||
+       s->required!=reference.required||schema_wire_signature(*s)!=schema_wire_signature(reference))return false;
+    for(uint32_t i=0;i<s->property_count;++i){
+        const auto &a=s->properties[i],&b=reference.properties[i];
+        if(a.offset!=b.offset||a.type!=b.type||a.text_capacity!=b.text_capacity||
+           strcmp(a.key,b.key)||strcmp(a.label,b.label)||bool(a.asset_kind)!=bool(b.asset_kind)||
+           (a.asset_kind&&strcmp(a.asset_kind,b.asset_kind)))return false;
+    }
+    uint8_t bytes[40]{},expected[40]{};
+    memset(expected,0xff,8);memcpy(expected+8,"Example",7);
+    size_t wire{};
+    return schema_wire_size(*s,&wire)&&wire==sizeof(bytes)&&
+           schema_wire_encode(*s,s->initial,bytes,sizeof(bytes))&&!memcmp(bytes,expected,sizeof(bytes));
+}
+int file_equivalence(){
+    const SchemaFileLimits limits{1024,64,1,2};
+    char error[128]{},root[]="/tmp/veingine-schema-parity-XXXXXX";
+    CHECK(mkdtemp(root));
+    char path[128]{},archive[128]{};
+    CHECK(snprintf(path,sizeof(path),"%s/stage.schema",root)>0&&
+          snprintf(archive,sizeof(archive),"%s/stages.vngpck",root)>0);
+    FILE *f=fopen(path,"wb");
+    CHECK(f&&fwrite(source,1,sizeof(source)-1,f)==sizeof(source)-1&&fclose(f)==0);
+    const char *keys[]{"stage.schema"};
+    const assets::PackLimits pack_limits{4,4096,128,4096,32768};
+    CHECK(assets::asset_pack_write(root,archive,keys,1,pack_limits).status==assets::ASSET_OK);
+    auto *heap=schema_file_decode(source,sizeof(source)-1,limits,error,sizeof(error));
+    auto *direct=schema_file_load(path,error,sizeof(error));
+    uint32_t count{};
+    const auto *reference=schema_file_data(heap,&count);
+    CHECK(reference&&count==1&&exact_file(heap,*reference)&&exact_file(direct,*reference));
+    assets::AssetConfig config{root,2,1,2,1,128,4096,65536,1024};
+    auto *server=assets::asset_server_create(config);
+    assets::AssetTypeId type{};assets::AssetHandle disk{},memory{};assets::AssetInfo info{};
+    CHECK(server&&assets::asset_register(server,schema_file_asset_loader(&limits),&type)==assets::ASSET_OK&&
+          assets::asset_request(server,type,"stage.schema",0,&disk)==assets::ASSET_OK&&
+          assets::asset_request_memory(server,type,"memory.schema",0,source,sizeof(source)-1,&memory)==assets::ASSET_OK);
+    CHECK(wait(server,disk,&info)&&info.state==assets::ASSET_READY&&wait(server,memory,&info)&&info.state==assets::ASSET_READY);
+    CHECK(exact_file(static_cast<const SchemaFile *>(assets::asset_get(server,disk,type)),*reference)&&
+          exact_file(static_cast<const SchemaFile *>(assets::asset_get(server,memory,type)),*reference));
+    CHECK(assets::asset_release(server,disk)==assets::ASSET_OK&&assets::asset_release(server,memory)==assets::ASSET_OK&&
+          assets::asset_stats(server).payload_bytes==0&&assets::asset_server_destroy(server)==assets::ASSET_OK);
+    CHECK(unlink(path)==0); // packaged source must not depend on original file
+    config.root=nullptr;
+    auto *packed=assets::asset_server_create_packed(config,archive,pack_limits);
+    assets::AssetTypeId packed_type{};assets::AssetHandle handle{};
+    CHECK(packed&&assets::asset_register(packed,schema_file_asset_loader(&limits),&packed_type)==assets::ASSET_OK&&
+          assets::asset_request(packed,packed_type,"stage.schema",0,&handle)==assets::ASSET_OK&&
+          wait(packed,handle,&info)&&info.state==assets::ASSET_READY&&
+          exact_file(static_cast<const SchemaFile *>(assets::asset_get(packed,handle,packed_type)),*reference));
+    CHECK(assets::asset_release(packed,handle)==assets::ASSET_OK&&assets::asset_stats(packed).payload_bytes==0&&
+          assets::asset_server_destroy(packed)==assets::ASSET_OK);
+    schema_file_destroy(direct);schema_file_destroy(heap);
+    CHECK(unlink(archive)==0&&rmdir(root)==0);
+    puts("SchemaFile: direct/heap/rooted/memory/packed descriptor and all 40 canonical default bytes exact");
+    return 0;
+}
 struct CrossThread {assets::AssetServer *server;assets::AssetHandle handle;assets::AssetTypeId type;assets::AssetStatus pin,unpin,reload;};
 void *cross_thread(void *opaque){
     auto &arg=*static_cast<CrossThread *>(opaque);const void *payload=nullptr;
@@ -32,6 +104,7 @@ void *cross_thread(void *opaque){
 }
 }
 int main(){
+    CHECK(file_equivalence()==0);
     const SchemaFileLimits limits{1024,64,1,2};
     CHECK(schema_file_limits_valid(limits));
     char error[128]{},input[sizeof(source)];memcpy(input,source,sizeof(source));

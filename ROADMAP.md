@@ -118,6 +118,10 @@
 - [ ] Закрывать подтверждённые замечания [архитектурного аудита](docs/architecture-audit-2026-12-23.md)
   и отдельного локального Astra review; сверять статус с текущим кодом, не
   объявлять все дефекты закрытыми по одному CTest.
+- [x] Separate authored SchemaFile parser/ownership from native property
+  and portable codec implementation; private shared descriptor primitives,
+  exact existing public symbols, direct/heap/rooted/memory/packed bytes,
+  standalone ASan/UBSan and relocated SDK.
 - [x] Shared deterministic integer finalizer across nine existing
   callsites, explicit standalone ECS/scene dependencies, exact fixed and
   million-value native/SDK oracle, unchanged seed/identity semantics;

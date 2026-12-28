@@ -103,3 +103,18 @@ SDK recheck13/13, standalone scene+dependencies ASan/UBSan37/37
 No blanket replacement of unrelated sorts, crypto/authorization or
 global performance assertion. Remaining source monoliths and core
 capabilities still require targeted verification.
+
+
+## V291 schema file responsibility P2 recheck (28 December 2026)
+
+The 936-line schema implementation mixed native validation/property/wire
+operations with authored TSV parsing, native file IO and AssetServer
+SchemaFile ownership. Cold responsibility now resides in schema_file.cpp;
+native/codec path in schema.cpp, a small private internal-linkage header
+shares only scalar/lexical rules. No alternate descriptor authority,
+codec or new installed header. Native strong public symbol set unchanged
+(26); actual direct/heap/rooted/memory/pack descriptor and canonical bytes
+agree, plus required-edge, pinned graph, save and SDK regressions.
+Root CPU272/272, real GL44/44, SDK13/13, standalone ASan/UBSan
+36/36 (LSan disabled). This prepares a clearer native filesystem
+portability boundary; it is not a port or full-project closure.

@@ -15,7 +15,7 @@ endif()
 if(NOT TARGET veingine::memory)
     add_subdirectory("../memory" "${CMAKE_CURRENT_BINARY_DIR}/dependencies/memory")
 endif()
-add_library(veingine_schema STATIC src/schema.cpp src/asset_reference.cpp src/registry.cpp src/bundle.cpp)
+add_library(veingine_schema STATIC src/schema.cpp src/schema_file.cpp src/asset_reference.cpp src/registry.cpp src/bundle.cpp)
 target_compile_features(veingine_schema PUBLIC cxx_std_20)
 set_target_properties(veingine_schema PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(veingine_schema PUBLIC

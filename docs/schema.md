@@ -20,6 +20,21 @@ end
 - Untrusted file input is limited to 1 MiB and aggregate calculated default storage to 16 MiB. Layout arithmetic is checked; duplicate keys, overlapping native fields, malformed UTF-8 and non-regular files (including FIFOs) are rejected. Entire file must validate before publication.
 - The example in `editor/assets/project.schema` is authored project data. Types, keys and defaults can be changed without recompiling the engine/editor.
 
+### Authored source ownership boundary
+
+The SchemaFile representation and cold TSV/file/AssetServer loader live in
+`schema_file.cpp`. Native descriptor checks, scalar property operations
+and portable codec live in `schema.cpp`. Only exact scalar width, key and
+decimal lexical primitives are shared through a small private internal-linkage
+header. File storage/alignment and source limits remain the parser's
+responsibility; the parser calls the existing common Schema/property
+validation rather than maintaining another semantic implementation.
+This does not change public headers, schema format, required-edge policy
+or AssetServer lease ownership. Actual direct-path and heap decode,
+rooted/memory and packaged AssetServer routes produce matching native
+descriptors, signature and 40 canonical default bytes in the reference
+fixture; the packed source was read after deleting its original file.
+
 ### Native validator failure contract
 
 Native `Schema::validate` callbacks are trusted, pure invariants. A C++

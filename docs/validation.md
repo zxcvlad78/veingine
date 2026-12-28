@@ -2905,3 +2905,20 @@ module and dependencies Debug ASan/UBSan37/37 (6.61s), LSan
 disabled. Existing seeded map, weather, recruitment, anatomy and world
 save tests, actual Veinbash river frame 0/614400 differing pixels.
 No new native Windows/macOS, WAN, .NET runtime or owner GPU verification.
+
+
+## V291 authored schema file ownership split (28 December 2026)
+
+`veingine_schema_asset_test` compares actual native descriptors and all
+40 canonical default wire bytes from direct chosen-path, heap decode,
+rooted disk, memory and mounted vngpck (source file removed). Existing
+bundle graph/pinning, schema validator, ECSDB and game-save fixtures
+continue to execute. The optimized pre/post object public strong-symbol
+sets match exactly (26); internal shared helper linkage remains private.
+No runtime throughput comparison claimed. Root CPU allowlist272/272
+(45.18s), actual SDL/Mesa GL44/44 (163.26s), SDK13/13;
+additional focused schema/save9/9 (1.07s), standalone
+Schema/dependencies Debug ASan/UBSan36/36 (6.79s), LSan disabled.
+Real Veinbash river reference 0/614400 differing RGB pixels, maximum per-channel difference 0 vs V290.
+Native Windows/macOS, owner GPU, .NET runtime or whole-game release
+readiness are not established by this refactor.
