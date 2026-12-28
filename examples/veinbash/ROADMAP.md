@@ -29,6 +29,13 @@ Veingine ([план движка](../../ROADMAP.md)); игра остаётся 
   V235 removes duplicate live-motion predicates in native simulation:
   standalone100k homogeneous2.964→2.439ms, mixed1.834→1.610ms;
   dense full p95 164→139ms, p50 49.5→52.3ms (regression), exact state.
+  V281 skips actual empty sparse exclusion predicates and collects live
+  actors without per-row Corpse lookup. V282 cached exact membership in
+  existing command scratch and skips already sorted handles, actual
+  100k mixed selection sorted/reversed group issue84.989/78.798→62.101/
+  64.563ms; actual MatchRuntime simple123.321→117.193, dense205.806→
+  181.475ms. Exact memory, destinations, movement/fog/stock. Dense active
+  p95 133.975→123.081ms but first active tick135.587→157.022ms.
   Remaining scheduling/collision tail latency and production scale open.
 - [ ] Data-driven расы (люди и нечеловеческие существа), навыки/магия,
   командиры, мораль, фракции, множество типов урона/сопротивлений; никаких

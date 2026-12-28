@@ -2365,3 +2365,69 @@ no stable 20Hz dense simulation, general FPS, production 100k content or
 hardware cache-miss claim. Reproduction from a root build with Veinbash
 example: `taskset -c 0,1 ./examples/veinbash/veinbash_match_runtime_test
 /path/to/veinbash/assets --scale 100000 2` (or `--dense-scale`).
+
+
+## V282 — formation membership and canonical order
+
+Real group commands use exact generational membership in the existing
+claims scan, then spatial slot visits reuse the same row-indexed byte
+scratch only during that immutable snapshot. The single-actor access path
+uses its former membership lookup; subsequent movement plans initialize
+the byte array before consuming it. A known already canonical selection
+does not need sorting; a first inversion uses the original full sort.
+Duplicate, foreign and stale selections still reject unchanged.
+
+In the native movement fixture, 100,000 actors, 80,000 selected, 20,000
+unselected with a separate outsider pending reservation, both sorted and
+reversed addressed handles. Seven serial alternating paired processes per
+comparison pinned to CPUs 0,1. Median command times (ms):
+
+| Comparison | Sorted baseline → candidate | Reversed baseline → candidate |
+|---|---:|---:|
+| Membership only | 67.786 → 64.842 | 70.819 → 62.219 |
+| Sort check (initial trial) | 67.809 → 61.411 | 61.782 → 63.994 |
+| Sort check (early inversion fallback) | 70.198 → 62.455 | 69.975 → 63.209 |
+| Original → retained combination | 84.989 → 62.101 | 78.798 → 64.563 |
+
+The initial sort-check trial was replaced by the early-inversion fallback.
+The timings are noisy; reverse input still uses the original sort and no
+intrinsic reverse-sort speedup is claimed. Every result retained ordered
+destination digest 46f423ff8debb736, identical exact order per entity,
+unique slots excluding live unselected occupants and pending claims,
+ECS 25,207,072 B, scratch 14,600,472 B, routes 8,913,088 B and spatial
+3,697,236 B. Small fixture also includes friendly unselected blockers,
+foreign/duplicate/stale handles, repeated group orders and eight compared
+actual movement ticks; the original single access/narrow-gap tests pass.
+
+Actual expanded MatchRuntime with 100,000 live actors and two actual
+participants, 7 alternate pairs per mode, 20 idle/20 fog/20 active ticks:
+median of per-process metrics in ms.
+
+| Phase | Simple baseline → candidate (p50/p95) | Dense baseline → candidate (p50/p95) |
+|---|---:|---:|
+| Idle | 3.243/3.524 → 3.247/3.644 | 4.077/4.568 → 4.000/4.501 |
+| Stable fog | 1.941/2.345 → 1.986/2.189 | 2.535/2.881 → 2.490/2.801 |
+| Active | 29.195/42.800 → 29.554/41.898 | 42.653/133.975 → 43.069/123.081 |
+| Group issue | 123.321 → 117.193 | 205.806 → 181.475 |
+| First active | 61.908 → 75.004 | 135.587 → 157.022 |
+
+All 28 actual processes exactly preserve simple moved 1,986,024; dense
+1,905,792; combat/gather 20 ticks; target HP81, stock0+3+0=3. Simple fog
+f3a44f497f6312e8 movement8445c45a9c9a042c, dense fog b87acbab1d0aadb6
+movement8bcbb2879a4797a7. All tracked native memory bytes unchanged.
+First active tick regressions and full dense tail remain; this is a
+command-side improvement, not evidence of full-game FPS or fixed20Hz.
+
+Reproduce in a Linux root Release build with the Veinbash example:
+```sh
+taskset -c 0,1 ./examples/veinbash/veinbash_movement_test --formation-selection-bench 100000
+taskset -c 0,1 ./examples/veinbash/veinbash_match_runtime_test /path/to/veinbash/assets --scale 100000 2
+taskset -c 0,1 ./examples/veinbash/veinbash_match_runtime_test /path/to/veinbash/assets --dense-scale 100000 2
+```
+
+Actual Linux Werror CPU 264/264, actual SDL/Mesa GL 23/23, SDK inner
+12/12; ASan/UBSan standalone game regressions 2/2 and all three actual
+100k fixtures. LeakSanitizer disabled, therefore no leak-free assertion.
+Captured real river frame 3 differing RGB pixels in 614,400, exact
+1411 ticks/9 draws/48,556 triangles/904,144 B payload; no graphics changes
+or owner-PC GPU performance/native platform claims.

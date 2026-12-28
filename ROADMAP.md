@@ -360,7 +360,10 @@ or special-case logic in the engine. Full game-scale 100k simulation,
 production gameplay, visual acceptance and robust public multiplayer are
 still open; core microbenchmarks alone cannot close them. V228 verifies a
 100k-entity actual CPU MatchRuntime fixture with group orders, fog and
-resource/combat updates; dense weighted active ticks still miss 20Hz.
+resource/combat updates. V282 exact group assignment improves median
+dense command issue 205.806→181.475ms without new retained memory;
+dense weighted active tail still misses 20Hz and first tick regresses.
+See the game roadmap, not a closed core-scale claim.
 
 ## Definition of done
 

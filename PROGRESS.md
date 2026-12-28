@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V281 — empty sparse ECS exclusions and actor collection (28.12.2026). Ранее записанные
+Текущий проверенный срез: V282 — deterministic formation membership and ordering (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -31,6 +31,47 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 28 декабря — V282: групповые приказы Veinbash без повторной проверки выбранных строк
+
+- В реальном actors_move_formation бинарный поиск полного generational
+  handle выполнялся для каждой live row в claims loop и повторно при
+  spatial overlap slot candidate. Теперь уже найденная принадлежность
+  записывается в существующий accepted byte scratch на время команды,
+  grid keys указывают тот же immutable snapshot row. Single-access
+  path без этого cache, stale access check intact; plan_moves заново
+  заполняет каждую строку. No extra retained allocation or authority.
+- Copied selection canonical order preserved; skip qsort only if exact
+  less_entity says already nondecreasing. First inversion falls back
+  immediately to original full sort, duplicate and ownership checks
+  unchanged. Exact priority/distance/lateral and slot ordering retained.
+- Actual 100k native actors, 80k selected on occupied map, 20k outsiders,
+  one separate pending reservation; 7 paired pinned process pairs.
+  Membership-only sorted/reversed p50 67.786/70.819→64.842/62.219ms;
+  independent sort admission with early break 70.198/69.975→62.455/63.209
+  (no claim reverse sort itself became faster). Direct final pair
+  84.989/78.798→62.101/64.563ms (−26.9%/−18.1%). Timing noisy;
+  all exact digest46f423ff8debb736, ECS25,207,072B, command scratch
+  14,600,472B, routes8,913,088B, spatial3,697,236B. Small 127 native
+  mixed owner/unselected friend/enemy, pending claim, duplicate/stale/
+  foreign handles; repeated group, 8 exact compared ticks; existing
+  single access and actual narrow gap regression retained.
+- Actual expanded 100k MatchRuntime two participants, 7 interleaved pairs
+  per map, group issue simple123.321→117.193ms (−5.0%), dense205.806→181.475
+  (−11.8%). Active p50/p95 simple29.195/42.800→29.554/41.898, dense
+  42.653/133.975→43.069/123.081; first active ticks61.908→75.004 and
+  135.587→157.022ms (regression). All 28 state and tracked bytes exact,
+  no overall FPS or stable20Hz claim; this improves command issue only.
+- Root Werror incremental79 steps, CPU264/264 (44.81s), actual
+  SDL/Mesa GL23/23 (145.55s), SDK inner12/12. Standalone Veinbash
+  checked ASan/UBSan movement+MatchRuntime2/2 (1.16s), both actual100k
+  maps and mixed100k exact, LSan disabled (no leak-free claim).
+  Actual river smoke1411 ticks/9 draws/48556 triangles, payload904144B,
+  scratch1027736B, 960×640 image3/614400 differing RGB pixels;
+  visually inspected, no intentional graphics or UI change, no owner GPU.
+- [Detailed paired measurements and reproduction](docs/validation.md#v282--formation-membership-and-canonical-order).
+  Next: retained UI popup layout ownership/anchoring and actual demo
+  interaction; editor remains deferred, owner stable binaries unchanged.
 
 ### 28 декабря — V281: ECS — исключения пустых sparse-пулов и сбор акторов
 

@@ -357,6 +357,100 @@ static void formation_through_gap(){
           "group does not move unselected/enemy blockers");
     v::actors_destroy(actors);v::world_destroy(&w);v::content_destroy(&content);
 }
+// Mixed selection on occupied ground includes selected actors, stationary
+// outsiders and a separate pending reservation. Compare actual orders and
+// positions, not just the number of accepted cells.
+static bool same_order(const v::MoveOrder &a,const v::MoveOrder &b){
+    return a.route==b.route&&a.waypoint==b.waypoint&&a.state==b.state&&
+        a.detour_goal==b.detour_goal&&a.destination==b.destination&&
+        a.detour_steps==b.detour_steps&&a.authorized_owner==b.authorized_owner&&a.direct_checked==b.direct_checked;
+}
+static void formation_selection(uint32_t count){
+    const uint32_t cols=count<=127?32:512,rows=cols,cells=cols*rows;
+    check(count>=10&&count<cells-cols-1,"mixed formation fixture capacity");
+    v::Content content{};scenario(&content,cols,rows,2,false);
+    v::World worlds[2]{};v::Actors *runtime[2]{};e::EcsEntity *ids[2]{},owners[2]{};
+    auto *spawn=static_cast<v::ActorSpawn *>(malloc(size_t(count)*sizeof(v::ActorSpawn)));
+    auto *selection=static_cast<e::EcsEntity *>(malloc(size_t(count)*sizeof(e::EcsEntity)));
+    auto *slots=static_cast<uint8_t *>(calloc(cells,1));
+    check(spawn&&selection&&slots,"mixed formation storage");
+    uint64_t ns[2]{},digest=14695981039346656037ull;
+    const uint32_t claimed=count+cols+1;
+    for(unsigned side=0;side<2;++side){
+        auto &w=worlds[side];
+        check(v::world_create(&w,&content,{{count+2,32,32},16*1024*1024,size_t(16)*1024*1024}),"mixed formation world");
+        runtime[side]=v::actors_create(&w,{count,3,16*1024*1024,64});
+        ids[side]=static_cast<e::EcsEntity *>(malloc(size_t(count)*sizeof(e::EcsEntity)));
+        e::EcsEntity enemy{};
+        check(runtime[side]&&ids[side]&&v::world_add_player(&w,0,owners+side)==e::ECS_OK&&
+              v::world_add_player(&w,0,&enemy)==e::ECS_OK,"mixed formation actors and owners");
+        for(uint32_t i=0;i<count;++i){
+            float x{},z{};check(v::map_cell_center(w.map,i,&x,&z),"mixed formation spawn cell");
+            // Include friendly but unselected blockers in the small regression;
+            // the large benchmark preserves its original 80/20 owner split.
+            const bool friendly=i%5||(count<=127&&i%10==5);
+            spawn[i]={friendly?owners[side]:enemy,0,x,z};
+        }
+        check(v::actors_spawn(runtime[side],spawn,count,ids[side])==v::ACTORS_OK,"mixed formation bulk spawn");
+        float x{},z{};check(v::map_cell_center(w.map,claimed,&x,&z)&&
+            v::actors_move(runtime[side],enemy,ids[side],1,x,z)==v::ACTORS_OK,"outsider pending reservation");
+        const auto outsider=order(w,ids[side][0]);
+        uint32_t members=0;
+        for(uint32_t i=0;i<count;++i)if(i%5)selection[members++]=ids[side][i];
+        if(side)for(uint32_t i=0;i<members/2;++i){
+            const auto temp=selection[i];selection[i]=selection[members-1-i];selection[members-1-i]=temp;
+        }
+        check(v::map_cell_center(w.map,count/2,&x,&z),"occupied mixed target");
+        if(count<=127){
+            const e::EcsEntity duplicate[]{ids[side][1],ids[side][1]}, foreign[]{ids[side][1],ids[side][0]};
+            const e::EcsEntity stale[]{ids[side][1],{ids[side][2].index,ids[side][2].generation+1}};
+            check(v::actors_move_formation(runtime[side],owners[side],duplicate,2,x,z)==v::ACTORS_INVALID&&
+                  v::actors_move_formation(runtime[side],owners[side],foreign,2,x,z)==v::ACTORS_INVALID&&
+                  v::actors_move_formation(runtime[side],owners[side],stale,2,x,z)==v::ACTORS_INVALID&&
+                  order(w,ids[side][1]).state==v::MOVE_IDLE&&same_order(outsider,order(w,ids[side][0])),
+                  "mixed selection rejects invalid handles without changing orders");
+        }
+        const uint64_t start=now_ns();
+        check(v::actors_move_formation(runtime[side],owners[side],selection,members,x,z)==v::ACTORS_OK,"mixed formation order");
+        ns[side]=now_ns()-start;
+        memset(slots,0,cells);
+        for(uint32_t i=0;i<count;++i){
+            const auto m=order(w,ids[side][i]);
+            if(i%5){
+                const auto dest=m.destination;
+                check(dest<cells&&!slots[dest]&&dest!=claimed&&(dest>=count||dest%5),
+                      "mixed formation exact unique slots avoid outsiders and pending claim");
+                slots[dest]=1;
+                if(!side){digest^=dest;digest*=1099511628211ull;}
+            }else if(!i)check(same_order(m,outsider),"outsider pending order unchanged");
+            else check(m.state==v::MOVE_IDLE,"outsider remains idle");
+            if(side)check(same_order(m,order(worlds[0],ids[0][i])),"mixed orders independent of selection enumeration");
+        }
+    }
+    if(count<=127)for(unsigned side=0;side<2;++side){
+        uint32_t members=0;
+        for(uint32_t i=0;i<count;++i)if(i%5)selection[members++]=ids[side][i];
+        // Reissue a different command using the same membership scratch.
+        float x{},z{};
+        check(v::map_cell_center(worlds[side].map,count/2+cols,&x,&z)&&
+              v::actors_move_formation(runtime[side],owners[side],selection,members,x,z)==v::ACTORS_OK,
+              "mixed second formation");
+    }
+    for(uint32_t tick=0;tick<(count<=127?8u:1u);++tick){
+        for(unsigned side=0;side<2;++side)check(v::actors_tick(runtime[side],.05f),"mixed formation actual tick");
+        for(uint32_t i=0;i<count;++i){
+            check(same_pos(pos(worlds[0],ids[0][i]),pos(worlds[1],ids[1][i]))&&
+                  same_order(order(worlds[0],ids[0][i]),order(worlds[1],ids[1][i])),
+                  "mixed formation trajectory and order deterministic");
+        }
+    }
+    const auto stats=v::actors_stats(runtime[0]);
+    printf("mixed formation %u actors: sorted %.3f ms reversed %.3f ms digest %016llx ECS %zu scratch %zu route %zu spatial %zu\n",
+        count,ns[0]/1e6,ns[1]/1e6,(unsigned long long)digest,e::ecs_stats(worlds[0].ecs).allocated_bytes,
+        stats.scratch_bytes,stats.route_bytes,stats.spatial_bytes);
+    for(unsigned side=0;side<2;++side){v::actors_destroy(runtime[side]);v::world_destroy(&worlds[side]);free(ids[side]);}
+    free(slots);free(selection);free(spawn);v::content_destroy(&content);
+}
 struct CollisionCheck { const sp::Point *self; double min2; };
 static bool separated(const sp::Point *other, void *opaque) {
     const auto &c=*static_cast<const CollisionCheck *>(opaque);
@@ -977,8 +1071,9 @@ static void retained_corpse_query(){
     puts("Actor collection: empty/populated/emptied corpse pool, healthless live actor and retained body PASS");
 }
 int main(int argc,char **argv){
-    if(argc==1){retained_corpse_query();swept_circle_differential();weighted_segment_differential();swept_graph_cost();partial_uniform_los();partial_uniform_segment_los();shared_clearance_cache();exact_corridor(nextafterf(.5f,0),true);exact_corridor(.5f,true);exact_corridor(nextafterf(.5f,INFINITY),false);straight_targets();access_near_side();actual_body_scale();equal_cost_corner();logic();elevated();stationary_detour();retained_detour_repair();detour_incoming_edge_repair();physical_detour_radius();blocked_player_click();formation_through_gap();return 0;}
-    check(argc==3 && (!strcmp(argv[1],"--scale")||!strcmp(argv[1],"--formation-scale")||!strcmp(argv[1],"--addressed-formation-scale")),"usage: movement_test [--scale|--formation-scale|--addressed-formation-scale count]");
+    if(argc==1){retained_corpse_query();swept_circle_differential();weighted_segment_differential();swept_graph_cost();partial_uniform_los();partial_uniform_segment_los();shared_clearance_cache();exact_corridor(nextafterf(.5f,0),true);exact_corridor(.5f,true);exact_corridor(nextafterf(.5f,INFINITY),false);straight_targets();access_near_side();actual_body_scale();equal_cost_corner();logic();elevated();stationary_detour();retained_detour_repair();detour_incoming_edge_repair();physical_detour_radius();blocked_player_click();formation_through_gap();formation_selection(127);return 0;}
+    check(argc==3 && (!strcmp(argv[1],"--scale")||!strcmp(argv[1],"--formation-scale")||!strcmp(argv[1],"--addressed-formation-scale")||!strcmp(argv[1],"--formation-selection-bench")),"usage: movement_test [--scale|--formation-scale|--addressed-formation-scale|--formation-selection-bench count]");
     char *end{}; unsigned long n=strtoul(argv[2],&end,10); check(*argv[2]&&!*end&&n<=UINT32_MAX,"unit count");
+    if(!strcmp(argv[1],"--formation-selection-bench")){formation_selection(uint32_t(n));return 0;}
     scale(uint32_t(n),strcmp(argv[1],"--scale")!=0,!strcmp(argv[1],"--addressed-formation-scale"));
 }

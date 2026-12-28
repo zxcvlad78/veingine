@@ -103,20 +103,20 @@ bool reserved(const Actors *a,uint32_t claims,uint32_t cell){
     while(lo<hi){const uint32_t mid=lo+(hi-lo)/2;if(a->proposed[mid].key<cell)lo=mid+1;else hi=mid;}
     return lo<claims&&a->proposed[lo].key==cell;
 }
-struct FormationVisit {const Actors *a;uint32_t count;float x,z,radius;};
+struct FormationVisit {const Actors *a;uint32_t count;float x,z,radius;const uint8_t *selected_rows;};
 bool formation_clear(const spatial::Point *point,void *opaque){
     const auto &q=*static_cast<const FormationVisit *>(opaque);
     const auto &row=q.a->rows[point->key];
     // Snapshot stores full generational identity; fail closed if an external
     // caller broke the batch contract by despawning an indexed actor.
     if(q.a->access_ready&&!ecs::ecs_alive(q.a->world->ecs,row.entity))return false;
-    if(selected(q.a,q.count,row.entity))return true;
+    if(q.selected_rows?q.selected_rows[point->key]!=0:selected(q.a,q.count,row.entity))return true;
     const double dx=double(point->x)-q.x,dz=double(point->z)-q.z;
     const double r=double(q.radius)+row.radius;
     return dx*dx+dz*dz>=r*r;
 }
-bool slot_clear(const Actors *a,uint32_t count,float x,float z,float radius){
-    FormationVisit visit{a,count,x,z,radius};
+bool slot_clear(const Actors *a,uint32_t count,float x,float z,float radius,const uint8_t *selected_rows=nullptr){
+    FormationVisit visit{a,count,x,z,radius,selected_rows};
     const auto hit=spatial::grid_visit_radius(a->grid,x,z,
         detail::conservative_radius(double(radius)+a->max_radius),formation_clear,&visit);
     return hit.status==spatial::SPATIAL_OK&&!hit.stopped;
@@ -299,7 +299,10 @@ ActorStatus actors_move_formation(Actors *a,ecs::EcsEntity owner,const ecs::EcsE
     // and duplicate entity handles can never create extra slot reservations.
     float radius=0;double sum_x=0,sum_z=0;
     for(uint32_t i=0;i<count;++i)a->spawned[i]=units[i];
-    qsort(a->spawned,count,sizeof(*a->spawned),entity_compare);
+    for(uint32_t i=1;i<count;++i)if(less_entity(a->spawned[i],a->spawned[i-1])){
+        qsort(a->spawned,count,sizeof(*a->spawned),entity_compare);
+        break;
+    }
     for(uint32_t i=1;i<count;++i)if((a->spawned[i-1] == a->spawned[i]))return ACTORS_INVALID;
     bool stable_order=true;
     for(uint32_t i=0;i<count;++i){
@@ -351,7 +354,12 @@ ActorStatus actors_move_formation(Actors *a,ecs::EcsEntity owner,const ecs::EcsE
     uint32_t claims=0;
     for(uint32_t i=0;i<a->count;++i){
         const auto &row=a->rows[i];
-        if(selected(a,count,row.entity))continue;
+        // Grid keys are the immutable row indices from this rebuild.
+        // Reuse the movement proposal scratch only until the command ends;
+        // every movement plan initializes it again before reading it.
+        const bool member=selected(a,count,row.entity);
+        a->accepted[i]=uint8_t(member);
+        if(member)continue;
         if(const auto *other=route_slot(a,row.order->route))
             a->proposed[claims++]={destination(*other,*row.order),0,0};
     }
@@ -374,7 +382,7 @@ ActorStatus actors_move_formation(Actors *a,ecs::EcsEntity owner,const ecs::EcsE
         if((status!=FlowStatus::step&&status!=FlowStatus::reached)||reserved(a,claims,cell))return;
         float px{},pz{};
         if(!map_cell_center(map,cell,&px,&pz)||!map_footprint_clear(map,px,pz,2*radius,2*radius))return;
-        if(!slot_clear(a,count,px,pz,radius))return;
+        if(!slot_clear(a,count,px,pz,radius,a->accepted))return;
         a->formation_cells[found++]={cell,forward_x*px+forward_z*pz,-forward_z*px+forward_x*pz};
     };
     candidate(0,0);
