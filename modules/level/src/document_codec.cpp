@@ -13,7 +13,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 #include <unistd.h>
 
 namespace veingine::level {
@@ -429,8 +428,8 @@ bool document_load(Document *d, const char *path) {
     const int fd = veingine::assets::open_regular_readonly(path);
     if (fd < 0)
         return false;
-    struct stat info{};
-    if (fstat(fd, &info) || !S_ISREG(info.st_mode) || info.st_size < 0) {
+    assets::FileMetadata info{};
+    if (assets::file_observe(fd, info) || !info.regular || info.data.size < 0) {
         close(fd);
         return false;
     }
@@ -452,7 +451,7 @@ bool document_load(Document *d, const char *path) {
         ok = codec_create(d->state, codec, true,version);
     const uint64_t max_record = version == 1 ? max_record_size : codec.max_record;
     if (ok && (!max_record || (count && max_record > (UINT64_MAX - header_size) / count) ||
-               uint64_t(info.st_size) > header_size + uint64_t(count) * max_record))
+               uint64_t(info.data.size) > header_size + uint64_t(count) * max_record))
         ok = false;
     if (ok) {
         ok = create_state(staging, d->state.capacity, d->extra_entities, d->extra_components,
@@ -487,8 +486,8 @@ bool document_load(Document *d, const char *path) {
             ok=insert(staging,o,mesh_present,version==1?nullptr:codec.snapshot);
     }
     if (ok) {
-        struct stat after{};
-        ok = fgetc(file) == EOF && !ferror(file) && fstat(fd, &after) == 0 && assets::file_same_size_and_times(info, after);
+        assets::FileMetadata after{};
+        ok = fgetc(file) == EOF && !ferror(file) && assets::file_observe(fd, after) == 0 && assets::file_same_size_and_times(info, after);
     }
     if (fclose(file) != 0)
         ok = false;

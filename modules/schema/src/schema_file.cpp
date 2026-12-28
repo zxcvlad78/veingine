@@ -8,7 +8,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 #include <unistd.h>
 
 namespace veingine::schema {
@@ -89,16 +88,16 @@ bool read_source(const char *path, char **source) {
     const int fd = veingine::assets::open_regular_readonly(path);
     if (fd < 0)
         return false;
-    struct stat before{}, after{};
-    bool ok = fstat(fd, &before) == 0 && S_ISREG(before.st_mode) && before.st_size > 0 &&
-              uintmax_t(before.st_size) <= max_file_bytes;
-    size_t n = ok ? size_t(before.st_size) : 0;
+    assets::FileMetadata before{}, after{};
+    bool ok = assets::file_observe(fd, before) == 0 && before.regular && before.data.size > 0 &&
+              uintmax_t(before.data.size) <= max_file_bytes;
+    size_t n = ok ? size_t(before.data.size) : 0;
     auto *buf = ok ? static_cast<char *>(malloc(n + 1)) : nullptr;
     ok = buf != nullptr;
     if (ok)
         ok = assets::file_read_exact(fd, buf, n);
     if (ok)
-        ok = fstat(fd, &after) == 0 && assets::file_same_size_and_times(before, after) && !memchr(buf, 0, n);
+        ok = assets::file_observe(fd, after) == 0 && assets::file_same_size_and_times(before, after) && !memchr(buf, 0, n);
     close(fd);
     if (!ok) {
         free(buf);

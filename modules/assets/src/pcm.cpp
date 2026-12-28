@@ -9,7 +9,6 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 #include <unistd.h>
 
 namespace veingine::assets {
@@ -247,17 +246,17 @@ AssetError pcm_read_wav_file(const char *path, size_t max_pcm_bytes, PcmData *ou
     const int fd = veingine::assets::open_regular_readonly(path);
     if (fd < 0)
         return {ASSET_IO, errno};
-    struct stat status{};
-    if (fstat(fd, &status) != 0) {
+    FileMetadata status{};
+    if (file_observe(fd, status) != 0) {
         const int e = errno;
         close(fd);
         return {ASSET_IO, e};
     }
-    if (!S_ISREG(status.st_mode) || status.st_size < 0) {
+    if (!status.regular || status.data.size < 0) {
         close(fd);
         return {ASSET_IO, EINVAL};
     }
-    const WaveInput in{nullptr, static_cast<uint64_t>(status.st_size), fd};
+    const WaveInput in{nullptr, static_cast<uint64_t>(status.data.size), fd};
     WaveFormat w{};
     if (!parse_wave(in, &w)) {
         close(fd);
@@ -275,8 +274,8 @@ AssetError pcm_read_wav_file(const char *path, size_t max_pcm_bytes, PcmData *ou
         return {ASSET_MEMORY, 0};
     }
     const bool decoded = decode_wave(in, w, samples);
-    struct stat after{};
-    const int restat = fstat(fd, &after);
+    FileMetadata after{};
+    const int restat = file_observe(fd, after);
     const int stat_error = restat ? errno : 0;
     close(fd);
     // Reject detectable concurrent truncation/rewrite; the descriptor keeps

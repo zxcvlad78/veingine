@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V291 — separated authored schema file ownership (28.12.2026). Ранее записанные
+Текущий проверенный срез: V292 — native opened-file metadata (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -25,12 +25,50 @@
   измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний full verified build V291: Linux Release Werror CPU allowlist
+- Последний full verified build V292: Linux Release Werror CPU allowlist
   272/272, actual SDL/Mesa GL44/44, nested relocated SDK13/13;
-  standalone Schema and dependent modules Debug ASan/UBSan36/36
-  (LSan disabled). Official Bullet/Jolt/Box2D3 optional backends included.
-  Owner GPU, native Windows/macOS, .NET runtime and user binary not
-  revalidated here.
+  standalone Level and dependencies Debug ASan/UBSan41/41;
+  headless game save/dedicated admission ASan/UBSan3/3
+  (LSan disabled). Optional Bullet/Jolt/Box2D3 included in Release.
+  Native Windows metadata test executable cross-compiled only; owner
+  GPU, native Windows/macOS, .NET runtime and user binary not revalidated.
+
+### 28 декабря — V292: native opened-file metadata boundary
+
+- Actual eight already-open readers (AssetServer worker, shader source,
+  PCM, vngpck, SchemaFile, Level, match save and admission credential
+  file reads) now consume one portable FileMetadata value rather than
+  retaining native stat records. Shared comparisons keep identity separate
+  from size/write/change time. POSIX compatibility helpers preserve
+  native type/mode and path checks outside this boundary; no changes to
+  opening, rooted traversal, publication, permissions or error policy.
+  Linux one fstat with exact seconds/nanoseconds, macOS native timespec
+  member selection (not native-runtime validated).
+- Windows implementation borrows a real HANDLE; full 128-bit file ID and
+  volume from FileIdInfo, exact native 100ns LastWriteTime and ChangeTime
+  from FileBasicInfo, logical size from FileStandardInfo. No path string,
+  creation-time substitute or coarse fallback. Unsupported queries return
+  failure, native error retained; output unchanged. Multiple queries
+  are not atomic and underlying FS precision still applies. Independent
+  native fixture cross-compiled with pinned GCC14 MinGW (PE x64 subsystem
+  6.2, actual Win32 imports); native Windows/macOS execution unverified.
+- Linux native observation duplicate handle vs distinct equal-size file,
+  exact native field oracle, high identity half, one-nanosecond mtime
+  difference, change timestamp, size, malformed descriptor/output
+  preservation; same policy for existing native stat callers. Actual
+  installed/re-located SDK exercises file observation too.
+- Native x64 stat144→compact64 B; actual one-entry mounted vngpck metadata
+  223→143 B (−80 B), byte-identical pack and payload. Eight paired
+  100k observations of a real open fd, AB/BA median 17.594→18.107ms (+2.92%); a
+  microbenchmark, not a game/runtime acceleration claim.
+- Root cold Werror build plus incremental final rebuild, CPU272/272
+  (55.56s), actual SDL/Mesa GL44/44 (199.38s), nested SDK13/13,
+  procedural_style/module_boundaries PASS. Standalone Level/dependencies
+  ASan/UBSan41/41 (7.49s) and actual headless V3 save/dedicated
+  TLS admission3/3 (5.72s), LSan disabled. River
+  1411 ticks/9 draws/48556 triangles and 0/614400 differing RGB pixels, maximum per-channel difference 0 vs V291.
+- Whole Windows/macOS filesystem backend, positioned I/O and native
+  runtime remain open; no owner build/GPU, no release claim.
 
 ### 28 декабря — V291: authored schema file responsibility separated
 

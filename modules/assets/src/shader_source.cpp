@@ -47,21 +47,21 @@ AssetError shader_source_read_file(const char *path, size_t max_bytes, ShaderSou
     const int fd = open_regular_readonly(path);
     if (fd < 0)
         return {ASSET_IO, errno};
-    struct stat before{};
-    if (fstat(fd, &before) < 0) {
+    FileMetadata before{};
+    if (file_observe(fd, before) < 0) {
         const int error = errno;
         close(fd);
         return {ASSET_IO, error};
     }
-    if (!S_ISREG(before.st_mode) || before.st_size <= 0) {
+    if (!before.regular || before.data.size <= 0) {
         close(fd);
         return {ASSET_INVALID, 0};
     }
-    if (uint64_t(before.st_size) > max_bytes || uint64_t(before.st_size) > max_source_size) {
+    if (uint64_t(before.data.size) > max_bytes || uint64_t(before.data.size) > max_source_size) {
         close(fd);
         return {ASSET_LIMIT, 0};
     }
-    const size_t size = size_t(before.st_size);
+    const size_t size = size_t(before.data.size);
     auto *bytes = static_cast<char *>(malloc(size));
     if (!bytes) {
         close(fd);
@@ -69,8 +69,8 @@ AssetError shader_source_read_file(const char *path, size_t max_bytes, ShaderSou
     }
     const bool read = file_read_exact(fd, bytes, size);
     const int read_error = read ? 0 : errno;
-    struct stat after{};
-    const int restat = fstat(fd, &after);
+    FileMetadata after{};
+    const int restat = file_observe(fd, after);
     const int stat_error = restat ? errno : 0;
     const int closed = close(fd);
     const int close_error = closed ? errno : 0;

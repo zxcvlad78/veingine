@@ -6,7 +6,6 @@
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 #include <unistd.h>
 #if VEINGINE_NET_TLS
 #include <openssl/crypto.h>
@@ -33,8 +32,8 @@ bool read_exact(int fd,void *data,size_t bytes){
     uint8_t extra{};ssize_t n;do n=read(fd,&extra,1);while(n<0&&errno==EINTR);
     net::net_secure_clear(&extra,sizeof(extra));return n==0;
 }
-bool file_unchanged(int fd,const struct stat &initial){
-    struct stat current{};return fstat(fd,&current)==0&&assets::file_same_size_and_times(initial,current);
+bool file_unchanged(int fd,const assets::FileMetadata &initial){
+    assets::FileMetadata current{};return assets::file_observe(fd, current)==0&&assets::file_same_size_and_times(initial,current);
 }
 }
 struct AdmissionTable {Entry *entries;uint32_t count,capacity;};
@@ -53,10 +52,10 @@ bool admission_client_read(AdmissionClientFiles files,AdmissionRequest *out){
     if(!files.principal||!files.ticket_file||!net::net_tls_available())return false;
     const auto n=strnlen(files.principal,sizeof(out->principal));if(!principal_valid(files.principal,n))return false;
     const int fd=local_security_file_open(files.ticket_file,true);if(fd<0)return false;
-    struct stat info{};char raw[admission_hex_bytes+1]{};
-    bool ok=fstat(fd,&info)==0&&(info.st_size==off_t(admission_hex_bytes)||info.st_size==off_t(sizeof(raw)));
-    if(ok)ok=read_exact(fd,raw,size_t(info.st_size))&&file_unchanged(fd,info)&&
-        (info.st_size==off_t(admission_hex_bytes)||raw[admission_hex_bytes]=='\n');
+    assets::FileMetadata info{};char raw[admission_hex_bytes+1]{};
+    bool ok=assets::file_observe(fd, info)==0&&(info.data.size==off_t(admission_hex_bytes)||info.data.size==off_t(sizeof(raw)));
+    if(ok)ok=read_exact(fd,raw,size_t(info.data.size))&&file_unchanged(fd,info)&&
+        (info.data.size==off_t(admission_hex_bytes)||raw[admission_hex_bytes]=='\n');
     close(fd);AdmissionRequest candidate{};
     if(ok){memcpy(candidate.principal,files.principal,n);memcpy(candidate.ticket,raw,admission_hex_bytes);
         ok=admission_request_valid(&candidate);}
@@ -67,9 +66,9 @@ AdmissionTable *admission_read(const MatchRuntime &match,const char *path){
     if(!net::net_tls_available()||!match.player_count||size_t(match.player_count)>(SIZE_MAX-sizeof(header))/row_limit||
        size_t(match.player_count)>SIZE_MAX/sizeof(Entry))return nullptr;
     const int fd=local_security_file_open(path,true);if(fd<0)return nullptr;
-    struct stat info{};const size_t limit=sizeof(header)-1+size_t(match.player_count)*row_limit;
-    if(fstat(fd,&info)!=0||info.st_size<=off_t(sizeof(header)-1)||uint64_t(info.st_size)>limit){close(fd);return nullptr;}
-    const size_t bytes=size_t(info.st_size);auto *text=static_cast<char *>(malloc(bytes));
+    assets::FileMetadata info{};const size_t limit=sizeof(header)-1+size_t(match.player_count)*row_limit;
+    if(assets::file_observe(fd, info)!=0||info.data.size<=off_t(sizeof(header)-1)||uint64_t(info.data.size)>limit){close(fd);return nullptr;}
+    const size_t bytes=size_t(info.data.size);auto *text=static_cast<char *>(malloc(bytes));
     bool ok=text&&read_exact(fd,text,bytes)&&file_unchanged(fd,info)&&!memcmp(text,header,sizeof(header)-1);close(fd);
     uint32_t rows=0;
     if(ok){

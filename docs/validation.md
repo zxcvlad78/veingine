@@ -2922,3 +2922,21 @@ Schema/dependencies Debug ASan/UBSan36/36 (6.79s), LSan disabled.
 Real Veinbash river reference 0/614400 differing RGB pixels, maximum per-channel difference 0 vs V290.
 Native Windows/macOS, owner GPU, .NET runtime or whole-game release
 readiness are not established by this refactor.
+
+
+## V292 opened-file metadata (28 December 2026)
+
+Native Linux focused fixture verifies exact stat fields, duplicate and
+distinct handles, high identity half, only intended comparison fields,
+1ns same-second modification difference and error preservation.
+One-entry pack built with pinned V291 pack object versus V292 actual
+implementation: metadata 223→143 B; identical package bytes
+and read payload. Eight AB/BA samples of 100k native fd observations
+each, median 17.594→18.107ms (+2.92%); microbenchmark only. Portable Linux metadata
+64B vs native stat144B. Pinned MinGW GCC14 produced actual x86-64 PE
+subsystem 6.2 native HANDLE test, imported Win32 functions confirmed.
+No execution on Windows/macOS; API precision depends on filesystem.
+Root CPU272/272 (55.56s), actual GL44/44 (199.38s),
+relocated SDK13/13, standalone Level/dependencies ASan/UBSan41/41
+(7.49s), headless game save/dedicated TLS admission3/3
+(5.72s), LSan disabled. Veinbash river reference 0/614400 differing RGB pixels, maximum per-channel difference 0.

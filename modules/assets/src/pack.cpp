@@ -9,7 +9,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
-#include <sys/stat.h>
 #include <unistd.h>
 #include <limits.h>
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
@@ -60,7 +59,7 @@ bool limits_valid(const PackLimits &l){
     return l.max_entries&&l.max_table_bytes>=record_size+2&&l.max_path_bytes>=2&&l.max_file_bytes&&
            l.max_package_bytes>=header_size&&l.max_package_bytes<=uint64_t(INT64_MAX);
 }
-bool snapshot(int fd,const struct stat &saved){struct stat now{};return fstat(fd,&now)==0&&file_same_snapshot(saved,now);}
+bool snapshot(int fd,const FileMetadata &saved){FileMetadata now{};return file_observe(fd, now)==0&&file_same_snapshot(saved,now);}
 bool canonical(const char *key,size_t size,char *scratch,size_t cap){
     // Strict wire paths, unlike AssetServer caller aliases, cannot contain
     // redundant components. A terminator must be inside the validated span.
@@ -71,7 +70,7 @@ bool canonical(const char *key,size_t size,char *scratch,size_t cap){
     return detail::valid_path_utf8(key,size);
 }
 }
-struct AssetPack {int fd;struct stat file;uint32_t count;size_t table_size;uint8_t *table;PackEntry *entries;};
+struct AssetPack {int fd;FileMetadata file;uint32_t count;size_t table_size;uint8_t *table;PackEntry *entries;};
 void asset_pack_close(AssetPack *p){if(!p)return;if(p->fd>=0)close(p->fd);free(p->entries);free(p->table);free(p);}
 uint32_t asset_pack_count(const AssetPack *p){return p?p->count:0;}
 size_t asset_pack_metadata_bytes(const AssetPack *p){return p?sizeof(*p)+size_t(p->count)*sizeof(PackEntry)+p->table_size:0;}
@@ -86,9 +85,9 @@ AssetError asset_pack_open(const char *path,const PackLimits &l,AssetPack **out)
     auto *p=static_cast<AssetPack *>(calloc(1,sizeof(AssetPack)));if(!p)return {ASSET_MEMORY,0};
     p->fd=open_regular_readonly(path);
     auto fail=[&](AssetStatus s){asset_pack_close(p);return AssetError{s,0};};
-    if(p->fd<0||fstat(p->fd,&p->file)!=0)return fail(ASSET_IO);
-    if(p->file.st_size<0||uint64_t(p->file.st_size)>l.max_package_bytes)return fail(ASSET_LIMIT);
-    const uint64_t total=uint64_t(p->file.st_size);uint8_t h[header_size]{};
+    if(p->fd<0||file_observe(p->fd, p->file)!=0)return fail(ASSET_IO);
+    if(p->file.data.size<0||uint64_t(p->file.data.size)>l.max_package_bytes)return fail(ASSET_LIMIT);
+    const uint64_t total=uint64_t(p->file.data.size);uint8_t h[header_size]{};
     if(total<header_size||!file_read_exact_at(p->fd,0,h,sizeof(h))||memcmp(h,magic,8)||read_u32_le(h+8)!=0)return fail(ASSET_DECODE);
     const uint32_t count=read_u32_le(h+12);const uint64_t start=u64(h+16),length=u64(h+24);
     if(count>l.max_entries||length>l.max_table_bytes||length>SIZE_MAX||count>SIZE_MAX/sizeof(PackEntry))return fail(ASSET_LIMIT);
@@ -194,11 +193,11 @@ AssetError asset_pack_write(const char *root,const char *dest,const char *const 
         uint64_t payload=header_size;size_t at=0;uint8_t buffer[65536];
         for(uint32_t i=0;i<w.count;++i){
             const int source=detail::reopen_regular(detail::open_confined_path(w.rootfd,w.sorted[i],O_PATH|O_CLOEXEC));
-            struct stat before{};
-            if(source<0||fstat(source,&before)!=0||before.st_size<0){
+            FileMetadata before{};
+            if(source<0||file_observe(source, before)!=0||before.data.size<0){
                 const int error=errno;if(source>=0)close(source);return fail(ASSET_IO,error);
             }
-            const uint64_t size=uint64_t(before.st_size);
+            const uint64_t size=uint64_t(before.data.size);
             if(size>limits.max_file_bytes||size>limits.max_package_bytes-w.table_size-payload){
                 close(source);return fail(ASSET_LIMIT,0);
             }

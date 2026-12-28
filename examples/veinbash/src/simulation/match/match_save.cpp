@@ -22,7 +22,6 @@
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 #include <unistd.h>
 namespace veingine::examples::veinbash {
 namespace {
@@ -236,14 +235,14 @@ bool limits_valid(MatchSaveLimits l){return l.file_bytes>=header_size&&l.scratch
 bool write_buffer(FILE *f,void *opaque){const auto &b=*static_cast<const Buffer *>(opaque);return fwrite(b.data,1,b.size,f)==b.size;}
 MatchSaveStatus read_buffer(const char *path,Buffer &b,MatchSaveLimits l){
     const int fd=assets::open_regular_readonly(path);if(fd<0)return MATCH_SAVE_IO;
-    struct stat before{},after{};MatchSaveStatus status=MATCH_SAVE_IO;
-    if(fstat(fd,&before)==0&&before.st_size>=0){
-        if(uintmax_t(before.st_size)>l.file_bytes)status=MATCH_SAVE_LIMIT;
-        else if(size_t(before.st_size)<header_size)status=MATCH_SAVE_INVALID;
+    assets::FileMetadata before{},after{};MatchSaveStatus status=MATCH_SAVE_IO;
+    if(assets::file_observe(fd, before)==0&&before.data.size>=0){
+        if(uintmax_t(before.data.size)>l.file_bytes)status=MATCH_SAVE_LIMIT;
+        else if(size_t(before.data.size)<header_size)status=MATCH_SAVE_INVALID;
         else{
-            b.size=b.capacity=size_t(before.st_size);b.data=static_cast<uint8_t *>(malloc(b.size));
+            b.size=b.capacity=size_t(before.data.size);b.data=static_cast<uint8_t *>(malloc(b.size));
             if(!b.data)status=MATCH_SAVE_LIMIT;
-            else if(assets::file_read_exact(fd,b.data,b.size)&&fstat(fd,&after)==0&&assets::file_same_snapshot(before,after))status=MATCH_SAVE_OK;
+            else if(assets::file_read_exact(fd,b.data,b.size)&&assets::file_observe(fd, after)==0&&assets::file_same_snapshot(before,after))status=MATCH_SAVE_OK;
         }
     }
     close(fd);return status;

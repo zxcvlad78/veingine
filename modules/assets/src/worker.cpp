@@ -4,7 +4,6 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
-#include <sys/stat.h>
 #include <unistd.h>
 
 namespace veingine::assets::detail {
@@ -41,21 +40,21 @@ static AssetError read_file(AssetServer *s, Work &work, const char *path) {
     const int fd = reopen_regular(open_confined_path(s->root_fd, path, O_PATH | O_CLOEXEC));
     if (fd < 0)
         return {ASSET_IO, errno};
-    struct stat before{}, after{};
-    if (fstat(fd, &before) < 0) {
+    FileMetadata before{}, after{};
+    if (file_observe(fd, before) < 0) {
         const int error = errno;
         close(fd);
         return {ASSET_IO, error};
     }
-    if (!S_ISREG(before.st_mode) || before.st_size < 0) {
+    if (!before.regular || before.data.size < 0) {
         close(fd);
         return {ASSET_IO, EINVAL};
     }
-    if (uintmax_t(before.st_size) > s->config.max_source_bytes || uintmax_t(before.st_size) > SIZE_MAX) {
+    if (uintmax_t(before.data.size) > s->config.max_source_bytes || uintmax_t(before.data.size) > SIZE_MAX) {
         close(fd);
         return {ASSET_LIMIT, 0};
     }
-    const size_t size = size_t(before.st_size);
+    const size_t size = size_t(before.data.size);
     if (size) {
         AssetStatus status;
         work.input = static_cast<uint8_t *>(budget_alloc(s, size, &status));
@@ -70,7 +69,7 @@ static AssetError read_file(AssetServer *s, Work &work, const char *path) {
         close(fd);
         return {ASSET_IO, error};
     }
-    const int rc = fstat(fd, &after);
+    const int rc = file_observe(fd, after);
     const int error = errno;
     close(fd);
     if (rc < 0)

@@ -118,3 +118,18 @@ agree, plus required-edge, pinned graph, save and SDK regressions.
 Root CPU272/272, real GL44/44, SDK13/13, standalone ASan/UBSan
 36/36 (LSan disabled). This prepares a clearer native filesystem
 portability boundary; it is not a port or full-project closure.
+
+
+## V292 native file metadata portability P2 recheck (28 December 2026)
+
+Native opened-file observation and comparison are now distinct from
+path admission, ownership and publication. Eight reader files use a
+compact portable value; native-stat compatibility derives only the
+fields relevant to each comparison. Actual Linux x64 metadata144→64 B
+and one-entry mounted package223→143 B, unchanged bytes.
+A native Windows HANDLE implementation and fixture cross-compile to
+real PE; native macOS member selection added, neither runtime verified.
+Existing root/chosen path and native permission checks remain intact.
+Root CPU272/272, actual GL44/44, SDK13/13, ASan/UBSan standalone
+Level/deps41/41 and headless game3/3. The larger filesystem
+portability and final architecture audit remain open.

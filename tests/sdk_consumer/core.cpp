@@ -2,6 +2,7 @@
 #include "veingine/memory/aligned.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/world.hpp"
+#include "veingine/assets/file_metadata.hpp"
 #include "veingine/assets/raw_bytes.hpp"
 #include "veingine/assets/shader_source.hpp"
 #include "veingine/assets/server.hpp"
@@ -24,6 +25,15 @@ int main(){
     namespace a=veingine::assets;
     namespace l=veingine::loop;
     namespace s=veingine::script;
+#if !defined(_WIN32)
+    FILE *fixture=tmpfile();
+    check(fixture&&fwrite("abc",1,3,fixture)==3&&fflush(fixture)==0,"installed native file fixture");
+    a::FileMetadata metadata{}, current{};
+    check(a::file_observe(fileno(fixture),metadata)==0&&metadata.regular&&metadata.data.size==3&&
+          a::file_observe(fileno(fixture),current)==0&&a::file_same_snapshot(metadata,current),
+          "installed portable file observation");
+    check(fclose(fixture)==0,"close SDK file fixture");
+#endif
     auto *world=e::ecs_create({8,8,8});
     e::EcsComponent value{};
     e::EcsEntity entity{};

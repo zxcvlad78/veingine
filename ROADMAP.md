@@ -189,6 +189,11 @@
   shared native insertion, dense and legacy/history fallback, atomic
   replacement and stable parents. Actual 100k authored/4096 custom
   2236.119→232.819ms, exact roundtrip and world bytes.
+- [x] Portable already-open native file metadata value and exact shared
+  comparisons across AssetServer/readers, with native Windows HANDLE
+  implementation cross-compiled (full ID, logical size, 100ns write/change)
+  and POSIX seconds/nanoseconds. No path-admission changes. Actual Linux
+  metadata64B vs stat144B, native/SDK/sanitizer and PE compile checks.
 - [ ] Continue native filesystem portability without weaker chosen-path/
   confined guarantees. Atomic callback failure containment completed
   above; native Windows/macOS file backends remain open.

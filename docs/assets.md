@@ -238,23 +238,40 @@ is AssetServer payload accounting, not allocator RSS or GPU memory.
 
 ## Native file metadata comparisons
 
-`assets/file_metadata.hpp` centralizes native stat comparison, with three
-separate policies:
+`assets/file_metadata.hpp` separates already-open observation from path
+admission and ownership. `file_observe` uses one native POSIX fstat or the
+Windows HANDLE queries, never opens/closes the handle. Failure preserves
+the output value (errno; on Windows the underlying GetLastError is kept).
+`FileMetadata` contains identity, logical size, modification/change
+timestamps and regular-file classification; there is no wire encoding.
 
-- `file_same_identity`: device and inode only; callers still verify
-  the required native type and own the descriptor.
-- `file_same_size_and_times`: size and nanosecond-resolution modification
-  and change times, for two observations of the same live descriptor.
-- `file_same_snapshot`: identity plus size and timestamps. An additional
-  mode comparison belongs to callers that previously required it.
+- `file_same_identity`: full device/volume and inode/file identity.
+- `file_same_size_and_times`: logical size and exact native write/change
+  timestamps for already-established identity.
+- `file_same_snapshot`: identity plus size and timestamps. Type/mode and
+  other caller-specific admission policies remain separate.
 
-AssetServer worker I/O, native PCM, vngpck, catalogs, schema, Level,
-MatchSave and the existing editor/server metadata checks use these
-functions without altering their original policy or error mapping. The
-inline comparisons do not open, close or read any file, perform no
-allocation or extra syscall, and are not byte-content equality or
-filesystem transactions. Native Linux stat fields are centralized;
-native macOS/Windows file I/O remains unimplemented/unverified.
+POSIX stores seconds and nanoseconds (macOS native timespec member names).
+Native-stat overloads remain for catalog/rooted identity and editor
+target confirmation, and read only the fields required by their policy.
+Windows uses the actual [File ID](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_id_info)
+(volume + all 128 bits), [basic information](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_basic_info)
+(last write and change, raw 100ns ticks), and
+[standard information](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_standard_info)
+(logical file size). It requires native HANDLE, not a CRT descriptor; no
+unsupported-query fallback to a path, creation time or low precision.
+Non-disk handles reject; directory/device/reparse classifications do not
+count as regular. The Win32 observations are separate queries, not atomic.
+Actual filesystem timestamp precision and detectability differ; metadata
+equality is not byte-content equality, locking or a filesystem transaction.
+
+Worker, PCM, shaders, vngpck, SchemaFile, Level, MatchSave and admission
+readers use one compact value. Existing Linux open/close, permission,
+path confinement, publication and error behavior are preserved. Native
+stat144→FileMetadata64 bytes on Linux x64; actual one-entry pack metadata
+223→143 bytes with the same package bytes and payload. MinGW
+compiled a true PE x64 native fixture; no Windows/macOS execution claim.
+The rest of the non-Linux file backends remain open.
 
 ## Exact native descriptor transfers
 
