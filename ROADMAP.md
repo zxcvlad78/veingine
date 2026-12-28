@@ -96,6 +96,11 @@
   p50/p95 timings and actual 100k floor/sensor workloads. Internal profile
   identifies exact contact/overlap capture as the remaining dominant cost;
   no 100k 60Hz claim or extra per-body memory.
+- [x] Box2D3 exact final native contact geometry reuse within a synchronous
+  visit; generation-qualified scratch, raw/representative feature parity,
+  pose edits and shape generation reuse. 100k lane capture p50 −27%, no
+  retained per-body storage; mixed/compound gains, chain and dense tail
+  tradeoffs measured, 100k shared active-world 60Hz remains open.
 - [ ] Shared physical job budget across other backends and active-world
   scale remain open; Jolt shared pool and stable60Hz are unproven.
 - [ ] Jolt: расширять заявленные capabilities только реальными операциями

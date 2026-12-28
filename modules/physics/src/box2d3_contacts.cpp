@@ -23,41 +23,37 @@ bool track_contacts(Context &c){
     c.contact_tracking=true;
     return c.contact_count==count;
 }
-bool final_manifold(b2ShapeId a,b2ShapeId b,b2BodyId ba,b2BodyId bb,b2Manifold *out){
-    const auto xa=b2Body_GetTransform(ba),xb=b2Body_GetTransform(bb);
-    const auto ta=b2Shape_GetType(a),tb=b2Shape_GetType(b);
-    if(ta==b2_circleShape&&tb==b2_circleShape){
-        const auto x=b2Shape_GetCircle(a),y=b2Shape_GetCircle(b);
-        *out=b2CollideCircles(&x,xa,&y,xb);return true;
+struct ContactGeometry {
+    b2ShapeId shape{};b2Transform transform{};b2ShapeType type{};
+    union {b2Circle circle;b2Polygon polygon;b2Segment segment;b2ChainSegment chain;};
+};
+bool load_contact_geometry(ContactGeometry &g,b2ShapeId shape,b2BodyId body){
+    if(B2_ID_EQUALS(g.shape,shape))return true;
+    g.type=b2Shape_GetType(shape);g.transform=b2Body_GetTransform(body);
+    switch(g.type){
+    case b2_circleShape:g.circle=b2Shape_GetCircle(shape);break;
+    case b2_polygonShape:g.polygon=b2Shape_GetPolygon(shape);break;
+    case b2_segmentShape:g.segment=b2Shape_GetSegment(shape);break;
+    case b2_chainSegmentShape:g.chain=b2Shape_GetChainSegment(shape);break;
+    default:return false;
     }
-    if(ta==b2_polygonShape&&tb==b2_polygonShape){
-        const auto x=b2Shape_GetPolygon(a),y=b2Shape_GetPolygon(b);
-        *out=b2CollidePolygons(&x,xa,&y,xb);return true;
-    }
+    g.shape=shape;return true;
+}
+bool final_manifold(const ContactGeometry &a,const ContactGeometry &b,b2Manifold *out){
+    const auto xa=a.transform,xb=b.transform;const auto ta=a.type,tb=b.type;
+    if(ta==b2_circleShape&&tb==b2_circleShape){*out=b2CollideCircles(&a.circle,xa,&b.circle,xb);return true;}
+    if(ta==b2_polygonShape&&tb==b2_polygonShape){*out=b2CollidePolygons(&a.polygon,xa,&b.polygon,xb);return true;}
     // Native 3.1.1 contact registration canonicalizes mixed pairs.
-    if(ta==b2_polygonShape&&tb==b2_circleShape){
-        const auto x=b2Shape_GetPolygon(a);const auto y=b2Shape_GetCircle(b);
-        *out=b2CollidePolygonAndCircle(&x,xa,&y,xb);return true;
-    }
-    if(ta==b2_segmentShape&&tb==b2_circleShape){
-        const auto x=b2Shape_GetSegment(a);const auto y=b2Shape_GetCircle(b);
-        *out=b2CollideSegmentAndCircle(&x,xa,&y,xb);return true;
-    }
-    if(ta==b2_segmentShape&&tb==b2_polygonShape){
-        const auto x=b2Shape_GetSegment(a);const auto y=b2Shape_GetPolygon(b);
-        *out=b2CollideSegmentAndPolygon(&x,xa,&y,xb);return true;
-    }
-    if(ta==b2_chainSegmentShape&&tb==b2_circleShape){
-        const auto x=b2Shape_GetChainSegment(a);const auto y=b2Shape_GetCircle(b);
-        *out=b2CollideChainSegmentAndCircle(&x,xa,&y,xb);return true;
-    }
+    if(ta==b2_polygonShape&&tb==b2_circleShape){*out=b2CollidePolygonAndCircle(&a.polygon,xa,&b.circle,xb);return true;}
+    if(ta==b2_segmentShape&&tb==b2_circleShape){*out=b2CollideSegmentAndCircle(&a.segment,xa,&b.circle,xb);return true;}
+    if(ta==b2_segmentShape&&tb==b2_polygonShape){*out=b2CollideSegmentAndPolygon(&a.segment,xa,&b.polygon,xb);return true;}
+    if(ta==b2_chainSegmentShape&&tb==b2_circleShape){*out=b2CollideChainSegmentAndCircle(&a.chain,xa,&b.circle,xb);return true;}
     if(ta==b2_chainSegmentShape&&tb==b2_polygonShape){
-        const auto x=b2Shape_GetChainSegment(a);const auto y=b2Shape_GetPolygon(b);
         // Public stored contact data does not expose the solver simplex.
         // Re-evaluate the exact native final geometry with a fresh cache,
         // then require the actual stored solved feature ID below.
         b2SimplexCache cache{};
-        *out=b2CollideChainSegmentAndPolygon(&x,xa,&y,xb,&cache);return true;
+        *out=b2CollideChainSegmentAndPolygon(&a.chain,xa,&b.polygon,xb,&cache);return true;
     }
     return false;
 }
@@ -85,6 +81,9 @@ bool remove_contact(Context &c,uint32_t slot){
 template<bool pair_only> bool visit_contacts(void *opaque,BackendContactVisitor2D visitor,void *user){
     auto &c=*static_cast<Context *>(opaque);
     if(!visitor||!track_contacts(c))return false;
+    // Transforms and native shapes are immutable during this synchronous
+    // visit; cache is discarded before any future solve or body edit.
+    ContactGeometry geometry_a{},geometry_b{};
     for(uint32_t i=0;i<c.contact_count;++i){
         const uint32_t slot=c.contact_slots[i];
         if(!live(c,slot))return false;
@@ -118,7 +117,8 @@ template<bool pair_only> bool visit_contacts(void *opaque,BackendContactVisitor2
             // can be separated/speculative. Re-evaluate the exact native
             // primitives at final poses, and publish only solved feature IDs.
             b2Manifold final{};
-            if(!final_manifold(native.shapeIdA,native.shapeIdB,body_a,body_b,&final))return false;
+            if(!load_contact_geometry(geometry_a,native.shapeIdA,body_a)||!load_contact_geometry(geometry_b,native.shapeIdB,body_b)||
+               !final_manifold(geometry_a,geometry_b,&final))return false;
             const auto &stored=native.manifold;
             if(final.pointCount<0||final.pointCount>2||stored.pointCount<0||stored.pointCount>2)return false;
             [[maybe_unused]] bool emitted=false;

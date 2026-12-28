@@ -1118,3 +1118,22 @@ supports and 10k sensor overlaps) verifies all final transforms and native
 witnesses, event digests and memory; see [validation](validation.md#v300-shared-physics-example-and-phase-profile-28-december-2026).
 The 100k whole tick remains well over 16.7ms; choose the worker budget based
 on measured workload and do not infer game FPS or native owner-GPU timing.
+
+### Final contact geometry reuse (V301)
+
+The optional native Box2D3 raw and representative contact traversals still
+validate actual native shapes, obtain the stored solved contact feature,
+re-evaluate final geometry and require a matching nonpositive witness.
+During each synchronous traversal, the last actual native geometry/pose on
+each side can be reused by its complete shape ID (including native
+generation); only immutable data from this traversal, not authored copies
+or persistent per-body caches. Each visit starts with empty records; any
+native pose edit, destruction, shape recreation or later solve is observed
+by a new visit. The raw and pair-only paths use the same implementation.
+Two stack records total 344 bytes on the measured Linux x64 build, with no
+new retained storage. The existing native solver traversal is not reentrant.
+
+See [validation](validation.md#v301-exact-native-contact-geometry-reuse-28-december-2026)
+for independent native witness/lifetime checks, exact dense trace parity
+and workload-specific gains/tail regressions. No changed schema, wire,
+shape support or numerical tolerances.

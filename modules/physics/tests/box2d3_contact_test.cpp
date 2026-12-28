@@ -41,6 +41,36 @@ bool compare(void *opaque,const p::BackendContact2D &actual){
     check(false,"native final witness and exact stored feature impulse");return false;
 }
 bool stop(void *opaque,const p::BackendContact2D &){++*static_cast<uint32_t *>(opaque);return false;}
+bool collect_witness(void *opaque,const p::BackendContact2D &point){
+    auto &out=*static_cast<Witnesses*>(opaque);
+    check(out.count<24,"contact cache visit witness capacity");
+    out.points[out.count++]=point;return true;
+}
+void geometry_visit_lifetime(){
+    auto cfg=config2_v3(3);const auto backend=p::box2d3_backend();
+    auto *w=backend.create(cfg);check(w,"native geometry visit fixture");
+    auto &native=*static_cast<d::Context*>(w);
+    check(backend.add(w,0,body(p::Motion2D::static_body),rectangle({5,.5f}),{{{0,-.5f},0},{}},false)&&
+          backend.add(w,1,body(p::Motion2D::dynamic_body),circle(.5f),{{{-1,2},0},{}},false)&&
+          backend.add(w,2,body(p::Motion2D::dynamic_body),circle(.5f),{{{1,2},0},{}},false),"native floor and two dynamic roots");
+    for(uint32_t i=0;i<180;++i)check(backend.step(w,1.f/60),"settle real contacts");
+    Witnesses before{};check(backend.contacts(w,collect_witness,&before)&&before.count==2,"two actual solved witnesses on one floor");
+    b2ShapeId old_shape{};check(b2Body_GetShapes(native.bodies[0],&old_shape,1)==1,"old native shape identity");
+    p::BodyState2D state{};check(backend.read(w,0,&state),"read native floor pose");
+    const auto original=state;state.pose.position.y-=2;
+    check(backend.write(w,0,state,p::physics2d_write_position),"same native shape moved between visits");
+    b2ContactData stored[3]{};check(b2Body_GetContactData(native.bodies[1],stored,3)>0,"pre-solve stored feature still present");
+    Witnesses separated{};check(backend.contacts(w,collect_witness,&separated)&&!separated.count,"no stale geometry across visits");
+    check(backend.write(w,0,original,p::physics2d_write_position),"restore same floor pose without solve");
+    Witnesses restored{};check(backend.contacts(w,collect_witness,&restored)&&restored.count==before.count,"restored actual witnesses");
+    for(uint32_t i=0;i<before.count;++i)check(matches(before.points[i],restored.points[i]),"exact restored native feature");
+    check(backend.remove(w,0)&&backend.add(w,0,body(p::Motion2D::static_body),rectangle({5,.5f}),original,false),"recreate same native root slot");
+    b2ShapeId new_shape{};check(b2Body_GetShapes(native.bodies[0],&new_shape,1)==1&&!B2_ID_EQUALS(old_shape,new_shape),"new native shape generation");
+    for(uint32_t i=0;i<30;++i)check(backend.step(w,1.f/60),"solve recreated native floor");
+    Witnesses recreated{};check(backend.contacts(w,collect_witness,&recreated)&&recreated.count==2,"new native identity actual contacts");
+    verify_native_pairs(backend,w,recreated.points,recreated.count);
+    backend.destroy(w);puts("Box2D3 visit geometry: pose edit without solve, restored feature and new native generation PASS");
+}
 void actual_native_oracle(bool edge=false,bool below=false){
     auto cfg=config2_v3(roots);if(below)cfg.gravity.y=-cfg.gravity.y;cfg.max_polygons=edge?1u:0u;
     const auto backend=p::box2d3_backend();auto *opaque=backend.create(cfg);check(opaque,"native contact fixture");
@@ -263,4 +293,4 @@ void speculative_and_capacity(bool fallback){
     p::physics2d_destroy(w);e::ecs_destroy(f.ecs);
 }
 }
-int main(){actual_native_oracle();actual_native_oracle(true,false);actual_native_oracle(true,true);compound_oracle();actual_ecs_contacts();twin_history();speculative_and_capacity(false);speculative_and_capacity(true);puts("Box2D3 contact feature semantics PASS");}
+int main(){geometry_visit_lifetime();actual_native_oracle();actual_native_oracle(true,false);actual_native_oracle(true,true);compound_oracle();actual_ecs_contacts();twin_history();speculative_and_capacity(false);speculative_and_capacity(true);puts("Box2D3 contact feature semantics PASS");}

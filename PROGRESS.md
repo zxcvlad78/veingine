@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V300 — shared physics demo and workload profiling (28.12.2026). Ранее записанные
+Текущий проверенный срез: V301 — exact native contact geometry reuse (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -25,12 +25,51 @@
   измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний full verified build V300: Linux Release Werror CPU allowlist
+- Последний full verified build V301: Linux Release Werror CPU allowlist
   280/280, actual SDL/Mesa GL52/52, nested relocated SDK13/13;
-  standalone legacy 2D demo23/23, ASan/UBSan actual Box2D3 demo5/5 +
-  shared joint control + helper boundary/native jobs test. LSan disabled.
+  standalone native Box2D3 14/14, actual native ASan/UBSan14/14,
+  instrumented native TSan3/3 including exact contact oracle. LSan disabled.
   Native Windows/macOS, owner GPU, Jolt shared jobs, .NET runtime and user
-  binary not revalidated; V299 native TSan evidence remains separate.
+  binary not revalidated.
+
+### 28 декабря — V301: reuse точной геометрии нативных контактов
+
+- V300 identified capture bottleneck. Out-of-tree phase measurements on
+  actual 100k dynamic floor/sensor fixture, native contacts+capture median
+  29.626–33.099ms, overlaps1.567–1.796, canonical commit.189–.203ms. No
+  reason to rewrite canonical event sorting or drop contact precision.
+- Reuse two last native shape geometry+transform records **inside one
+  synchronous visit only**, keyed by full generation-qualified shape ID.
+  Actual native primitives, final transforms, solved-feature matching,
+  impulse values, raw witness order, root-pair dedup and failure semantics
+  unchanged. Two stack records344B total (172B each), no retained world/body
+  arrays or allocations. Native shape validation still occurs for every
+  candidate. Exact new native lifetime test: move same floor without solve,
+  retained stored feature but no current collision, restore exact witness,
+  recreate same root slot with new native shape ID; two exact new supports.
+  Existing independent circle/polygon/edge/chain/compound and twin-world
+  oracles exercised. Final production .text and relocation records byte
+  identical to measured experimental object.
+- Two AB/BA pairs (180 ticks, 20 warm-up, CPUs2,4, shared jobs, actual
+  contact and sensor history). 100k lane contacts capture p50/p95
+  30.587/36.714→22.328/27.556ms (−27.0/−24.9%), whole tick
+  57.454/81.298→49.987/85.160ms: tail worsens. 10k mixed edge/polygon
+  capture p50 2.652→2.412ms, compound polygon5.381→4.626ms;
+  chain3.357→3.373ms (no median improvement, p95 4.629→3.888ms).
+  Exact event digests and core/ECS bytes all four workloads. Real final
+  supports verified, no change to physical state or content.
+- Separate dense moving ECS AB/BA2 pairs (120 ticks) preserve exact
+  per-tick state, load consumption and canonical events, 100k digest
+  `7006b9cdd2ebaff3`, 9,178,654 pairs, phases225304/8953350/143274,
+  core32,195,156B both. 100k whole serial p50/p95
+  116.701/176.240→117.626/159.517ms, shared92.279/143.023→89.996/119.338ms.
+  10k shared p95 +8.5%; no universal speedup or stable 60Hz claim.
+- Actual standalone Release14/14 (.54s), native ASan/UBSan14/14 (7.65s),
+  fully instrumented native TSan3/3 (2.66s), root Werror CPU280/280
+  (46.88s), GL52/52 (202.35s), relocated SDK13/13. LSan disabled.
+  Actual river 1411 ticks, 9 draws/48556 triangles, payload904200B,
+  RGB exact vs V300 (0/614400 differing pixels). Owner GPU, native Windows/macOS and full game scale
+  not established. Binary unchanged; no publication.
 
 ### 28 декабря — V300: shared physics example / точный профиль
 

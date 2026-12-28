@@ -3158,3 +3158,66 @@ f2fa819a8273550f22545ba604777a796b57dad9d8ac3fd16858ff9a2a573db3,
 904200B, scratch1027776B. LSan disabled; no new TSan run for the
 profile-only path. Owner GPU, Linux actual hardware presentation, Windows/
 macOS native runtime and 100k full game remain unverified.
+
+## V301 exact native contact geometry reuse (28 December 2026)
+
+V300 internal phase follow-up (out-of-tree instrumented TU): actual 100k
+lane native contacts+capture p50 serial/shared 29.626/33.099ms, native
+sensor overlap1.567/1.796ms, canonical commit.189/.203ms. Dominant cost
+was contact traversal, not sorting. Reused actual native shape type,
+geometry and final transform in two visit-local generation-qualified
+scratch records (172B each, 344B total stack). Validation, raw witnesses,
+impulses, exact final geometry, native solved feature IDs and history
+ordering remain unchanged. Production Release `.text` and relocation
+records match the measured candidate object (SHA of `.text`
+0448dca4e3f28191d05ba6147bc867163921fc7b018d9bbca5a841b9dff02165).
+
+Actual instrumented native workloads, two AB/BA pairs, 180 ticks/substeps4,
+20 warm-up, pinned CPUs2,4, one additional shared worker. Median of per-run
+p50/p95 (ms). Instrumentation linked out-of-tree; no production timing
+calls. Exact final support checks, event trace and core/ECS bytes all four
+fixtures.
+
+| Actual workload | Contact capture base p50/p95 | Cache p50/p95 | Whole tick base p50/p95 | Cache p50/p95 |
+|---|---:|---:|---:|---:|
+| 100k lane,10k sensors | 30.587/36.714 | 22.328/27.556 | 57.454/81.298 | 49.987/85.160 |
+| 10k interleaved edge/polygon | 2.652/3.972 | 2.412/2.760 | 6.245/10.805 | 5.745/9.476 |
+| 10k compound polygon | 5.381/7.003 | 4.626/4.980 | 13.162/18.850 | 11.259/19.254 |
+| 10k chain polygon | 3.357/4.629 | 3.373/3.888 | 7.210/12.853 | 7.297/11.502 |
+
+100k lane contact −27.0% p50/−24.94% p95, whole tick p50 −13.0% but
+p95 +4.75%. Mixed/compound capture p50 −9.05/−14.04%; chain p50 +0.48%.
+Exact contact/overlap hashes: lane `56582770b8a66e42`/`cc750bfe19a8723f`,
+mixed `bb306e4813a1e165`/`75bf280be5833565`, compound
+`e47ce40adf5e77d5`/`00177fb358feaad5`, chain
+`678c844a8bf9bea5`/`0dde1f1056f430e5`. Lane core24,114,736B and ECS
+21,317,912B exact, no retained per-body storage.
+
+Separate actual dense moving ECS trace (V299 fixture, 120 ticks with actual
+loads, two AB/BA pairs):
+
+| Bodies | Base serial p50/p95 ms | Cache serial | Base shared | Cache shared |
+|---:|---:|---:|---:|---:|
+| 256 | .191/.340 | .172/.273 | .209/.352 | .202/.360 |
+| 10,000 | 8.186/11.850 | 8.090/11.079 | 6.750/9.060 | 6.762/9.828 |
+| 100,000 | 116.701/176.240 | 117.626/159.517 | 92.279/143.023 | 89.996/119.338 |
+
+Exact per-tick bitwise transform/velocity/load and event digest,
+100k `7006b9cdd2ebaff3`, pair sum9,178,654, phases225304/8953350/143274,
+core32,195,156B unchanged. Dense 100k serial p50 +0.79%, shared p95
+−16.56%, 10k shared p95 +8.48%; no universal speedup, no 60Hz guarantee.
+Small timing differences are measured tradeoffs, not feature losses.
+
+Native lifetime fixture moves an actual tracked floor without a solve
+(stored native feature remains), excludes the now separated contact,
+restores exact original features, recreates same native root slot with a
+new shape generation and solves two new actual support witnesses. Independent
+native mixed primitive, compound, chain and twin-world exact feature oracles
+remain unchanged. Standalone Release14/14 .54s, actual native ASan/UBSan
+14/14 7.65s, fully native instrumented TSan3/3 2.66s (including contact
+lifetime/oracle); LSan disabled. Root Werror CPU280/280 46.88s, actual
+SDL/Mesa GL52/52 202.35s, relocated SDK13/13. Actual river 1411 ticks,
+9 draws/48556 triangles, payload904200B/scratch1027776B, RGB SHA
+f2fa819a8273550f22545ba604777a796b57dad9d8ac3fd16858ff9a2a573db3,
+0/614400 different RGB pixels vs V300. No native Windows/macOS or owner GPU,
+full game scale or stable 60Hz claim.
