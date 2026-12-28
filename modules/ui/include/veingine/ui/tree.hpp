@@ -17,6 +17,7 @@ struct UiTree;
 struct UiTreeConfig {
     uint32_t max_nodes, max_grid_tracks;
     float scroll_step; // logical pixels per wheel unit; zero disables wheel handling
+    size_t max_preedit_bytes{}; // one transient composition for the focused field
 };
 struct UiTreeStats {
     uint32_t nodes;
@@ -62,6 +63,8 @@ TreeStatus ui_tree_popup_open(UiTree *,ecs::EcsEntity);
 TreeStatus ui_tree_popup_close(UiTree *,ecs::EcsEntity);
 TreeStatus ui_tree_focus(UiTree *,ecs::EcsEntity); // zero clears focus
 ecs::EcsEntity ui_tree_focused(const UiTree *);
+bool ui_tree_preedit_active(const UiTree *);
+bool ui_tree_text_input_area(const UiTree *,UiTextInputArea *);
 // The currently visible passive tooltip source, or zero.
 ecs::EcsEntity ui_tree_tooltip(const UiTree *);
 // A value-only sample; zero source means no active gesture. Preview is passive.

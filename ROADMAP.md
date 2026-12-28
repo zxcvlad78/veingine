@@ -341,6 +341,11 @@
   paint scratch; common heap sort, deterministic hit/paint order, real
   10k mixed hierarchy p50 improvement17–24%, identical geometry and bytes.
   Ordinary flat/ordered full layout remained approximately neutral.
+- [x] UI: optional shared bounded preedit and exact scalar offsets,
+  immediate/ECS retained focus cancellation, commit/history isolation,
+  logical clipped candidate area, native SDL adapter + actual demo preview.
+  Root CPU274/274 and GL46/46; game/Viewer consumer opt-in and native
+  OS IME, shaping/bidi/grapheme remain open.
 - [ ] UI: improve retained layout, focus, editing, sliders, popup, drag/drop,
   keyboard/accessibility, shaping, themes and usability; editor features
   explicitly deferred until stable engine APIs.

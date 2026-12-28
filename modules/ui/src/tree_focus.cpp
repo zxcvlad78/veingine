@@ -68,30 +68,36 @@ bool focusable(const UiTree *t,uint32_t n){
     const auto visible=detail::intersection(r.computed.rect,r.computed.clip);
     return visible.width>0&&visible.height>0;
 }
+void set_focus(UiTree *t,ecs::EcsEntity e){
+    if(!same(t->focused,e))detail::preedit_clear(t->preedit);
+    t->focused=e;
+}
 uint32_t focused_index(const UiTree *t){return t->focused.generation?record_index(t,t->focused):none;}
 bool choose_focus(UiTree *t,bool backwards,bool reveal){
-    if(!t->count){t->focused={};return false;}
+    if(!t->count){tree_detail::set_focus(t,{});return false;}
     const uint32_t previous=focused_index(t);
     uint32_t i=backwards?0:t->count-1;
     if(previous!=none)for(uint32_t p=0;p<t->count;++p)if(t->paint[p]==previous){i=p;break;}
     for(uint32_t checked=0;checked<t->count;++checked){
         i=backwards?(i?i-1:t->count-1):(i+1==t->count?0:i+1);
         const uint32_t n=t->paint[i];
-        if(focusable(t,n)){t->focused=t->records[n].entity;return false;}
+        if(focusable(t,n)){tree_detail::set_focus(t,t->records[n].entity);return false;}
         if(!reveal||!eligible(t,n)||!t->records[n].focus->reveal_on_tab||!reveal_scroll(t,n,false))continue;
         // No structural changes or intervening callbacks; the second pass
         // commits the same validated plan without allocating a path buffer.
         if(!reveal_scroll(t,n,true))return false;
-        t->focused=t->records[n].entity;t->valid=false;return true;
+        tree_detail::set_focus(t,t->records[n].entity);t->valid=false;return true;
     }
-    t->focused={};return false;
+    tree_detail::set_focus(t,{});return false;
 }
 void validate_focus(UiTree *t){
-    if(!focusable(t,focused_index(t)))t->focused={};
+    if(!focusable(t,focused_index(t)))tree_detail::set_focus(t,{});
+    const auto focused=focused_index(t);
+    if(focused==none||!t->records[focused].text_field)detail::preedit_clear(t->preedit);
     if(!t->focused.generation&&t->modal!=none){
         if(combo_trigger(t,t->modal)!=none){
             const auto selected=t->records[t->modal].radio_group->selected;
-            if(selected.generation&&focusable(t,record_index(t,selected)))t->focused=selected;
+            if(selected.generation&&focusable(t,record_index(t,selected)))tree_detail::set_focus(t,selected);
         }
         if(!t->focused.generation)choose_focus(t,false);
     }
@@ -101,10 +107,11 @@ namespace veingine::ui {
 using tree_detail::focusable;using tree_detail::focused_index;
 TreeStatus ui_tree_focus(UiTree *t,ecs::EcsEntity e){
     if(!tree_detail::current(t))return TREE_STALE;
-    if(!e.generation){if(t->focused.generation)tree_detail::tooltip_reset(t);t->focused={};return TREE_OK;}
+    if(!e.generation){if(t->focused.generation)tree_detail::tooltip_reset(t);tree_detail::set_focus(t,{});return TREE_OK;}
     if(!focusable(t,tree_detail::record_index(t,e)))return TREE_INVALID;
     if(!tree_detail::same(t->focused,e))tree_detail::tooltip_reset(t);
-    t->focused=e;return TREE_OK;
+    tree_detail::set_focus(t,e);return TREE_OK;
 }
 ecs::EcsEntity ui_tree_focused(const UiTree *t){return tree_detail::current(t)&&focusable(t,focused_index(t))?t->focused:ecs::EcsEntity{};}
+bool ui_tree_preedit_active(const UiTree *t){return ui_tree_focused(t).generation&&t->records[focused_index(t)].text_field&&t->preedit.length;}
 } // namespace veingine::ui

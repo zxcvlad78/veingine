@@ -3,6 +3,8 @@
 #include "ui_clipboard.hpp"
 #include <SDL3/SDL.h>
 #include <string.h>
+#include <math.h>
+#include <limits.h>
 
 namespace veingine::examples {
 // SDL input is delivered synchronously, one event at a time. Text is borrowed
@@ -26,6 +28,7 @@ inline ui::UiInput ui_cancel(UiEventState &state) {
     state.modifiers = SDL_KMOD_NONE;
     auto in = ui_snapshot(state);
     in.keys_pressed = ui::UI_ESCAPE;
+    in.cancel_preedit=true;
     return in; // No release edge: cancel capture without a click.
 }
 // Key mapping shared by demo/viewer and game overlays. Each caller chooses
@@ -103,6 +106,10 @@ inline UiEventKind ui_event(UiEventState &state, const SDL_Event &event, ui::UiI
             break;
         *out = ui_snapshot(state);
         return ui_keyboard(*out,event.key)?UiEventKind::input:UiEventKind::ignored;
+    case SDL_EVENT_TEXT_EDITING:
+        *out=ui_snapshot(state);
+        out->preedit={event.edit.text,event.edit.text?strlen(event.edit.text):0,event.edit.start,event.edit.length,true};
+        return UiEventKind::input;
     case SDL_EVENT_TEXT_INPUT:
         *out = ui_snapshot(state);
         out->text = event.text.text;
@@ -112,6 +119,22 @@ inline UiEventKind ui_event(UiEventState &state, const SDL_Event &event, ui::UiI
         break;
     }
     return UiEventKind::ignored;
+}
+// SDL expects logical window coordinates and an x offset relative to the
+// integer area. Preserve the actual clipped text geometry; update only on change.
+inline bool ui_apply_text_area(SDL_Window *window,const ui::UiTextInputArea &area){
+    const auto r=area.rect;
+    const double x=floor(double(r.x)),y=floor(double(r.y));
+    const double right=ceil(double(r.x)+r.width),bottom=ceil(double(r.y)+r.height);
+    if(!window||!isfinite(x)||!isfinite(y)||!isfinite(right)||!isfinite(bottom)||
+       !isfinite(area.cursor)||x<INT_MIN||y<INT_MIN||right>INT_MAX||bottom>INT_MAX||
+       right<=x||bottom<=y||right-x>INT_MAX||bottom-y>INT_MAX)return false;
+    const SDL_Rect desired{int(x),int(y),int(right-x),int(bottom-y)};
+    const int cursor=int(fmax(0,fmin(right-x,round(double(r.x)+area.cursor)-x)));
+    SDL_Rect old{};int old_cursor{};
+    if(SDL_GetTextInputArea(window,&old,&old_cursor)&&old.x==desired.x&&old.y==desired.y&&
+       old.w==desired.w&&old.h==desired.h&&old_cursor==cursor)return true;
+    return SDL_SetTextInputArea(window,&desired,cursor);
 }
 // Small example smoke helper: produce the exact SDL button edge used by ui_event.
 inline SDL_Event ui_button_event(ui::UiPoint point, bool down) {

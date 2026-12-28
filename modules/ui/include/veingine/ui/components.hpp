@@ -146,7 +146,8 @@ struct Popup {
 // Requires Node, Interaction, FocusTarget and TextFont; set Node width (natural
 // width independent of text length). The tree owns focus and pointer capture.
 // State offsets survive focus changes; changed/submitted are per-interact outputs.
-// No IME composition, platform clipboard or grapheme/RTL layout in this slice.
+// Optional router-owned IME preedit; committed text remains caller-owned.
+// No full grapheme/RTL layout or native candidate-list renderer.
 struct TextField {
     char *bytes{};size_t capacity{};UiTextEditState edit{};
     bool changed{},submitted{};

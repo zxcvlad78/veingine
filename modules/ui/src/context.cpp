@@ -92,7 +92,8 @@ UiContext *ui_create(UiConfig config) {
     size_t n = sizeof(UiContext);
     if (!account(n, config.max_vertices, sizeof(UiVertex)) ||
         !account(n, config.max_commands, sizeof(UiCommand)) ||
-        !account(n, config.max_depth, sizeof(UiRect)) || !account(n, config.max_depth, sizeof(Layout)))
+        !account(n, config.max_depth, sizeof(UiRect)) || !account(n, config.max_depth, sizeof(Layout)) ||
+        !account(n,config.max_preedit_bytes,1))
         return nullptr;
     auto *c = static_cast<UiContext *>(calloc(1, sizeof(UiContext)));
     if (!c)
@@ -103,7 +104,9 @@ UiContext *ui_create(UiConfig config) {
     c->commands = static_cast<UiCommand *>(malloc(size_t(config.max_commands) * sizeof(UiCommand)));
     c->clips = static_cast<UiRect *>(malloc(size_t(config.max_depth) * sizeof(UiRect)));
     c->layouts = static_cast<Layout *>(malloc(size_t(config.max_depth) * sizeof(Layout)));
-    if (!c->vertices || !c->commands || !c->clips || !c->layouts) {
+    if(config.max_preedit_bytes)c->preedit.storage=static_cast<char *>(malloc(config.max_preedit_bytes));
+    c->preedit.capacity=config.max_preedit_bytes;
+    if (!c->vertices || !c->commands || !c->clips || !c->layouts || (config.max_preedit_bytes&&!c->preedit.storage)) {
         ui_destroy(c);
         return nullptr;
     }
@@ -116,6 +119,7 @@ void ui_destroy(UiContext *c) {
     free(c->commands);
     free(c->clips);
     free(c->layouts);
+    free(c->preedit.storage);
     free(c);
 }
 UiStatus ui_begin(UiContext *c, UiRect viewport, const UiInput &in) {
@@ -125,7 +129,9 @@ UiStatus ui_begin(UiContext *c, UiRect viewport, const UiInput &in) {
         return UI_INVALID;
     if (c->in_frame)
         return UI_FRAME_STATE;
+    c->text_area_valid=false;
     c->input = in;
+    detail::preedit_route(c->preedit,c->input,c->focus!=0);
     c->vertex_count = c->command_count = c->layout_count = 0;
     c->clip_count = 1;
     c->clips[0] = viewport;
@@ -138,8 +144,9 @@ UiStatus ui_begin(UiContext *c, UiRect viewport, const UiInput &in) {
     c->wheel_used = false;
     if (!in.left_down && !in.left_released)
         c->active = 0;
-    if (in.keys_pressed & UI_ESCAPE)
-        c->focus = 0;
+    if (c->input.keys_pressed & UI_ESCAPE){
+        c->focus = 0;detail::preedit_clear(c->preedit);
+    }
     return UI_OK;
 }
 UiStatus ui_end(UiContext *c) {
@@ -149,12 +156,14 @@ UiStatus ui_end(UiContext *c) {
         c->status = UI_FRAME_STATE;
     if (c->input.left_released || !c->input.left_down)
         c->active = 0;
-    if (!c->focus_seen || (c->input.left_pressed && !c->focus_touched))
-        c->focus = 0;
+    if (!c->focus_seen || (c->input.left_pressed && !c->focus_touched)){
+        c->focus = 0;detail::preedit_clear(c->preedit);
+    }
     c->in_frame = false;
     c->published = c->status == UI_OK;
     c->input.text = nullptr;
     c->input.text_bytes = 0;
+    c->input.preedit={};
     return c->status;
 }
 UiStats ui_stats(const UiContext *c) {
@@ -175,4 +184,9 @@ UiStatus ui_set_style(UiContext *c, const UiStyle &style) {
 UiId ui_hot(const UiContext *c) { return c ? c->hot : 0; }
 UiId ui_active(const UiContext *c) { return c ? c->active : 0; }
 UiId ui_focused(const UiContext *c) { return c ? c->focus : 0; }
+bool ui_preedit_active(const UiContext *c){return c&&c->focus&&c->preedit.length;}
+bool ui_text_input_area(const UiContext *c,UiTextInputArea *out){
+    if(!c||!out||!c->focus||!c->text_area_valid)return false;
+    *out=c->text_area;return true;
+}
 } // namespace veingine::ui

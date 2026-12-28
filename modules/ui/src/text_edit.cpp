@@ -275,11 +275,73 @@ bool detail::text_edit(UiTextEditState &state,UiRect inner,const UiFont &font,fl
     }
     *out_length=length;return true;
 }
+// Composition is a transient display of the selected range's replacement.
+// Three runs use the same font metrics and drawing; boundaries intentionally
+// separate kerning until the committed line is rendered normally.
+struct PreeditGeometry {size_t first,last;float prefix,composition,cursor,selected,scroll,height;};
+static bool preedit_geometry(UiTextEditState edit,UiRect inner,const UiFont &font,float scale,float width,
+                             const char *buffer,size_t length,const detail::Preedit &p,PreeditGeometry &g){
+    edit.cursor=boundary(buffer,length,edit.cursor);edit.anchor=boundary(buffer,length,edit.anchor);
+    const size_t first=edit.cursor<edit.anchor?edit.cursor:edit.anchor,last=edit.cursor>edit.anchor?edit.cursor:edit.anchor;
+    const float prefix=position(font,buffer,first,scale);
+    const float composition=position(font,p.storage,p.length,scale);
+    const float suffix=position(font,buffer+last,length-last,scale);
+    const float cursor=prefix+position(font,p.storage,p.caret,scale);
+    const float selected=prefix+position(font,p.storage,p.selection_end,scale);
+    const float full=prefix+composition+suffix,height=font.line_height*scale;
+    if(!isfinite(prefix)||!isfinite(composition)||!isfinite(suffix)||!isfinite(cursor)||
+       !isfinite(selected)||!isfinite(full+width)||!isfinite(height))return false;
+    const float max_scroll=fmaxf(0,full-inner.width+width);
+    float scroll=fminf(max_scroll,fmaxf(0,isfinite(edit.scroll)?edit.scroll:0));
+    if(cursor<scroll)scroll=cursor;
+    if(cursor+width>scroll+inner.width)scroll=fmaxf(0,cursor+width-inner.width);
+    g={first,last,prefix,composition,cursor,selected,scroll,height};
+    return true;
+}
+static bool publish_area(UiRect inner,UiRect clip,float cursor,UiTextInputArea *out){
+    if(!out)return true;
+    const auto visible=detail::intersection(inner,clip);
+    if(visible.width<=0||visible.height<=0||!isfinite(cursor))return false;
+    *out={visible,fmaxf(0,fminf(visible.width,inner.x+cursor-visible.x))};
+    return true;
+}
+bool detail::text_input_area(const UiTextEditState &edit,UiRect inner,UiRect clip,const UiFont &font,float scale,float width,
+                             const char *buffer,size_t length,const Preedit *p,UiTextInputArea *out){
+    if(!out||!rect_valid(inner)||!rect_valid(clip)||!font_metrics_valid(font)||!isfinite(scale)||scale<=0||
+       !isfinite(width)||width<=0)return false;
+    if(p&&p->length){PreeditGeometry g{};return preedit_geometry(edit,inner,font,scale,width,buffer,length,*p,g)&&
+        publish_area(inner,clip,g.cursor-g.scroll,out);}
+    UiTextEditState state=edit;
+    return reveal(state,inner,font,buffer,length,scale,width)&&
+        publish_area(inner,clip,position(font,buffer,state.cursor,scale)-state.scroll,out);
+}
+static bool draw_preedit(UiContext *c,UiTextEditState edit,UiRect inner,const UiFont &font,float scale,float width,
+                         const char *buffer,size_t length,UiColor text,UiColor selection,UiColor caret_color,
+                         const detail::Preedit &p,UiTextInputArea *area){
+    PreeditGeometry g{};
+    if(!preedit_geometry(edit,inner,font,scale,width,buffer,length,p,g))return false;
+    const auto [first,last,prefix,composition,cursor,selected,scroll,height]=g;
+    if(area)publish_area(inner,c->clips[c->clip_count-1],cursor-scroll,area);
+    const UiPoint pos{inner.x-scroll,inner.y+fmaxf(0,(inner.height-height)*.5f)};
+    const float visible_height=fminf(height,inner.height);
+    if(!ui_push_clip(c,inner))return false;
+    bool ok=true;
+    if(p.selection_end!=p.caret)
+        ok=ui_fill(c,{pos.x+fminf(cursor,selected),pos.y,fabsf(cursor-selected),visible_height},selection);
+    if(ok)ok=ui_text_scaled(c,font,pos,buffer,first,text,scale);
+    if(ok)ok=ui_text_scaled(c,font,{pos.x+prefix,pos.y},p.storage,p.length,text,scale);
+    if(ok)ok=ui_text_scaled(c,font,{pos.x+prefix+composition,pos.y},buffer+last,length-last,text,scale);
+    const float line=fminf(width,visible_height);
+    if(ok)ok=ui_fill(c,{pos.x+prefix,pos.y+visible_height-line,composition,line},caret_color);
+    if(ok)ok=ui_fill(c,{pos.x+cursor,pos.y,width,visible_height},caret_color);
+    const bool popped=ui_pop_clip(c);return ok&&popped;
+}
 bool detail::text_edit_draw(UiContext *c,const UiTextEditState &edit,UiRect inner,const UiFont &font,float scale,float width,
-                            const char *buffer,size_t length,bool focused,UiColor text,UiColor selection,UiColor caret_color){
+                            const char *buffer,size_t length,bool focused,UiColor text,UiColor selection,UiColor caret_color,const Preedit *preedit,UiTextInputArea *area){
     if(!rect_valid(inner)||!font_metrics_valid(font)||!isfinite(scale)||scale<=0||!isfinite(width)||width<=0||
        !color_valid(text)||!color_valid(selection)||!color_valid(caret_color))return false;
     if(inner.width<=0||inner.height<=0)return true;
+    if(focused&&preedit&&preedit->length)return draw_preedit(c,edit,inner,font,scale,width,buffer,length,text,selection,caret_color,*preedit,area);
     UiTextEditState state=edit;
     if(focused&&!reveal(state,inner,font,buffer,length,scale,width))return false;
     const float scroll=focused?state.scroll:0;
@@ -287,6 +349,7 @@ bool detail::text_edit_draw(UiContext *c,const UiTextEditState &edit,UiRect inne
     if(!isfinite(height))return false;
     const UiPoint pos{inner.x-scroll,inner.y+fmaxf(0,(inner.height-height)*.5f)};
     const float caret=focused?position(font,buffer,state.cursor,scale):0;
+    if(area&&focused)publish_area(inner,c->clips[c->clip_count-1],caret-scroll,area);
     if(!ui_push_clip(c,inner))return false;
     bool ok=true;
     if(focused&&state.anchor!=state.cursor){const float anchor=position(font,buffer,state.anchor,scale);

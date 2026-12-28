@@ -374,3 +374,17 @@ Four final alternating pairs of process-CPU samples: 128 parents with
 6.809/9.618→5.174/6.321ms. Ordered/flat layouts were roughly neutral,
 and scratch, ECS bytes and draw digests were exactly unchanged. These
 are CPU UI fixtures, not a full game or GPU FPS measurement.
+
+
+### Opt-in single-line preedit (V296)
+
+The retained router can reserve a shared composition buffer via
+`UiTreeConfig::max_preedit_bytes`. It belongs to the currently focused
+enabled TextField; programmatic focus changes, disabled/removed fields,
+pointer interaction and explicit cancellation clear the preview.
+`ui_tree_preedit_active` and `ui_tree_text_input_area` let the app
+route native IME events and locate its OS candidate UI, with geometry
+taken from the same clipped field as rendering. No TextField component
+layout change, separate edit authority or per-node allocation. Existing
+`TextField.changed/submitted` remain false for preview; real commit
+runs normal shared editing. See [composition contract](ui.md#optional-text-composition).

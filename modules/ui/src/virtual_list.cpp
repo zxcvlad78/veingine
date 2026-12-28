@@ -78,21 +78,21 @@ void publish_virtual_bindings(UiTree *t){
         // Direct row focus follows the same logical item if it remains in
         // view; arbitrary descendants have no cross-row identity mapping.
         const bool direct=same(r.entity,t->focused);
-        t->focused={};
+        tree_detail::set_focus(t,{});
         if(!t->pending_virtual_list.generation&&direct&&rebound_ancestor(t,r.parent)==none&&
            r.virtual_row->revision==r.virtual_revision&&same(r.virtual_row->owner,t->records[r.parent].entity)&&r.virtual_row->item!=none){
             const auto &list=t->records[r.parent];
             for(uint32_t n=list.first;n!=none;n=t->records[n].next)
-                if(t->records[n].virtual_item==r.virtual_row->item){t->focused=t->records[n].entity;break;}
+                if(t->records[n].virtual_item==r.virtual_row->item){tree_detail::set_focus(t,t->records[n].entity);break;}
         }
     }
     if(t->pending_virtual_list.generation){
         const auto list=record_index(t,t->pending_virtual_list);
         if(list!=none&&t->records[list].virtual_list&&rebound_ancestor(t,list)==none&&
            t->records[list].virtual_list->revision==t->pending_virtual_revision){
-            t->focused={};
+            tree_detail::set_focus(t,{});
             for(uint32_t n=t->records[list].first;n!=none;n=t->records[n].next)
-                if(t->records[n].virtual_item==t->pending_virtual_item){t->focused=t->records[n].entity;break;}
+                if(t->records[n].virtual_item==t->pending_virtual_item){tree_detail::set_focus(t,t->records[n].entity);break;}
         }
         t->pending_virtual_list={};
     }

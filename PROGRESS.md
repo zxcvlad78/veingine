@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V295 — compact rare sparse index (28.12.2026). Ранее записанные
+Текущий проверенный срез: V296 — opt-in UI preedit and logical IME caret (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -25,12 +25,50 @@
   измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний full verified build V295: Linux Release Werror CPU allowlist
-  273/273, actual SDL/Mesa GL44/44, nested relocated SDK13/13;
-  standalone ECS/dependencies Debug ASan/UBSan13/13;
-  headless game navigation/movement/world/save/schema/map ASan/UBSan6/6
+- Последний full verified build V296: Linux Release Werror CPU allowlist
+  274/274, actual SDL/Mesa GL46/46, nested relocated SDK13/13;
+  standalone UI Release28/28, checked UI Debug ASan/UBSan13/13
   (LSan disabled). Optional Bullet/Jolt/Box2D3 included in Release.
-  Native Windows/macOS, owner GPU, .NET runtime and user binary not revalidated.
+  Native Windows/macOS, owner GPU, native OS IME, .NET runtime and user
+  binary not revalidated. Game/Viewer preedit opt-in integration remains open.
+
+### 28 декабря — V296: opt-in UI preedit and logical IME caret
+
+- Real V295 SDL editing event was ignored by the shared demo/Viewer
+  adapter while committed UTF-8 input worked. Native OS UI may still
+  handle composition by default; this change adds engine-rendered preview.
+- Shared bounded router-owned composition buffer, explicit opt-in
+  `UiConfig/UiTreeConfig.max_preedit_bytes`, no per-field/component
+  allocation. Strict UTF-8 scalar offset mapping, reject malformed or
+  oversized preedit without truncation. Selected committed bytes are
+  replaced only visually; editing preview cannot mutate caller text,
+  history or submit. Real commit uses the existing reducer/history.
+  Escape first cancels composition; editing/activation keys while
+  composing do not modify committed text. Focus changes centrally clear
+  retained composition, explicit cancel covers focus loss. Immediate and
+  retained both use the same painter and logical clipped caret area.
+  Independent prefix/preedit/suffix runs retain native kerning within runs;
+  full shaping, bidi and graphemes remain separate capabilities.
+- SDL adapter translates editing events and candidate area into logical
+  window coordinates; only the real UI demo opts into the native
+  composition hint (native candidates still provided by OS). Actual
+  synthetic SDL editing/commit/cancel/undo/Enter-guard events and GL preview
+  at 1120×700 dark / 720×560 light, visual review selected Cyrillic preedit
+  and underline; explicit DejaVuSerifCondensed fixture with 125 native
+  kerning pairs produces caret314,377. SDL candidate rectangle/caret
+  round-trip tested; native OS IME itself not tested. No claim that all
+  game/Viewer consumers already opt in.
+- Standalone Werror UI28/28, actual SDL/Mesa UI demo9/9 (7.11s), checked
+  ASan/UBSan UI13/13 (1.36s), LSan disabled. Root CPU274/274 (47.37s)
+  incl procedural_style/module_boundaries and relocated SDK13/13.
+  Root software GL46/46 (162.82s). Veinbash river1411 ticks/9 draws/
+  48556 triangles, same known V294 primary RGB variant (3/614400 pixels
+  vs V295 alternate, max78; no new image variant). Owner GPU, native
+  Windows/macOS, native IME and full game-scale tests remain open.
+  Appended C++ config/input fields require recompiling consumers.
+- Next: safely opt in Viewer and Veinbash immediate console + retained
+  menu/inventory routes; preserve raw keyboard authority and actually
+  validate no unintended console submission, transfers or gameplay actions.
 
 ### 28 декабря — V295: compact rare sparse index
 

@@ -40,7 +40,7 @@ UiTree *ui_tree_create(UiTreeConfig cfg) {
         return nullptr;
     size_t words = words_per_row * cfg.max_grid_tracks;
     if (!account(n, cfg.max_nodes, sizeof(Record) + 2 * sizeof(uint32_t)) || !account(n, cap, sizeof(uint32_t)) ||
-        !account(n, tracks, 4 * sizeof(float)) || !account(n, words, sizeof(uint64_t)))
+        !account(n, tracks, 4 * sizeof(float)) || !account(n, words, sizeof(uint64_t)) || !account(n,cfg.max_preedit_bytes,1))
         return nullptr;
     auto *t = static_cast<UiTree *>(calloc(1, sizeof(UiTree)));
     if (!t)
@@ -57,8 +57,10 @@ UiTree *ui_tree_create(UiTreeConfig cfg) {
     t->column_offsets = static_cast<float *>(malloc(tracks * sizeof(float)));
     t->row_offsets = static_cast<float *>(malloc(tracks * sizeof(float)));
     t->occupied = static_cast<uint64_t *>(malloc(words * sizeof(uint64_t)));
+    if(cfg.max_preedit_bytes)t->preedit.storage=static_cast<char *>(malloc(cfg.max_preedit_bytes));
+    t->preedit.capacity=cfg.max_preedit_bytes;
     if (!t->records || !t->hash || !t->preorder || !t->paint || !t->columns || !t->rows || !t->column_offsets ||
-        !t->row_offsets || !t->occupied) {
+        !t->row_offsets || !t->occupied || (cfg.max_preedit_bytes&&!t->preedit.storage)) {
         ui_tree_destroy(t);
         return nullptr;
     }
@@ -76,6 +78,7 @@ void ui_tree_destroy(UiTree *t) {
     free(t->column_offsets);
     free(t->row_offsets);
     free(t->occupied);
+    free(t->preedit.storage);
     free(t);
 }
 UiTreeStats ui_tree_stats(const UiTree *t) { return t ? UiTreeStats{t->count, t->bytes} : UiTreeStats{}; }
@@ -300,7 +303,7 @@ static TreeStatus layout_impl(UiTree *t, ecs::EcsWorld *world, const UiComponent
         viewport.height <= 0)
         return TREE_INVALID;
     if (t->world != world) {
-        t->active = t->focused = t->pending_virtual_list = {};
+        t->active = t->pending_virtual_list = {};tree_detail::set_focus(t,{});
         t->drag={};
         t->pointer_down = t->suppress_pointer = false;
     }

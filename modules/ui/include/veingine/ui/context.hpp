@@ -11,6 +11,7 @@ struct UiConfig {
     UiTexture white_texture; // caller supplies a white RGBA texture
     UiStyle style;
     UiPoint white_uv{.5f, .5f}; // use atlas white texel to batch solids and text together
+    size_t max_preedit_bytes{}; // opt-in transient composition storage, zero disables
 };
 enum UiKey : uint32_t {
     UI_LEFT = 1u << 0,
@@ -45,6 +46,14 @@ struct UiClipboard {
     bool (*read)(void *,size_t max_bytes,UiClipboardText *){};
     void (*release)(void *,UiClipboardText) noexcept{};
 };
+// Borrowed input-method editing event. Character offsets are Unicode scalars,
+// not bytes. -1 denotes unspecified; empty updated event cancels preview.
+struct UiPreeditEvent {
+    const char *text{};
+    size_t bytes{};
+    int32_t start=-1,length=-1;
+    bool updated{};
+};
 struct UiInput {
     UiPoint mouse;
     float wheel_y; // positive means scroll towards top
@@ -56,6 +65,8 @@ struct UiInput {
     uint64_t time_ns{}; // caller monotonic timestamp; stationary pointer snapshots advance hover
     bool pointer_available=true; // hover hint availability: false on window focus/pointer loss or cancellation
     const UiClipboard *clipboard{}; // borrowed through consuming frame/event
+    UiPreeditEvent preedit{};
+    bool cancel_preedit{}; // platform focus loss, explicit cancellation
 };
 struct UiStats {
     uint32_t vertices, commands;
@@ -72,4 +83,9 @@ UiStatus ui_set_style(UiContext *, const UiStyle &); // outside frame only
 UiId ui_hot(const UiContext *);
 UiId ui_active(const UiContext *);
 UiId ui_focused(const UiContext *);
+bool ui_preedit_active(const UiContext *);
+// Logical single-line text input area, with caret offset relative to x.
+// Valid for the focused, most recently processed immediate field.
+struct UiTextInputArea {UiRect rect{};float cursor{};};
+bool ui_text_input_area(const UiContext *,UiTextInputArea *);
 } // namespace veingine::ui

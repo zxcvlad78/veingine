@@ -94,7 +94,7 @@ bool ui_slider(UiContext *c, UiId id, UiRect r, float min, float max, float *val
 UiStatus ui_text_focus(UiContext *c,UiId id,bool move_to_end){
     if(!c)return UI_INVALID;
     if(c->in_frame)return UI_FRAME_STATE;
-    if(c->focus!=id||move_to_end){c->focus=id;c->edit={};c->active=0;}
+    if(c->focus!=id||move_to_end){c->focus=id;c->edit={};c->active=0;c->text_area_valid=false;detail::preedit_clear(c->preedit);}
     return UI_OK;
 }
 static UiEditResult edit_text(UiContext *c,UiId id,UiRect r,const UiFont &font,char *buffer,size_t cap,size_t *length,UiTextHistory *history){
@@ -107,7 +107,7 @@ static UiEditResult edit_text(UiContext *c,UiId id,UiRect r,const UiFont &font,c
     if(!detail::active_frame(c))return result;
     const bool same=c->focus==id;
     const bool pressed=c->input.left_pressed&&c->hot==id&&c->active==id;
-    if(pressed){c->focus=id;c->focus_touched=true;}
+    if(pressed){if(!same)detail::preedit_clear(c->preedit);c->focus=id;c->focus_touched=true;}
     const bool focused=c->focus==id;
     if(focused)c->focus_seen=true;
     const auto &s=c->config.style;
@@ -126,7 +126,13 @@ UiEditResult ui_text_input_update(UiContext *c,UiId id,UiRect r,const UiFont &fo
     return ui_text_input_update(c,id,r,font,buffer,cap,nullptr);
 }
 UiEditResult ui_text_input_update(UiContext *c,UiId id,UiRect r,const UiFont &font,char *buffer,size_t cap,UiTextHistory *history){
-    size_t length{};return edit_text(c,id,r,font,buffer,cap,&length,history);
+    size_t length{};auto result=edit_text(c,id,r,font,buffer,cap,&length,history);
+    if(result.focused&&detail::active_frame(c)&&c->config.max_preedit_bytes){
+        const auto &s=c->config.style;
+        c->text_area_valid=detail::text_input_area(c->edit,inset(r,s.padding),c->clips[c->clip_count-1],
+            font,1,fmaxf(1,s.border_width),buffer,length,&c->preedit,&c->text_area);
+    }
+    return result;
 }
 UiEditResult ui_text_input(UiContext *c,UiId id,UiRect r,const UiFont &font,char *buffer,size_t cap){
     return ui_text_input(c,id,r,font,buffer,cap,nullptr);
@@ -137,8 +143,10 @@ UiEditResult ui_text_input(UiContext *c,UiId id,UiRect r,const UiFont &font,char
     const auto &s=c->config.style;
     ui_fill(c,r,result.focused?s.active:detail::control_color(c,id));
     ui_border(c,r,s.border_width,result.focused?s.accent:s.border);
+    UiTextInputArea area{};
     if(!detail::text_edit_draw(c,c->edit,inset(r,s.padding),font,1,fmaxf(1,s.border_width),buffer,length,
-          result.focused,s.text,s.accent,s.text))detail::fail(c,UI_INVALID);
+          result.focused,s.text,s.accent,s.text,&c->preedit,result.focused&&c->config.max_preedit_bytes?&area:nullptr))detail::fail(c,UI_INVALID);
+    if(result.focused&&area.rect.width>0&&area.rect.height>0){c->text_area=area;c->text_area_valid=true;}
     return result;
 }
 } // namespace veingine::ui

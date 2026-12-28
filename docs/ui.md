@@ -44,7 +44,7 @@ The UI module owns ECS UI and low-level drawing. Two independent CMake projects:
   and clears the local edit history on submission, external completion
   or command-history navigation, never dispatching a command on replay.
 - `widgets.hpp`: panel, label, release-to-activate button, checkbox, clamped drag slider, single-line UTF-8 text field: mouse caret/drag selection, left/right/home/end, shift, select-all, backspace/delete, overflow-safe insertion of complete UTF-8 scalars, enter/escape, horizontal caret scrolling, focus cleared on outside click/omitted widget. Input and editable storage explicitly owned by app. Supply `UI_WORD` with left/right/backspace/delete for token navigation/deletion (SDL adapter: Ctrl, including Ctrl+Shift to extend selection). Left skips preceding whitespace then the preceding token run; right consumes the current run then subsequent whitespace. Unicode White_Space separates tokens, ASCII letters/digits/underscore and other non-ASCII non-whitespace scalars are identifier runs, ASCII punctuation forms a separate run. Existing selection collapses on unshifted movement, and deletion removes an existing selection first. No language-sensitive word or extended grapheme segmentation. One shared SDL keyboard mapping for the UI examples/viewer and Veinbash menu, console and inventory quantity field preserves caller-specific action routing; repeat navigation/deletion is accepted, repeated Enter/Space activation or clipboard shortcuts are not. No SDL dependency in the core.
-- `font.hpp`: accepts caller-defined sorted immutable glyph metadata and texture; optional atlas builder uses FreeType from selected font path and sorted disjoint Unicode ranges, explicit dimensions/glyph budget/fallback. One byte of coverage per texel (mask8), sampled as white RGB + coverage alpha with reserved opaque texel (0,0). Upload via graphics TextureFormat::mask8; no redundant RGB storage, identical compositing. Set texture after upload and `white_texture` to same atlas, `white_uv` to `{.5f/width,.5f/height}` to merge solids and text. `ui_font_release_pixels` after upload retains glyph and pair metrics, `ui_font_destroy` releases remaining data. UTF-8 decoder rejects overlong/surrogate/invalid sequences; scalar navigation, not full grapheme segmentation. Current layout is simple left-to-right glyph advances with optional native horizontal kerning; no full shaping/bidi/IME preedit. Clients can supply their own glyph and pair metadata. Glyphs missing from configured ranges fall back explicitly. No runtime font rasterization per frame.
+- `font.hpp`: accepts caller-defined sorted immutable glyph metadata and texture; optional atlas builder uses FreeType from selected font path and sorted disjoint Unicode ranges, explicit dimensions/glyph budget/fallback. One byte of coverage per texel (mask8), sampled as white RGB + coverage alpha with reserved opaque texel (0,0). Upload via graphics TextureFormat::mask8; no redundant RGB storage, identical compositing. Set texture after upload and `white_texture` to same atlas, `white_uv` to `{.5f/width,.5f/height}` to merge solids and text. `ui_font_release_pixels` after upload retains glyph and pair metrics, `ui_font_destroy` releases remaining data. UTF-8 decoder rejects overlong/surrogate/invalid sequences; scalar navigation, not full grapheme segmentation. Current layout is simple left-to-right glyph advances with optional native horizontal kerning; no full shaping/bidi. Optional single-line preedit is described below. Clients can supply their own glyph and pair metadata. Glyphs missing from configured ranges fall back explicitly. No runtime font rasterization per frame.
 
 ### Glyph lookup
 
@@ -78,11 +78,44 @@ must be finite with a finite, nonnegative adjusted advance. Layout,
 fitting, wrapping, drawing and caret selection use the same signed pair
 advance. Line breaks reset the previous glyph; independently drawn fitted
 suffixes start a separate run. Kerning is native horizontal positioning,
-not OpenType shaping, ligatures, bidi, grapheme or IME support. Neither
+not OpenType shaping, ligatures, bidi or grapheme segmentation. Neither
 FreeType calls nor allocation occur during frame text placement. The
 appended C++ fields preserve old aggregate source initialization; rebuild
 C++ consumers against the new native struct layout. The demo supports
 `--kerning`; existing app configurations remain opt-out by default.
+
+### Optional text composition
+
+Set `UiConfig::max_preedit_bytes` or `UiTreeConfig::max_preedit_bytes`
+to a positive explicit budget. Zero disables composition storage; there
+is one transient reserved buffer per router, never per field, node or
+history. Pass `UiInput::preedit` with `updated=true`, borrowed UTF-8
+bytes, scalar start/selection length (−1 unspecified); empty update
+clears. Invalid UTF-8, range or over-budget data clears rather than
+truncates the preview. A text editing update never commits bytes, even
+if the caller combines it with key/text data. `cancel_preedit` cancels on
+platform focus loss. Composition replaces the selected range only in
+the visual field and renders selection, underline and caret; committed
+buffer/history remain unchanged until normal `UiInput.text` commit.
+Keyboard edit/activation keys are consumed while composing and Escape
+first cancels; pointer press, explicit cancel, field/focus loss clear
+preview. No shaping, bidi, grapheme segmentation or candidate-list
+renderer. Each preview run uses normal scalar font advances/kerning.
+Rebuild native C++ clients after the appended config/input fields.
+
+`ui_text_input_area` and `ui_tree_text_input_area` expose the current
+logical clipped area and horizontal caret relative to its x; immediate
+query is opt-in. The shared SDL example adapter maps TEXT_EDITING scalar
+offsets and uses SDL_SetTextInputArea on its window owner thread. The UI
+demo opts into SDL_HINT_IME_IMPLEMENTED_UI="composition" before SDL
+initialization; actual candidate list remains native. Only opt in after
+all application input routes handle editing/commit, focus changes and
+native cancellation correctly. In particular, raw Escape, Tab, Enter or
+gameplay shortcuts must not bypass the composing editor's authority.
+Viewer and Veinbash integration remains separate from this core/demo slice.
+See [SDL_TextEditingEvent](https://wiki.libsdl.org/SDL3/SDL_TextEditingEvent),
+[SDL_SetTextInputArea](https://wiki.libsdl.org/SDL3/SDL_SetTextInputArea)
+and [SDL_ClearComposition](https://wiki.libsdl.org/SDL3/SDL_ClearComposition).
 
 ## Backend
 

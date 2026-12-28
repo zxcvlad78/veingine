@@ -486,7 +486,7 @@ static bool verify_wrap_smoke(const Demo &d,const UiDrawData &data){
 }
 int main(int argc, char **argv) {
     bool smoke = false, light = false, focus_scroll_smoke=false, kerning=false;
-    bool popup_smoke=false,popup_near_bottom=false,wrap_smoke=false;
+    bool popup_smoke=false,popup_near_bottom=false,wrap_smoke=false,preedit_smoke=false;
     const char *capture_path = nullptr, *path = nullptr;
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--smoke"))
@@ -499,6 +499,7 @@ int main(int argc, char **argv) {
             popup_smoke=smoke=true;
         else if (!strcmp(argv[i], "--wrapped-text-smoke"))
             wrap_smoke=smoke=true;
+        else if(!strcmp(argv[i],"--preedit-smoke"))preedit_smoke=smoke=true;
         else if (!strcmp(argv[i], "--kerning"))
             kerning = true;
         else if (!strcmp(argv[i], "--light"))
@@ -533,7 +534,9 @@ int main(int argc, char **argv) {
     RenderError error{};
     Texture font_texture{};
     UiGlRenderer render{};
-    check(window_open(&window, {"Veingine ECS UI", (popup_near_bottom||wrap_smoke)?720:1120, (popup_near_bottom||wrap_smoke)?560:700, 3, 3, 0, smoke, true}, &we), we.message);
+    if(!smoke||preedit_smoke)check(SDL_SetHint(SDL_HINT_IME_IMPLEMENTED_UI,"composition"),"SDL composition UI hint");
+    const bool narrow=popup_near_bottom||wrap_smoke||(preedit_smoke&&light);
+    check(window_open(&window, {"Veingine ECS UI", narrow?720:1120, narrow?560:700, 3, 3, 0, smoke, true}, &we), we.message);
     SDL_SetWindowMinimumSize(window.handle, 720, 560);
     if(smoke)check(keyboard_adapter_smoke(),"shared SDL keyboard event policy");
     check(texture_create(&font_texture, int(atlas.width), int(atlas.height), TextureFormat::mask8,
@@ -546,7 +549,7 @@ int main(int argc, char **argv) {
     const UiStyle style{colors.panel,colors.normal,colors.hover,colors.held,colors.border,colors.text,colors.accent,8,1,6};
     auto *ctx =
         ui_create({100000, 2048, 16, font_texture.id, style, {.5f / atlas.width, .5f / atlas.height}});
-    auto *tree = ui_tree_create({256, 16, 30});
+    auto *tree = ui_tree_create({256, 16, 30,sizeof(Demo::name)});
     Demo demo{};
     demo.world = ecs_create({256, ui_component_count()+1, 8});
     demo.font = &atlas.font;
@@ -598,12 +601,22 @@ int main(int argc, char **argv) {
             }
             const UiRect viewport{0, 0, float(w), float(h)};
             UiTreeRoute route{};
-            if(!layout_demo(viewport)||ui_tree_interact(tree,event,&route)!=TREE_OK)return false;
+            if(!layout_demo(viewport))return false;
+            const bool was_composing=ui_tree_preedit_active(tree);
+            if(ui_tree_interact(tree,event,&route)!=TREE_OK)return false;
             update(demo,(event.keys_pressed&UI_ENTER)?route.keyboard_target:EcsEntity{});
             if(route.layout_required&&!layout_demo(viewport))return false;
-            if(!smoke){const bool focused=ui_tree_focused(tree)==demo.name_field;
-                if(focused!=SDL_TextInputActive(window.handle))
-                    if(!(focused?SDL_StartTextInput(window.handle):SDL_StopTextInput(window.handle)))return false;
+            const bool focused=ui_tree_focused(tree)==demo.name_field;
+            if(!smoke){
+                const bool active=focused&&window_focused;
+                if(was_composing&&!ui_tree_preedit_active(tree)&&!event.preedit.updated&&!event.text_bytes&&SDL_TextInputActive(window.handle))
+                    if(!SDL_ClearComposition(window.handle))return false;
+                if(active!=SDL_TextInputActive(window.handle))
+                    if(!(active?SDL_StartTextInput(window.handle):SDL_StopTextInput(window.handle)))return false;
+            }
+            if(focused&&(!smoke||preedit_smoke)){
+                UiTextInputArea area{};
+                if(ui_tree_text_input_area(tree,&area)&&!ex::ui_apply_text_area(window.handle,area))return false;
             }
             return true;
         };
@@ -653,7 +666,39 @@ int main(int argc, char **argv) {
         const UiRect viewport{0, 0, float(w), float(h)};
         if (!layout_demo(viewport))
             break;
-        if(focus_scroll_smoke){
+        if(preedit_smoke){
+            if(frames==0){
+                const auto *node=static_cast<const ComputedNode *>(ecs_get_const(demo.world,demo.name_field,demo.ids.computed));
+                const UiPoint point{node->content.x+node->content.width*.5f,node->content.y+node->content.height*.5f};
+                SDL_Event select{};select.type=SDL_EVENT_KEY_DOWN;select.key.key=SDLK_A;select.key.mod=SDL_KMOD_CTRL;
+                SDL_Event text{};text.type=SDL_EVENT_TEXT_INPUT;text.text.text="Original";
+                SDL_Event edit{};edit.type=SDL_EVENT_TEXT_EDITING;edit.edit.text="Rune \xd0\x96";edit.edit.start=5;edit.edit.length=1;
+                ok=deliver(ex::ui_button_event(point,true))&&deliver(ex::ui_button_event(point,false))&&deliver(select)&&deliver(text)&&deliver(select)&&deliver(edit)&&
+                    ui_tree_preedit_active(tree)&&!strcmp(demo.name,"Original");
+                UiTextInputArea area{};SDL_Rect native{};int cursor{};
+                ok=ok&&ui_tree_text_input_area(tree,&area)&&SDL_GetTextInputArea(window.handle,&native,&cursor)&&
+                    native.w>0&&native.h>0&&cursor>=0&&cursor<=native.w&&fabsf(float(native.x+cursor)-(area.rect.x+area.cursor))<=1.f;
+                if(ok)printf("UI demo: %dx%d IME preedit, logical SDL candidate caret %d,%d PASS\n",w,h,native.x+cursor,native.y);
+            }else if(frames==1){
+                const auto h=ui_text_history_stats(demo.name_history);
+                SDL_Event enter{};enter.type=SDL_EVENT_KEY_DOWN;enter.key.key=SDLK_RETURN;
+                ok=deliver(enter)&&ui_tree_preedit_active(tree)&&!strcmp(demo.name,"Original")&&
+                    !static_cast<const TextField *>(ecs_get_const(demo.world,demo.name_field,demo.ids.text_field))->submitted&&
+                    ui_text_history_stats(demo.name_history).undo==h.undo;
+            }else if(frames==2){
+                const auto h=ui_text_history_stats(demo.name_history);
+                SDL_Event text{};text.type=SDL_EVENT_TEXT_INPUT;text.text.text="Rune \xd0\x96";
+                SDL_Event undo{};undo.type=SDL_EVENT_KEY_DOWN;undo.key.scancode=SDL_SCANCODE_Z;undo.key.mod=SDL_KMOD_CTRL;
+                SDL_Event redo=undo;redo.key.mod=SDL_Keymod(SDL_KMOD_CTRL|SDL_KMOD_SHIFT);
+                ok=deliver(text)&&!ui_tree_preedit_active(tree)&&!strcmp(demo.name,"Rune \xd0\x96")&&
+                    ui_text_history_stats(demo.name_history).undo==h.undo+1&&deliver(undo)&&!strcmp(demo.name,"Original")&&
+                    deliver(redo)&&!strcmp(demo.name,"Rune \xd0\x96");
+                SDL_Event edit{};edit.type=SDL_EVENT_TEXT_EDITING;edit.edit.text="Cancel";edit.edit.start=6;edit.edit.length=0;
+                SDL_Event escape{};escape.type=SDL_EVENT_KEY_DOWN;escape.key.key=SDLK_ESCAPE;
+                ok=ok&&deliver(edit)&&ui_tree_preedit_active(tree)&&deliver(escape)&&!ui_tree_preedit_active(tree)&&
+                    !strcmp(demo.name,"Rune \xd0\x96")&&ui_tree_focused(tree)==demo.name_field;
+            }
+        }else if(focus_scroll_smoke){
             // Actual SDL key events follow the same adapter, input routing,
             // layout_required/rebind and draw path as the normal UI demo.
             const auto *n=static_cast<const ComputedNode *>(ecs_get_const(demo.world,demo.inc,demo.ids.computed));
@@ -811,6 +856,12 @@ int main(int argc, char **argv) {
         glClear(GL_COLOR_BUFFER_BIT);
         if (!ui_gl_draw(&render, data, w, h, {0, 0, pw, ph}, &error))
             break;
+        if(preedit_smoke){
+            if(frames==0&&!capture(pw,ph,capture_path,&error))break;
+            if(frames==2){success=!ui_tree_preedit_active(tree)&&!strcmp(demo.name,"Rune \xd0\x96");
+                if(success)puts("UI demo: SDL editing/commit/cancel/undo and GL preview PASS");
+                break;}
+        }
         if(wrap_smoke){
             success=ui_tree_tooltip(tree)==demo.inc&&verify_wrap_smoke(demo,data)&&capture(pw,ph,capture_path,&error);
             break;

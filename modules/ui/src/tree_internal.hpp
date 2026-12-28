@@ -62,6 +62,7 @@ struct UiTree {
     uint64_t version;
     ui::UiRect viewport;
     ecs::EcsEntity active,focused;
+    detail::Preedit preedit;
     DragGesture drag;
     ecs::EcsEntity tooltip_source;
     uint64_t tooltip_since,tooltip_last;
@@ -73,6 +74,7 @@ struct UiTree {
 namespace tree_detail {
 inline bool anchored_popup(const Record &r){return r.popup&&r.popup->placement!=PopupPlacement::Authored;}
 bool same(ecs::EcsEntity, ecs::EcsEntity);
+void set_focus(UiTree *,ecs::EcsEntity);
 bool current(const UiTree *);
 bool shown(const Record &);
 bool hit(const Record &,UiPoint);

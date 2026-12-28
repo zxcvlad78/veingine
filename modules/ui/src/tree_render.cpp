@@ -54,7 +54,7 @@ void radio_move(UiTree *t,uint32_t n,bool backwards){
         last=i;
     }
     const auto chosen=backwards?(prior!=none?prior:last):(next!=none?next:first);
-    if(chosen!=none){t->focused=t->records[chosen].entity;if(tree_detail::combo_trigger(t,r.parent)==none)select_radio(t,chosen);}
+    if(chosen!=none){tree_detail::set_focus(t,t->records[chosen].entity);if(tree_detail::combo_trigger(t,r.parent)==none)select_radio(t,chosen);}
 }
 TreeStatus close_popup(UiTree *t,uint32_t n){
     if(n==none||!t->records[n].popup||!t->records[n].popup->open)return TREE_INVALID;
@@ -70,7 +70,7 @@ TreeStatus close_popup(UiTree *t,uint32_t n){
         clear_interaction(r);
     }
     root.visible=false;
-    if(owns_focus||root.popup->modal)t->focused=restore;
+    if(owns_focus||root.popup->modal)tree_detail::set_focus(t,restore);
     tree_detail::refresh_paint(t);tree_detail::validate_focus(t);return TREE_OK;
 }
 }
@@ -118,12 +118,13 @@ TreeStatus ui_tree_popup_open(UiTree *t,ecs::EcsEntity e){
     if(const auto *visibility=static_cast<const Visibility *>(ecs::ecs_get_const(t->world,e,t->ids.visibility));visibility&&!visibility->visible)return TREE_INVALID;
     tree_detail::tooltip_reset(t);
     r.popup->return_focus=ui_tree_focused(t);r.popup->open=true;
-    if(r.popup->modal){t->focused={};cancel_capture(t);}
+    if(r.popup->modal){tree_detail::set_focus(t,{});cancel_capture(t);}
     else if(t->drag.view.source.entity.generation)cancel_capture(t);
     t->valid=false;return TREE_OK;
 }
 TreeStatus ui_tree_popup_close(UiTree *t,ecs::EcsEntity e){return tree_detail::current(t)?close_popup(t,tree_detail::record_index(t,e)):TREE_STALE;}
-TreeStatus ui_tree_interact(UiTree *t,const UiInput &input,UiTreeRoute *route){
+TreeStatus ui_tree_interact(UiTree *t,const UiInput &raw,UiTreeRoute *route){
+    auto input=raw;
     UiTreeRoute result{};result.pointer_consumed=result.wheel_consumed=result.keyboard_consumed=true;
     if(route)*route=result;
     if(!tree_detail::current(t)){if(t&&t->drag.view.source.entity.generation)cancel_capture(t);return TREE_STALE;}
@@ -133,6 +134,8 @@ TreeStatus ui_tree_interact(UiTree *t,const UiInput &input,UiTreeRoute *route){
     }
     t->pointer_down=input.left_down;
     clear_interactions(t);tree_detail::validate_focus(t);const auto previous_focus=t->focused;
+    const auto current_focus=tree_detail::focused_index(t);
+    detail::preedit_route(t->preedit,input,current_focus!=none&&t->records[current_focus].text_field);
     const uint32_t top=top_popup(t);
     const bool escape=(input.keys_pressed&UI_ESCAPE)!=0;
     if(escape&&t->drag.view.source.entity.generation){
@@ -184,10 +187,10 @@ TreeStatus ui_tree_interact(UiTree *t,const UiInput &input,UiTreeRoute *route){
     else tree_detail::tooltip_update(t,hover_hint,input);
     const bool press=input.left_pressed&&!t->active.generation&&hot.generation&&!t->suppress_pointer;
     if(press){t->active=hot;const auto n=tree_detail::record_index(t,hot);
-        if(focusable(t,n))t->focused=hot;
+        if(focusable(t,n))tree_detail::set_focus(t,hot);
         tree_detail::drag_begin(t,n,input.mouse);
     }
-    if(input.left_pressed&&!modal&&layer==none&&!t->suppress_pointer&&(!hot.generation||!focusable(t,tree_detail::record_index(t,hot))))t->focused={};
+    if(input.left_pressed&&!modal&&layer==none&&!t->suppress_pointer&&(!hot.generation||!focusable(t,tree_detail::record_index(t,hot))))tree_detail::set_focus(t,{});
     if(hot.generation)t->records[tree_detail::record_index(t,hot)].interaction->hovered=true;
     const bool drag_owned=tree_detail::drag_step(t,hot,input,result);
     uint32_t pointer_slider=none,pointer_field=none,pointer_choice=none,activate=none;
@@ -285,7 +288,7 @@ TreeStatus ui_tree_interact(UiTree *t,const UiInput &input,UiTreeRoute *route){
                     }
                 }
                 bool seek=first==none||target<first||target>last;
-                if(!seek&&chosen!=none)t->focused=t->records[chosen].entity;
+                if(!seek&&chosen!=none)tree_detail::set_focus(t,t->records[chosen].entity);
                 else if(!seek&&backwards&&first){target=first-1;seek=true;}
                 else if(!seek&&!backwards&&last+1<count){target=last+1;seek=true;}
                 if(seek){

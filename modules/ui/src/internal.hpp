@@ -5,6 +5,7 @@
 #include "veingine/ui/font.hpp"
 #include "veingine/ui/layout.hpp"
 #include "veingine/ui/text_edit.hpp"
+#include "text_preedit.hpp"
 #include <math.h>
 
 namespace veingine::ui {
@@ -24,6 +25,9 @@ struct UiContext {
     UiStatus status;
     UiId hot, active, focus;
     UiTextEditState edit;
+    detail::Preedit preedit;
+    UiTextInputArea text_area{};
+    bool text_area_valid{};
     bool in_frame, published, focus_touched, focus_seen, wheel_used;
     size_t allocated_bytes;
 };
@@ -87,7 +91,9 @@ bool text_buffer_length(const char *,size_t,size_t *);
 bool text_edit(UiTextEditState &,UiRect,const UiFont &,float scale,float caret_width,
                char *,size_t,const UiInput &,bool focused,bool already_focused,bool pressed,bool dragging,
                size_t *length,UiEditResult *,UiTextHistory *history=nullptr);
+bool text_input_area(const UiTextEditState &,UiRect inner,UiRect clip,const UiFont &,float scale,float caret_width,
+                     const char *,size_t,const Preedit *,UiTextInputArea *);
 bool text_edit_draw(UiContext *,const UiTextEditState &,UiRect,const UiFont &,float scale,float caret_width,
-                    const char *,size_t,bool focused,UiColor text,UiColor selection,UiColor caret);
+                    const char *,size_t,bool focused,UiColor text,UiColor selection,UiColor caret,const Preedit *preedit=nullptr,UiTextInputArea *area=nullptr);
 } // namespace detail
 } // namespace veingine::ui

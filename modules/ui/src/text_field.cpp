@@ -50,6 +50,21 @@ bool text_field_draw(const UiTree *t,const Record &r,UiContext *ctx){
     const auto &v=skin?*skin:fallback;
     const bool focused=!r.disabled&&same(t->focused,r.entity);
     return detail::text_edit_draw(ctx,field.edit,r.computed.content,*font(t,r)->font,scale,v.caret_width,
-            field.bytes,length,focused,r.disabled?v.disabled_text:color?color->color:palette.text,v.selection,v.caret);
+            field.bytes,length,focused,r.disabled?v.disabled_text:color?color->color:palette.text,v.selection,v.caret,&t->preedit);
+}
+bool text_field_area(const UiTree *t,const Record &r,UiTextInputArea *out){
+    float scale{};size_t length{};
+    if(r.disabled||!text_field_valid(t,r,&scale,&length))return false;
+    const auto *skin=style(t,r);const auto &field=*r.text_field;
+    return detail::text_input_area(field.edit,r.computed.content,r.computed.clip,*font(t,r)->font,scale,
+        skin?skin->caret_width:1,field.bytes,length,&t->preedit,out);
 }
 } // namespace veingine::ui::tree_detail
+
+namespace veingine::ui {
+bool ui_tree_text_input_area(const UiTree *t,UiTextInputArea *out){
+    if(!out||!ui_tree_focused(t).generation)return false;
+    const auto &r=t->records[tree_detail::focused_index(t)];
+    return r.text_field&&tree_detail::text_field_area(t,r,out);
+}
+}

@@ -2995,3 +2995,26 @@ ASan/UBSan13/13 (6.00s), headless game6/6 (8.18s), LSan disabled.
 River metrics unchanged 1411 ticks/9 draws/48556 triangles; exact V294
 alternate RGB image (0/614400 differing pixels against alternate,
 3/614400 against primary, max78). No owner GPU/Windows/macOS runtime.
+
+
+## V296 optional single-line UI preedit (28 December 2026)
+
+Actual V295 SDL event adapter ignored editing events, accepted committed
+UTF-8; native OS IME could still appear under default SDL behavior.
+Explicit shared router buffer and strict scalar offset validation tested
+in native immediate and retained fields: 15 valid offset combinations,
+14 malformed/capacity cases, complete commit/undo and no preview mutation,
+focus/cancel/Enter and mixed event guards, geometry and output digest.
+Standalone UI Release28/28, checked ASan/UBSan UI13/13 (1.36s, LSan
+disabled), actual SDL/Mesa demo9/9 (7.11s). Actual preview captured at
+1120×700 dark and 720×560 light with native SDL candidate-area coordinates
+and selected Cyrillic scalar. Licensed explicit DejaVuSerifCondensed
+fixture with125 actual kerning pairs and logical caret314,377. These are
+synthetic SDL event paths in real executable with software GL, not a live
+OS input method test. Root Release Werror incremental146 steps and CPU
+274/274 (47.37s), relocated SDK13/13, root software GL46/46 (162.82s).
+River1411ticks/9 draws/48556 triangles, same previous primary RGB hash
+564b119ef4e233ffea1458e32a418700033cf8a7fd8832c0b51f240351e00c3b;
+3 differing pixels vs known alternate (max78), no new image variant.
+Viewer/game consumer opt-in, native OS IME/Windows/macOS and owner GPU
+verification are open.
