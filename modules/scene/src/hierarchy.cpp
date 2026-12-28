@@ -1,3 +1,4 @@
+#include "veingine/algorithm/mix64.hpp"
 #include "veingine/scene/hierarchy.hpp"
 #include "veingine/ecs/query.hpp"
 #include <stdlib.h>
@@ -78,12 +79,7 @@ HierarchyStats hierarchy_stats(const Hierarchy *h) {
     return h ? HierarchyStats{h->nodes, h->bytes} : HierarchyStats{};
 }
 static uint32_t slot(const Hierarchy *h, ecs::EcsEntity e) {
-    uint64_t x = (uint64_t(e.generation) << 32) | e.index;
-    x ^= x >> 30;
-    x *= UINT64_C(0xbf58476d1ce4e5b9);
-    x ^= x >> 27;
-    x *= UINT64_C(0x94d049bb133111eb);
-    x ^= x >> 31;
+    const uint64_t x = algorithm::splitmix64_finalize((uint64_t(e.generation) << 32) | e.index);
     const uint32_t mask = h->hash_capacity - 1;
     uint32_t i = uint32_t(x) & mask;
     while (h->hash[i]) {

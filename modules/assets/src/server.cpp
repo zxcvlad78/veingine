@@ -1,3 +1,4 @@
+#include "veingine/algorithm/mix64.hpp"
 #include "veingine/algorithm/identity.hpp"
 #include "veingine/assets/read_pass.hpp"
 #include "internal.hpp"
@@ -33,11 +34,7 @@ uint64_t key_hash(const char *key, size_t n, uint32_t type, uint64_t variant, bo
     h ^= type;
     h *= UINT64_C(0x100000001b3);
     h ^= memory;
-    h ^= h >> 30;
-    h *= UINT64_C(0xbf58476d1ce4e5b9);
-    h ^= h >> 27;
-    h *= UINT64_C(0x94d049bb133111eb);
-    return h ^ (h >> 31);
+    return algorithm::splitmix64_finalize(h);
 }
 uint32_t key_slot(const AssetServer *s, uint64_t hash, size_t length, uint32_t type, uint64_t variant,
                   bool memory) {

@@ -2887,3 +2887,21 @@ not only timing. Native root Release Werror CPU allowlist271/271
 standalone UI Debug ASan/UBSan13/13 (1.51s), LSan disabled.
 Actual Veinbash river same simulation/render budgets; 0/614400 differing RGB pixels, maximum per-channel difference 0 vs V288.
 No owner GPU, native OS or game-scale FPS assertion.
+
+
+## V290 deterministic shared integer primitive (28 December 2026)
+
+`veingine_algorithm_mix64_test` validates ten reference vectors and
+one million generated inputs with a canonical independent digest
+f07cf2a785f774fb (unsigned modulo arithmetic). The installed SDK uses the
+same fixture against the relocated public header. The legacy and common
+leaf routines also emitted identical optimized instruction bodies in a
+controlled GCC codegen fixture; no runtime throughput claim.
+`veingine_assets_catalog_test` verifies lexical order of 1024 actual
+permuted filesystem keys plus prior catalog cases. Full cold Linux Release
+Werror 1186 steps, CPU allowlist272/272 (57.22s), actual SDL/Mesa
+GL44/44 (199.76s), relocated SDK recheck13/13, independent scene
+module and dependencies Debug ASan/UBSan37/37 (6.61s), LSan
+disabled. Existing seeded map, weather, recruitment, anatomy and world
+save tests, actual Veinbash river frame 0/614400 differing pixels.
+No new native Windows/macOS, WAN, .NET runtime or owner GPU verification.

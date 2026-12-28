@@ -7,6 +7,9 @@ option(VEINGINE_ECS_CHECK_ACCESS "Check scheduler ECS access declarations in non
 if(NOT TARGET veingine::memory)
     add_subdirectory("../memory" "${CMAKE_CURRENT_BINARY_DIR}/dependencies/memory")
 endif()
+if(NOT TARGET veingine::algorithm)
+    add_subdirectory("../algorithm" "${CMAKE_CURRENT_BINARY_DIR}/dependencies/algorithm")
+endif()
 add_library(veingine_ecs STATIC
     src/ecs.cpp src/access.cpp src/component.cpp src/table.cpp
     src/sparse.cpp src/entity.cpp src/query.cpp)
@@ -17,7 +20,7 @@ target_include_directories(veingine_ecs PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 veingine_enable_warnings(veingine_ecs)
-target_link_libraries(veingine_ecs PRIVATE veingine::memory)
+target_link_libraries(veingine_ecs PRIVATE veingine::memory veingine::algorithm)
 add_library(veingine::ecs ALIAS veingine_ecs)
 if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))
     enable_testing()

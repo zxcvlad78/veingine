@@ -88,3 +88,18 @@ with exact retained allocation sizes and paint digests. Ordered/flat
 fixtures remain approximately neutral; no global FPS or full-project
 closure claim. CPU allowlist271/271, real GL44/44, standalone UI
 ASan/UBSan13/13 (LSan disabled). Other audit and roadmap items remain open.
+
+
+## V290 shared algorithm P2 recheck (28 December 2026)
+
+Nine identical integer output permutations and the separate AssetCatalog
+heap sort are now consolidated under the algorithm module. Caller-owned
+key construction/RNG state and lexical path policy are unchanged.
+Independent reference digest f07cf2a785f774fb for one million values,
+installed SDK mixer test, identical optimized leaf codegen and actual
+1024-path catalog oracle. Fresh Werror root CPU272/272, GL44/44,
+SDK recheck13/13, standalone scene+dependencies ASan/UBSan37/37
+(LSan disabled). Actual river framebuffer unchanged 614400/614400 pixels.
+No blanket replacement of unrelated sorts, crypto/authorization or
+global performance assertion. Remaining source monoliths and core
+capabilities still require targeted verification.

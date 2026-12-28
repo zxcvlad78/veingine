@@ -1,3 +1,4 @@
+#include "veingine/algorithm/mix64.hpp"
 #include "detail.hpp"
 
 namespace veingine::ecs {
@@ -9,11 +10,7 @@ uint64_t hash_types(EcsTypes types) {
         h *= UINT64_C(0x100000001b3);
     }
     // Finalize before masking the open-address hash table index.
-    h ^= h >> 30;
-    h *= UINT64_C(0xbf58476d1ce4e5b9);
-    h ^= h >> 27;
-    h *= UINT64_C(0x94d049bb133111eb);
-    return h ^ (h >> 31);
+    return algorithm::splitmix64_finalize(h);
 }
 size_t hash_slot(const EcsWorld *w, EcsTypes types, uint64_t hash) {
     size_t i = static_cast<size_t>(hash) & (w->hash_capacity - 1);

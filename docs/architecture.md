@@ -59,11 +59,11 @@ external dependencies are described in [build](build.md).
 | memory, threading, loop, spatial, platform | none |
 | algorithm, jobs | threading |
 | assets | threading, algorithm |
-| ecs | memory |
+| ecs | memory, algorithm |
 | schema | ecs, assets, memory, algorithm |
 | animation | assets, ecs, schema |
 | schedule | ecs, jobs, loop |
-| scene | ecs, schema |
+| scene | ecs, schema, algorithm |
 | level | scene, schema, assets, memory, algorithm |
 | physics | scene, assets, algorithm, threading (Jolt) |
 | script | schedule, assets, algorithm, threading |
@@ -81,6 +81,18 @@ external dependencies are described in [build](build.md).
 Root CMake composes targets; it checks the real dependency graph and compiles
 public headers independently. Engine modules never depend on game/example/editor
 code. See the [complete module index](README.md) for public headers and tests.
+
+## Deterministic integer mixing and lexical ordering
+
+`algorithm/mix64.hpp` defines the exact stateless SplitMix64 output
+permutation with unsigned modulo-2^64 arithmetic. The caller still owns
+its input encoding, accumulator, RNG state advance and index reduction.
+This is not a cryptographic primitive or an authentication mechanism.
+ECS, scene, assets, UI, physics and Veinbash each keep their existing key
+construction, generation checks, weather/appearance and sampling rules.
+One native/SDK independent million-value digest validates the exact
+permutation. AssetCatalog uses the existing common heapsort with bytewise
+strcmp; no file format or lexical policy change.
 
 ## Unicode scalar decoding
 

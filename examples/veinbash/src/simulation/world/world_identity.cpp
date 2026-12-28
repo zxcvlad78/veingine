@@ -1,3 +1,4 @@
+#include "veingine/algorithm/mix64.hpp"
 #include "simulation/world/world_identity.hpp"
 #include "veingine/net/replication.hpp"
 #include "veingine/algorithm/heap_sort.hpp"
@@ -10,13 +11,11 @@
 namespace veingine::examples::veinbash {
 namespace {
 struct Entry {uint64_t id;ecs::EcsEntity entity;};
-// SplitMix64 finalizer: spread monotonic external IDs over a power-of-two table.
-uint64_t hash(uint64_t x){x^=x>>30;x*=UINT64_C(0xbf58476d1ce4e5b9);x^=x>>27;x*=UINT64_C(0x94d049bb133111eb);return x^(x>>31);}
 }
 struct WorldIdentityIndex {Entry *entries;size_t capacity,used;uint64_t issued;uint32_t reserved;bool valid;};
 namespace {
 Entry *slot(const WorldIdentityIndex &index,uint64_t id){
-    size_t i=size_t(hash(id))&(index.capacity-1);
+    size_t i=size_t(algorithm::splitmix64_finalize(id))&(index.capacity-1);
     // Admission ensures at least half the slots are empty, even with stale rows.
     for(size_t n=0;n<index.capacity;++n){auto *e=index.entries+i;if(!e->id||e->id==id)return e;i=(i+1)&(index.capacity-1);}
     return nullptr;

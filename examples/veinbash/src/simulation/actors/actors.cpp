@@ -1,3 +1,4 @@
+#include "veingine/algorithm/mix64.hpp"
 #include "simulation/world/world_identity.hpp"
 #include "simulation/actors/actor_detail.hpp"
 #include "simulation/actors/mobility.hpp"
@@ -33,21 +34,15 @@ float actor_max_collision_radius(const PrefabDefinition &def){
     return actor_collision_radius(def,prefab_scale_max(def));
 }
 namespace {
-uint64_t mix_seed(uint64_t seed){
-    // SplitMix64 finalizer. Stable deterministic sampling, no global RNG.
-    seed=(seed^(seed>>30))*UINT64_C(0xbf58476d1ce4e5b9);
-    seed=(seed^(seed>>27))*UINT64_C(0x94d049bb133111eb);
-    return seed^(seed>>31);
-}
 uint64_t appearance_seed(const ActorSpawn &spawn,uint64_t serial){
-    return spawn.appearance_seed?spawn.appearance_seed:mix_seed(serial);
+    return spawn.appearance_seed?spawn.appearance_seed:algorithm::splitmix64_finalize(serial);
 }
 float spawn_scale(const PrefabDefinition &def,const ActorSpawn &spawn,uint64_t seed){
     if(!isfinite(spawn.body_scale)||spawn.body_scale<0||
        !isfinite(prefab_scale_min(def))||!isfinite(prefab_scale_max(def))||!(prefab_scale_min(def)>0)||prefab_scale_min(def)>prefab_scale_max(def))return NAN;
     if(spawn.body_scale)return spawn.body_scale>=prefab_scale_min(def)&&spawn.body_scale<=prefab_scale_max(def)?spawn.body_scale:NAN;
     if(prefab_scale_min(def)==prefab_scale_max(def))return prefab_scale_min(def);
-    const double u=double(mix_seed(seed)>>11)*0x1p-53;
+    const double u=double(algorithm::splitmix64_finalize(seed)>>11)*0x1p-53;
     return float(double(prefab_scale_min(def))+(double(prefab_scale_max(def))-prefab_scale_min(def))*u);
 }
 }

@@ -1,3 +1,4 @@
+#include "veingine/algorithm/mix64.hpp"
 #include "tree_internal.hpp"
 #include "veingine/algorithm/heap_sort.hpp"
 #include "veingine/ecs/component.hpp"
@@ -187,12 +188,7 @@ ecs::EcsStatus ui_node_spawn(ecs::EcsWorld *world, const UiComponents &ids, cons
     return ecs::ECS_OK;
 }
 static uint32_t hash_entity(ecs::EcsEntity e, uint32_t mask) {
-    uint64_t x = (uint64_t(e.generation) << 32) | e.index;
-    x ^= x >> 30;
-    x *= UINT64_C(0xbf58476d1ce4e5b9);
-    x ^= x >> 27;
-    x *= UINT64_C(0x94d049bb133111eb);
-    x ^= x >> 31;
+    const uint64_t x = algorithm::splitmix64_finalize((uint64_t(e.generation) << 32) | e.index);
     return uint32_t(x) & mask;
 }
 uint32_t tree_detail::record_index(const UiTree *t, ecs::EcsEntity e) {

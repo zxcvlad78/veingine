@@ -1,3 +1,4 @@
+#include "veingine/algorithm/heap_sort.hpp"
 #include "veingine/assets/file_metadata.hpp"
 #include "veingine/assets/catalog.hpp"
 #include "internal.hpp"
@@ -34,29 +35,9 @@ void message(char *error, size_t capacity, const char *reason, int system_error 
 }
 
 
-void sift(char **paths, uint32_t root, uint32_t count) {
-    while (root < count / 2) {
-        uint32_t child = root * 2 + 1;
-        if (child + 1 < count && strcmp(paths[child], paths[child + 1]) < 0)
-            ++child;
-        if (strcmp(paths[root], paths[child]) >= 0)
-            break;
-        char *tmp = paths[root];
-        paths[root] = paths[child];
-        paths[child] = tmp;
-        root = child;
-    }
-}
-
 void sort_paths(AssetCatalog *catalog) {
-    for (uint32_t i = catalog->count / 2; i; --i)
-        sift(catalog->paths, i - 1, catalog->count);
-    for (uint32_t i = catalog->count; i > 1; --i) {
-        char *tmp = catalog->paths[0];
-        catalog->paths[0] = catalog->paths[i - 1];
-        catalog->paths[i - 1] = tmp;
-        sift(catalog->paths, 0, i - 1);
-    }
+    algorithm::heap_sort(catalog->paths, catalog->count,
+                         [](const char *a, const char *b) { return strcmp(a, b) < 0; });
 }
 
 int open_root(const char *root) {

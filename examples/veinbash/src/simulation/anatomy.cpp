@@ -1,3 +1,4 @@
+#include "veingine/algorithm/mix64.hpp"
 #include "simulation/anatomy.hpp"
 #include "simulation/actors/mobility.hpp"
 #include "content/content.hpp"
@@ -43,7 +44,6 @@ bool data_schema(const schema::Schema *s){
 }
 // SplitMix64 finalizer: stable numeric arbitration, not a random stream or
 // network identity. The match tick is restored by MatchSave.
-uint64_t mix(uint64_t x){x=(x^(x>>30))*UINT64_C(0xbf58476d1ce4e5b9);x=(x^(x>>27))*UINT64_C(0x94d049bb133111eb);return x^(x>>31);}
 }
 struct Anatomy {
     Layout *layouts;Part *parts;uint32_t *by_prefab;Support *supports;SlotRule *rules;uint64_t *mapped_items;
@@ -550,8 +550,8 @@ bool anatomy_plan_select(const World &w,const AnatomyImpactPlan &plan,uint64_t a
     }
     if(last==UINT32_MAX){*out={};return true;}
     if(!isfinite(total)||!(total>0))return false;
-    const uint64_t mixed_target=mix(target);
-    const uint64_t bits=mix(mix(attacker)^((mixed_target<<1)|(mixed_target>>63))^mix(tick));
+    const uint64_t mixed_target=algorithm::splitmix64_finalize(target);
+    const uint64_t bits=algorithm::splitmix64_finalize(algorithm::splitmix64_finalize(attacker)^((mixed_target<<1)|(mixed_target>>63))^algorithm::splitmix64_finalize(tick));
     const double sample=double(bits>>11)*0x1.0p-53*total;
     double accumulated=0;
     for(uint32_t i=0;i<layout.count;++i){

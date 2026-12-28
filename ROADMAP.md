@@ -118,6 +118,10 @@
 - [ ] Закрывать подтверждённые замечания [архитектурного аудита](docs/architecture-audit-2026-12-23.md)
   и отдельного локального Astra review; сверять статус с текущим кодом, не
   объявлять все дефекты закрытыми по одному CTest.
+- [x] Shared deterministic integer finalizer across nine existing
+  callsites, explicit standalone ECS/scene dependencies, exact fixed and
+  million-value native/SDK oracle, unchanged seed/identity semantics;
+  AssetCatalog reuses shared lexical heapsort with 1024 real file keys.
 - [x] ECS/scene: reusable checked sparse read view over existing pools, exact
   generational lookups, version/scope lifetime and measured 100k visibility
   traversal; no additional per-entity storage.

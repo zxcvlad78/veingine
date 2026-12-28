@@ -24,7 +24,33 @@ static void file_at(int directory, const char *path) {
     CHECK(close(fd) == 0);
 }
 
+static void larger_order() {
+    constexpr uint32_t count = 1024;
+    char root[] = "/tmp/veingine-asset-catalog-order-XXXXXX";
+    CHECK(mkdtemp(root));
+    const int fd = open(root, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    CHECK(fd >= 0);
+    char path[32]{};
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t key = (i * 37 + 19) % count;
+        CHECK(snprintf(path, sizeof(path), "asset-%04u", key) == 10);
+        file_at(fd, path);
+    }
+    auto *catalog = asset_catalog_create(root, count, 0, sizeof(path), nullptr, 0);
+    CHECK(catalog && asset_catalog_count(catalog) == count);
+    const auto *paths = asset_catalog_paths(catalog);
+    CHECK(paths);
+    for (uint32_t i = 0; i < count; ++i) {
+        CHECK(snprintf(path, sizeof(path), "asset-%04u", i) == 10);
+        CHECK(!strcmp(paths[i], path));
+        CHECK(unlinkat(fd, path, 0) == 0);
+    }
+    asset_catalog_destroy(catalog);
+    CHECK(close(fd) == 0 && rmdir(root) == 0);
+}
+
 int main() {
+    larger_order();
     char root[] = "/tmp/veingine-asset-catalog-XXXXXX";
     CHECK(mkdtemp(root));
     int fd = open(root, O_RDONLY | O_DIRECTORY | O_CLOEXEC);

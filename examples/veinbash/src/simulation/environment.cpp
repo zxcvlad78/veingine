@@ -1,3 +1,4 @@
+#include "veingine/algorithm/mix64.hpp"
 #include "simulation/environment.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
@@ -33,10 +34,8 @@ EnvironmentTone multiply_lerp(const EnvironmentTone &a,const EnvironmentTone &b,
 }
 // SplitMix64 (Steele, Lea, Flood), deterministic integer-only state transition.
 uint64_t random(uint64_t &s){
-    uint64_t z=(s+=UINT64_C(0x9e3779b97f4a7c15));
-    z=(z^(z>>30))*UINT64_C(0xbf58476d1ce4e5b9);
-    z=(z^(z>>27))*UINT64_C(0x94d049bb133111eb);
-    return z^(z>>31);
+    s+=UINT64_C(0x9e3779b97f4a7c15);
+    return algorithm::splitmix64_finalize(s);
 }
 WeatherTiming timing(const EnvironmentRuntime &r,uint32_t i){
     if(r.climate)return r.climate->timings[i];

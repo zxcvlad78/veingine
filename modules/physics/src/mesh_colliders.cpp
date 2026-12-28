@@ -1,3 +1,4 @@
+#include "veingine/algorithm/mix64.hpp"
 #include "world_internal.hpp"
 #include "triangle_geometry.hpp"
 #include "veingine/physics/schema.hpp"
@@ -37,7 +38,7 @@ uint64_t hash(const Key &key){
     uint32_t bits{};const float margin=key.margin==0?0:key.margin;memcpy(&bits,&margin,sizeof(bits));
     uint64_t h=key.handle.owner^(uint64_t(key.handle.slot)<<32)^key.handle.generation;
     h^=uint64_t(key.kind)*UINT64_C(0xd6e8feb86659fd93);h^=key.revision*UINT64_C(0x9e3779b97f4a7c15);h^=uint64_t(bits)*UINT64_C(0xbf58476d1ce4e5b9);
-    h^=h>>30;h*=UINT64_C(0xbf58476d1ce4e5b9);h^=h>>27;h*=UINT64_C(0x94d049bb133111eb);return h^(h>>31);
+    return algorithm::splitmix64_finalize(h);
 }
 uint32_t home(const Cache &c,uint32_t mask,const Key &key){
     uint32_t i=uint32_t(hash(key))&mask;

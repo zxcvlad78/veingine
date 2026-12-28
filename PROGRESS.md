@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V289 — retained UI sibling-group ordering (28.12.2026). Ранее записанные
+Текущий проверенный срез: V290 — shared deterministic integer finalizer (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -25,11 +25,48 @@
   измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний full verified build V289: Linux Release Werror CPU allowlist
-  271/271, actual SDL/Mesa GL44/44, nested relocated SDK12/12;
-  standalone UI Debug ASan/UBSan13/13 (LSan disabled).
-  Official Bullet/Jolt/Box2D3 optional backends included. Owner GPU,
-  native Windows/macOS, .NET runtime and user binary not revalidated here.
+- Последний full verified build V290: Linux Release Werror **cold** root
+  CPU allowlist272/272, actual SDL/Mesa GL44/44, relocated SDK recheck13/13;
+  standalone scene and dependent modules Debug ASan/UBSan37/37
+  (LSan disabled). Official Bullet/Jolt/Box2D3 optional backends included.
+  Owner GPU, native Windows/macOS, .NET runtime and user binary not
+  revalidated here.
+
+### 28 декабря — V290: shared deterministic integer finalizer and catalog order
+
+- Audit: nine identical SplitMix64 output permutations in AssetServer,
+  ECS table, scene hierarchy, UI tree, physics mesh cache, actor appearance,
+  anatomy, weather and world identity replaced by one constexpr algorithm
+  primitive. Distinct input accumulation/encoding, collider margin input
+  coefficient, generation/index masks, RNG advance, appearance/weighted
+  sample semantics stay in the original owners. No crypto/security or
+  wire hash change, no new state. ECS and scene name algorithm as a
+  direct private dependency independently; Release ECS archive has no
+  out-of-line new mixer/threading calls.
+- Independent Python integer oracle: 10 fixed vectors plus 1,000,000
+  values, explicit modulo 2^64 and canonical little-endian digest
+  f07cf2a785f774fb. Native Release and installed SDK check same digest;
+  optimized legacy/new leaf instruction bodies identical in separate
+  controlled codegen fixture (no performance speedup claimed).
+  Existing environment, recruitment, anatomy, seeded map and save
+  regressions exercise actual callers; no alteration to authored seeds.
+- AssetCatalog removes its local heapsort, uses common allocation-free
+  algorithm with same bytewise strcmp ordering; zero-count/ordered behavior
+  preserved. Native 1024 permuted actual filesystem keys independently
+  checked exact complete order in addition to prior catalog regressions.
+  No catalog latency/whole-game FPS claim.
+- Fresh isolated verified dependencies, cold Werror1186 steps,
+  CPU allowlist272/272 (57.22s) and actual SDL/Mesa GL44/44
+  (199.76s), procedural_style/module_boundaries PASS. Additional
+  installed relocated SDK13/13 (new native mixer fixture), actual
+  deterministic targeted tests; standalone scene+dependencies
+  ASan/UBSan37/37 (6.61s), LSan disabled. Veinbash river reference
+  1411 ticks/9 draws/48556 triangles, scratch1027776B/payload904144B,
+  0/614400 differing RGB pixels vs V289. No owner GPU, native OS or
+  release-level performance claim. Stable binaries untouched.
+- Remaining audit: isolate cold authored schema file/AssetServer parser
+  ownership from the combined validation/codec translation unit;
+  other larger architectural and roadmap directions remain open.
 
 ### 28 декабря — V289: parent-grouped ECS UI ordering
 
