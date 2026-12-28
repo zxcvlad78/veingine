@@ -19,6 +19,7 @@ bool inventory_grid_view_reset(InventoryGridView *);
 bool inventory_grid_view_refresh(InventoryGridView *,Client &,const InventoryModel &,InventoryRowKey selection);
 bool inventory_grid_view_layout(InventoryGridView *,Client &,float available_width,float available_height);
 uint64_t inventory_grid_view_selected(const InventoryGridView *);
+ecs::EcsEntity inventory_grid_view_scrollbar(const InventoryGridView *);
 bool inventory_grid_view_bind_slot(const InventoryGridView *,Client &,const InventoryModel &,const InventoryRow &,ui::DragSource &,ui::DropTarget &,const ui::ImageNode &);
 // Actual computed retained geometry for diagnostics/accessibility, not a
 // gameplay coordinate or a fabricated placement.

@@ -813,7 +813,117 @@ bool inventory_popup_grid_point(const Client &c,InventoryGridProbe kind,uint64_t
     }
     return false;
 }
+// Actual local fixture: the same retained UI, SDL event adapter and
+// authoritative inventory APIs as gameplay. Only selected test data differs.
+static bool grid_scroll_smoke(Client &c,const char *capture_path){
+#define GRID_CHECK(x) do{if(!(x)){fprintf(stderr,"Inventory scrollbar smoke line %d: %s (%s)\n",__LINE__,#x,c.status);return false;}}while(0)
+    GRID_CHECK(c.inventory_popup&&c.content->storage_grid_profile&&draw(&c,nullptr));
+    auto &o=*c.inventory_popup;auto &m=*c.match;auto *stock=logistics_inventory(m.logistics);
+    const auto owner=m.players[c.local_player].entity,hq=local_headquarters(c);
+    ecs::EcsEntity actor{},empty{};
+    visit_actors(c,[&](ecs::EcsEntity e,const ActorView &a,const scene::Transform &){
+        if(a.owner==owner&&prefab_physical_inventory(*c.content->actors[a.definition])){
+            if(!actor.generation)actor=e;else if(!empty.generation)empty=e;
+        }
+    });
+    GRID_CHECK(actor.generation&&empty.generation&&hq.generation);
+    auto key=[&](SDL_Scancode code){SDL_Event event{};event.type=SDL_EVENT_KEY_DOWN;event.key.scancode=code;return client_input_event(c,event);};
+    auto pointer=[&](uint32_t type,ui::UiPoint point){SDL_Event e{};e.type=type;
+        if(type==SDL_EVENT_MOUSE_MOTION){e.motion.x=point.x;e.motion.y=point.y;}
+        else{e.button.button=SDL_BUTTON_LEFT;e.button.x=point.x;e.button.y=point.y;}
+        return client_input_event(c,e)&&!c.failed;};
+    select_one(c,actor,false);GRID_CHECK(draw(&c,nullptr)&&key(o.toggle)&&inventory_popup_open(c)&&draw(&c,nullptr)&&o.model.target==actor&&o.model.physical);
+    const auto rail=inventory_grid_view_scrollbar(o.grid);GRID_CHECK(rail.generation);
+    const auto *bar=get<ui::Scrollbar>(o.world,rail,o.ids.scrollbar);GRID_CHECK(bar);
+    const auto target=bar->target;
+    auto computed=[&](ecs::EcsEntity e){return get<ui::ComputedNode>(o.world,e,o.ids.computed);};
+    GRID_CHECK(computed(rail)&&!computed(rail)->visible);
+    // Equip authored instances from the real headquarters; place the
+    // non-container item into a real compartment before scrolling.
+    ItemInstanceView items[4]{};uint32_t count{};GRID_CHECK(inventory_read_instances(stock,owner,hq,items,4,&count)&&count==4);
+    ItemInstanceView bags[3]{},loose{};uint32_t bag_count=0;
+    for(const auto &item:items){
+        bool equipped=false;
+        for(uint32_t slot=0;slot<o.model.slot_count&&!equipped;++slot)
+            for(uint32_t i=0;i<o.model.slots[slot].allowed_count&&!equipped;++i)
+                if(o.model.slots[slot].allowed[i]==item.resource)
+                    equipped=match_equip_item_instance(&m,owner,actor,world_identity(m.world,item.entity),slot)==INVENTORY_OK;
+        GRID_CHECK(equipped);
+        ItemInstanceView current{};GRID_CHECK(inventory_instance_view(stock,item.entity,&current)&&current.container==actor);
+        if(prefab_storage_grid(*c.content->resources[item.resource])){GRID_CHECK(bag_count<3);bags[bag_count++]=current;}
+        else{GRID_CHECK(!loose.entity.generation);loose=current;}
+    }
+    GRID_CHECK(bag_count==3&&loose.entity.generation);
+    const auto packed=world_identity(m.world,bags[0].entity),loose_id=world_identity(m.world,loose.entity);
+    uint64_t body_revision{},before_bag{};
+    GRID_CHECK(inventory_read_revision(stock,owner,actor,&body_revision)&&inventory_read_revision(stock,owner,bags[0].entity,&before_bag)&&
+        match_grid_stow_instance(&m,owner,actor,packed,loose.slot,{body_revision,before_bag},loose_id,{0,0,false})==INVENTORY_OK);
+    GRID_CHECK(draw(&c,nullptr)&&inventory_integrity(stock)&&inventory_read_revision(stock,owner,actor,&body_revision));
+    ItemInstanceView mounted[4]{};uint64_t bag_revision[3]{};
+    for(uint32_t i=0;i<count;++i)GRID_CHECK(inventory_instance_view(stock,items[i].entity,mounted+i));
+    for(uint32_t i=0;i<bag_count;++i)GRID_CHECK(inventory_read_revision(stock,owner,bags[i].entity,bag_revision+i));
+    InventoryGridEntryView stored{};uint32_t stored_count{};
+    GRID_CHECK(inventory_grid_read(stock,owner,bags[0].entity,&stored,1,&stored_count)&&stored_count==1&&stored.instance&&stored.identity==loose_id);
+    const auto selected_item=o.item,selected_slot=o.slot;
+    const auto unchanged=[&](){uint64_t revision{};if(!inventory_read_revision(stock,owner,actor,&revision)||revision!=body_revision)return false;
+        for(uint32_t i=0;i<count;++i){ItemInstanceView current{};
+            if(!inventory_instance_view(stock,items[i].entity,&current)||current.container!=mounted[i].container||
+               current.slot!=mounted[i].slot||current.durability!=mounted[i].durability||current.maximum!=mounted[i].maximum)return false;}
+        for(uint32_t i=0;i<bag_count;++i)if(!inventory_read_revision(stock,owner,bags[i].entity,&revision)||revision!=bag_revision[i])return false;
+        InventoryGridEntryView current{};uint32_t n{};
+        return inventory_grid_read(stock,owner,bags[0].entity,&current,1,&n)&&n==1&&current.instance&&current.identity==stored.identity&&
+            current.placement.x==stored.placement.x&&current.placement.y==stored.placement.y&&current.placement.rotated==stored.placement.rotated&&
+            current.durability==stored.durability&&current.amount.quantity==stored.amount.quantity&&
+            o.item==selected_item&&o.slot==selected_slot&&inventory_integrity(stock)&&!ui::ui_tree_drag_view(o.tree).source.entity.generation;
+    };
+    uint32_t tail=0;for(uint32_t i=1;i<bag_count;++i)if(bags[i].slot>bags[tail].slot)tail=i;
+    const auto tail_id=world_identity(m.world,bags[tail].entity);StorageGrid tail_grid{};
+    GRID_CHECK(inventory_grid_layout(stock,owner,bags[tail].entity,&tail_grid));
+    const auto tail_visible=[&](){ui::UiPoint p{};return inventory_grid_view_point(o.grid,false,false,uint64_t(tail_grid.width)*tail_grid.height-1,&p,tail_id);};
+    auto exercise=[&](){
+        const auto *r=computed(rail),*t=computed(target);if(!r||!t||!r->visible||!t->visible||
+            r->rect.x+0.001f<t->rect.x+t->rect.width||fabsf(r->content.height-t->content.height)>.01f||t->max_scroll.y<=0||t->scroll.y!=0)return false;
+        const float h=r->content.height,maximum=t->max_scroll.y;
+        const float thumb=float(fmin(h,fmax(bar->min_thumb,double(h)*t->content.height/(double(t->content.height)+maximum))));
+        if(!(h>thumb))return false;
+        const ui::UiPoint start{r->content.x+r->content.width*.5f,r->content.y+thumb*.5f},end{start.x,r->content.y+h+1};
+        if(!pointer(SDL_EVENT_MOUSE_BUTTON_DOWN,start)||computed(target)->scroll.y!=0||
+           !pointer(SDL_EVENT_MOUSE_MOTION,end)||computed(target)->scroll.y!=maximum||
+           !pointer(SDL_EVENT_MOUSE_BUTTON_UP,end)||computed(target)->scroll.y!=maximum||
+           ui::ui_tree_focused(o.tree)!=rail||!tail_visible()||!unchanged())return false;
+        // Actual keyboard and wheel routes, using the same single offset.
+        if(!key(SDL_SCANCODE_HOME)||computed(target)->scroll.y!=0||!key(SDL_SCANCODE_END)||computed(target)->scroll.y!=maximum||
+           !key(SDL_SCANCODE_HOME)||computed(target)->scroll.y!=0)return false;
+        SDL_Event wheel{};wheel.type=SDL_EVENT_MOUSE_WHEEL;wheel.wheel.mouse_x=start.x;wheel.wheel.mouse_y=start.y;wheel.wheel.y=-1;
+        if(!client_input_event(c,wheel)||computed(target)->scroll.y<=0||!key(SDL_SCANCODE_HOME)||computed(target)->scroll.y!=0||
+           !unchanged())return false;
+        printf("Inventory ECS scrollbar: %dx%d range=%.1f, actual SDL drag/Home/End/wheel, no ledger mutation PASS\n",c.w,c.h,maximum);
+        return true;
+    };
+    GRID_CHECK(exercise()&&draw(&c,nullptr));
+    if(capture_path)GRID_CHECK(capture(c,capture_path));
+    GRID_CHECK(key(o.toggle)&&!inventory_popup_open(c)&&SDL_SetWindowSize(c.window.handle,client_min_window_width,client_min_window_height)&&
+        SDL_SyncWindow(c.window.handle)&&draw(&c,nullptr)&&key(o.toggle)&&inventory_popup_open(c)&&draw(&c,nullptr)&&exercise());
+    if(capture_path){char path[1024]{};const int n=snprintf(path,sizeof(path),"%s-small.bmp",capture_path);GRID_CHECK(n>0&&size_t(n)<sizeof(path)&&capture(c,path));}
+    // Genuine item drag after interacting with the rail still commits only
+    // the intended cell placement; exact unique identity remains intact.
+    ui::UiPoint from{},to{};
+    GRID_CHECK(inventory_grid_view_point(o.grid,true,true,loose_id,&from,packed)&&
+        inventory_grid_view_point(o.grid,false,false,2,&to,packed)&&
+        pointer(SDL_EVENT_MOUSE_BUTTON_DOWN,from)&&pointer(SDL_EVENT_MOUSE_MOTION,to)&&
+        ui::ui_tree_drag_view(o.tree).dragging&&pointer(SDL_EVENT_MOUSE_BUTTON_UP,to));
+    InventoryGridEntryView moved{};uint32_t moved_count{};
+    GRID_CHECK(inventory_grid_read(stock,owner,bags[0].entity,&moved,1,&moved_count)&&moved_count==1&&moved.identity==loose_id&&
+        moved.placement.x==2&&moved.placement.y==0&&moved.instance&&moved.durability==stored.durability&&inventory_integrity(stock));
+    puts("Inventory ECS scrollbar: real item drag after scroll preserves identity and commits only target cell PASS");
+    GRID_CHECK(key(o.toggle)&&!inventory_popup_open(c));select_one(c,empty,false);
+    GRID_CHECK(draw(&c,nullptr)&&key(o.toggle)&&inventory_popup_open(c)&&draw(&c,nullptr)&&o.model.target==empty&&
+        !computed(rail)->visible&&inventory_integrity(stock)&&key(o.toggle)&&!inventory_popup_open(c));
+#undef GRID_CHECK
+    return true;
+}
 bool inventory_popup_smoke(Client &c,const char *capture_path){
+    if(c.content->storage_grid_profile)return grid_scroll_smoke(c,capture_path);
 #define CHECK(x) do{if(!(x)){fprintf(stderr,"Inventory popup smoke line %d: %s (%s)\n",__LINE__,#x,c.status);return false;}}while(0)
     CHECK(c.inventory_popup&&draw(&c,nullptr));auto &o=*c.inventory_popup;
     auto &m=*c.match;auto *stock=logistics_inventory(m.logistics);const auto owner=m.players[c.local_player].entity;

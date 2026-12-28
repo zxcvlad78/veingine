@@ -23,7 +23,7 @@ struct GridPane {
     char title[256]{};
 };
 struct InventoryGridView {
-    ecs::EcsWorld *world{};ui::UiComponents ids{};ecs::EcsEntity root{},frame{},track{},thumb{};
+    ecs::EcsWorld *world{};ui::UiComponents ids{};ecs::EcsEntity root{},frame{},rail{};
     GridPane **panes{};GridPane *highlighted{};uint32_t capacity{},count{};
     uint64_t body{},selected{};bool focus_pending{},rotate{};ui::DragToken rotate_scope{};
 };
@@ -382,7 +382,7 @@ bool inventory_grid_view_budget(const Client &c,InventoryGridBudget *out){
     if(out->panes>instances)out->panes=instances;
     if(!out->panes){*out={};return true;}
     if(!out->cells)out->cells=1; // heading still shows authored oversized grid
-    const uint64_t nodes=1+(c.config->inventory_popup.physical.layout.present?3u:0u)+uint64_t(out->panes)*pane_nodes(out->cells);
+    const uint64_t nodes=1+(c.config->inventory_popup.physical.layout.present?2u:0u)+uint64_t(out->panes)*pane_nodes(out->cells);
     if(nodes>UINT32_MAX||out->panes>INT32_MAX)return false;
     out->nodes=uint32_t(nodes);return true;
 }
@@ -393,13 +393,13 @@ InventoryGridView *inventory_grid_view_create(Client &c,ecs::EcsWorld *world,con
     g->panes=static_cast<GridPane **>(calloc(g->capacity,sizeof(*g->panes)));
     ui::Node root{};root.display=ui::Display::None;root.flex_direction=ui::FlexDirection::Column;
     const bool embedded=c.config->inventory_popup.physical.layout.present;
-    root.width=embedded?ui::percent(100):ui::px(0);root.min_width=ui::px(0);root.flex_grow=embedded?1:3;
-    if(embedded){root.height=ui::px(0);root.min_height=ui::px(0);}
+    root.width=ui::px(0);root.min_width=ui::px(0);root.flex_grow=embedded?1:3;
+    if(embedded)root.min_height=ui::px(0);
     root.row_gap=ui::px(float(c.config->inventory_popup.gap));
     root.overflow_y=ui::Overflow::Scroll;root.overflow_x=ui::Overflow::Clip;
     const auto &s=c.config->inventory_popup;const auto &p=c.config->colors;
     if(embedded){
-        ui::Node frame{};frame.display=ui::Display::None;frame.flex_grow=1;frame.width=ui::percent(100);frame.height=ui::px(0);frame.min_height=ui::px(0);frame.flex_direction=ui::FlexDirection::Column;
+        ui::Node frame{};frame.display=ui::Display::None;frame.flex_grow=1;frame.width=ui::percent(100);frame.height=ui::px(0);frame.min_height=ui::px(0);frame.flex_direction=ui::FlexDirection::Row;
         if(!overlay_node(world,ids,frame,parent,5,&g->frame)){inventory_grid_view_destroy(g);return nullptr;}
         parent=g->frame;
     }
@@ -407,11 +407,15 @@ InventoryGridView *inventory_grid_view_create(Client &c,ecs::EcsWorld *world,con
         inventory_grid_view_destroy(g);return nullptr;
     }
     if(embedded){
-        ui::Node track{};track.display=ui::Display::None;track.position_type=ui::PositionType::Absolute;
-        track.right=ui::px(0);track.top=ui::px(0);track.width=ui::px(float(s.gap));track.height=ui::percent(100);
-        ui::Node thumb{};thumb.position_type=ui::PositionType::Absolute;thumb.width=ui::percent(100);thumb.height=ui::px(0);thumb.top=ui::px(0);
-        if(!overlay_node(world,ids,track,g->frame,1,&g->track)||!overlay_add(world,g->track,ids.background,ui::BackgroundColor{color(p.ui_muted,.35f)})||
-           !overlay_node(world,ids,thumb,g->track,0,&g->thumb)||!overlay_add(world,g->thumb,ids.background,ui::BackgroundColor{color(p.ui_accent,.9f)})){
+        // The rail is an actual sibling of the scrollable content: the
+        // engine owns its range, thumb geometry, input and capture. Reserve
+        // the same two-gap gutter as the previous presentation.
+        ui::Node rail{};rail.width=ui::px(2*float(s.gap));rail.flex_shrink=0;
+        const ui::ScrollbarStyle skin{color(p.ui_muted,.35f),color(p.ui_accent,.9f),color(p.ui_accent),
+            color(p.ui_text),color(p.ui_panel,.2f),color(p.ui_muted,.2f),color(p.ui_panel),color(p.ui_accent),0};
+        if(!overlay_node(world,ids,rail,g->frame,1,&g->rail)||
+           !overlay_add(world,g->rail,ids.scrollbar,ui::Scrollbar{g->root,ui::UI_VERTICAL,2*float(s.gap),float(s.row_height+s.gap)})||
+           !overlay_add(world,g->rail,ids.scrollbar_style,skin)){
             inventory_grid_view_destroy(g);return nullptr;
         }
     }
@@ -430,6 +434,7 @@ bool inventory_grid_view_reset(InventoryGridView *g){
     *scroll={};g->body=0;g->selected=0;g->focus_pending=false;g->rotate=false;g->rotate_scope={};return true;
 }
 uint64_t inventory_grid_view_selected(const InventoryGridView *g){return g?g->selected:0;}
+ecs::EcsEntity inventory_grid_view_scrollbar(const InventoryGridView *g){return g?g->rail:ecs::EcsEntity{};}
 bool inventory_grid_view_refresh(InventoryGridView *g,Client &c,const InventoryModel &m,InventoryRowKey selection){
     if(!g)return true;
     const uint64_t old_selected=g->body==m.target_identity?g->selected:0;g->count=0;
@@ -467,7 +472,7 @@ bool inventory_grid_view_layout(InventoryGridView *g,Client &c,float width,float
     const auto &grid=style.physical.grid;
     const float fit=rows?floorf((height-headers)/float(rows)):float(grid.cell_px);
     // Keep an authored gutter for the scroll thumb; no item hitbox overlaps it.
-    if(g->track.generation)width=fmaxf(0,width-2*float(style.gap));
+    if(g->rail.generation)width=fmaxf(0,width-2*float(style.gap));
     const float maximum_cell=fit>=float(grid.min_cell_px)?fminf(fit,float(grid.cell_px)):float(grid.cell_px);
     float y=0,selected_y=0,selected_h=0;
     for(uint32_t i=0;i<g->count;++i){auto *v=g->panes[i];
@@ -481,18 +486,7 @@ bool inventory_grid_view_layout(InventoryGridView *g,Client &c,float width,float
         else if(selected_y+selected_h>scroll->y+height)scroll->y=fmaxf(0,selected_y+selected_h-height);
         g->focus_pending=false;
     }
-    if(g->track.generation){
-        auto *track=get<ui::Node>(g->world,g->track,g->ids.node),*thumb=get<ui::Node>(g->world,g->thumb,g->ids.node);
-        if(!track||!thumb)return false;
-        const float total=fmaxf(0,y-float(style.gap)),range=fmaxf(0,total-height);
-        scroll->y=fminf(range,fmaxf(0,scroll->y));
-        const bool overflow=height>0&&range>0;
-        track->display=overflow?ui::Display::Flex:ui::Display::None;
-        if(overflow){
-            const float length=fminf(height,fmaxf(float(style.gap)*2,height*height/total));
-            thumb->height=ui::px(length);thumb->top=ui::px((height-length)*scroll->y/range);
-        }
-    }
+
     return true;
 }
 bool inventory_grid_view_bind_slot(const InventoryGridView *g,Client &c,const InventoryModel &m,const InventoryRow &row,ui::DragSource &source,ui::DropTarget &target,const ui::ImageNode &image){

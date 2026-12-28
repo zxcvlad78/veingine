@@ -1,0 +1,14 @@
+data.players[1].place_at_start=true
+data.spawns[1].x=-23
+data.spawns[1].z=14
+data.max_components=80
+data.max_archetypes=192
+data.inventory_instances=16
+data.inventory_ground_stacks=16
+data.ground_item_reach=2
+data.initial_instances={
+ {owner="covenant",resource="roadwarden_boots",count=1},
+ {owner="covenant",resource="roadwarden_headwear",count=1},
+ {owner="covenant",resource="roadwarden_legs",count=1},
+ {owner="covenant",resource="roadwarden_torso",count=1}
+}

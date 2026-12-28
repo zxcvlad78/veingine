@@ -3287,3 +3287,27 @@ this environment; no leak-free or new TSan claim. River metrics unchanged
 RGB SHA564b119ef4e233ffea1458e32a418700033cf8a7fd8832c0b51f240351e00c3b,
 0/614400 different pixels vs V302. Owner GPU/binary and Windows/macOS
 runtime not tested. No game UI redesign or throughput claim.
+
+
+## V304 — actual physical inventory scrollbar integration (2026-12-28)
+
+Remove passive custom track+thumb and duplicate range/clamp/geometry. Actual
+sibling rail, row+gap keyboard stride, two-gap width/min thumb from existing
+authored style; no separate offset or core changes. One fewer UI node and
+entity handle. Test-only authored grid scenario, three mounted 4x4 containers,
+fourth unique item placed by the native MatchRuntime and then moved by real
+SDL input. No shipped scenario/profile changes; fixture explicit diagnostic
+ground mesh bindings only satisfy actual preload (not game art).
+
+Real SDL 1280×800 range288 and 960×540 range428: press preserves offset,
+drag/release reaches actual max, final compartment cell visible, Home/End and
+wheel route to same offset, selection/body/bag revisions, unique identity,
+condition, amount and placement unchanged. Subsequent true item drag changes
+only intended cell to (2,0); empty actor hides rail. Actual captures inspected:
+1280×800 RGB SHA ea828c71b8b5d7afcece5a612a302838ff9b8d73c64a0e4d812f7b19a6de5b98
+and 960×540 65da040187b59e4e4d76581687cdecda8402ca010667a93d953d1a1f888bdad7
+(first registered run); final 1280×800 adae0370da2b0f9eda38575cce0b1c5933fb227676e162967722179ae3f3fa2a (7/1024000 pixels changed, max59), 960×540 exact. River1411ticks/9draws/48556triangles, payload904200B scratch1027776B, known V301 RGB SHA f2fa819a8273550f22545ba604777a796b57dad9d8ac3fd16858ff9a2a573db3, 3/614400 pixels vs V303 max78. Root
+Werror CPU281/281 54.09s, actual GL56/56 227.55s, relocated SDK14/14;
+focused game ASan/UBSan4/4 22.28s (two actual popup SDL/Mesa cases and
+two native inventory tests). LSan disabled; no leak-free, native owner-GPU or
+cross-platform runtime claim, user binary unchanged.

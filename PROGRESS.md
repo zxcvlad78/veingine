@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V303 — Viewer и PathPicker используют ECS Scrollbar (28.12.2026). Ранее записанные
+Текущий проверенный срез: V304 — интерактивный ECS-скроллбар физического инвентаря (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -25,12 +25,33 @@
   измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний full verified build V303: Linux Release Werror CPU allowlist
-  281/281 + 5/5 Viewer/PathPicker CPU separately, actual SDL/Mesa GL55/55,
-  nested relocated SDK14/14; standalone Viewer/PathPicker ASan/UBSan12/12
-  including 7 actual GL cases. LSan disabled.
+- Последний full verified build V304: Linux Release Werror CPU allowlist
+  281/281, actual SDL/Mesa GL56/56, nested relocated SDK14/14;
+  focused physical/legacy inventory ASan/UBSan4/4 (22.28s). LSan disabled.
   Native Windows/macOS, owner GPU, Jolt shared jobs, .NET runtime and user
   binary not revalidated.
+
+### 28 декабря — V304: scrollable физический инвентарь
+
+- Удалён старый декоративный track/thumb и ручной расчёт range/clamp/
+  proportional thumb в InventoryGridView. Теперь frame — строка, настоящий
+  Scrollbar является sibling для scrollable grid; единственный ScrollPosition
+  принадлежит grid. Width/min thumb derived from existing authored two-gap
+  gutter, keyboard step row+gap, existing palette, no duplicated offset.
+  Reduced authored node budget by one and removed one stored entity handle.
+  Legacy nonembedded grid unchanged, selected-compartment reveal retained.
+- Isolated actual authored grid fixture: three mounted real compartments,
+  one exact fourth unique item stowed using native MatchRuntime. No changes
+  to shipped content or physical/network profile. Real SDL thumb grab/motion/
+  release, Home/End/wheel at 1280×800 and 960×540 (ranges288/428); tail visible,
+  item selection, body/bag revisions, exact identity/durability/placement
+  unchanged. Real item drag after scroll moves the same instance to cell(2,0),
+  only intended placement committed; empty second actor hides the rail.
+  Actual screenshots inspected; diagnostic art not game visual acceptance.
+- Root Werror CPU281/281 (54.09s), GL56/56 (227.55s), relocated SDK14/14,
+  focused ASan/UBSan4/4 (22.28s) including real grid and legacy UI smoke and
+  inventory native tests. LSan disabled. No owner GPU/native OS tests;
+  user binary untouched. River1411ticks/9 draws/48556 triangles, payload904200B scratch1027776B, known V301 exact RGB variant, 3/614400 differing pixels vs V303 max78. Game UI/UX and content remain open.
 
 ### 28 декабря — V303: реальные скроллбары Viewer и PathPicker
 

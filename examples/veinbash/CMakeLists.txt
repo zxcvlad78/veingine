@@ -464,6 +464,11 @@ if(VEINBASH_CLIENT AND (PROJECT_IS_TOP_LEVEL OR TARGET veingine::renderer3d))
             "${CMAKE_CURRENT_BINARY_DIR}/assets" "${runtime_asset_manifest}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/inventory_popup"
             "$<TARGET_FILE:veinbash_client>" "${CMAKE_CURRENT_BINARY_DIR}/inventory-popup.bmp")
         set_tests_properties(veinbash_inventory_popup_smoke PROPERTIES TIMEOUT 90 RUN_SERIAL TRUE)
+        add_test(NAME veinbash_inventory_grid_scroll_smoke COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/cmake/inventory_popup_smoke.sh"
+            "${CMAKE_COMMAND}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_author_mod.cmake"
+            "${CMAKE_CURRENT_BINARY_DIR}/assets" "${runtime_asset_manifest}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/inventory_popup_grid"
+            "$<TARGET_FILE:veinbash_client>" "${CMAKE_CURRENT_BINARY_DIR}/inventory-grid-scroll.bmp" grid)
+        set_tests_properties(veinbash_inventory_grid_scroll_smoke PROPERTIES TIMEOUT 90 RUN_SERIAL TRUE)
         if(TARGET vngpck AND TARGET veinbash_scarred_roads_test)
             add_test(NAME veinbash_scarred_roads_smoke COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/cmake/scarred_roads_smoke.sh"
                 "${CMAKE_COMMAND}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_author_mod.cmake"

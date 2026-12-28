@@ -14,6 +14,7 @@ bool parse_options(int argc,const char *const *argv,RunOptions *out){
         if (!strcmp(argv[i], "--smoke"))
             o.smoke = true;
         else if(!strcmp(argv[i],"--inventory-smoke")){o.inventory_smoke=true;o.smoke=true;}
+        else if(!strcmp(argv[i],"--inventory-grid-smoke")){o.inventory_smoke=true;o.smoke=true;o.inventory_profile=SessionInventoryProfile::grid;}
         else if(!strcmp(argv[i],"--debug-smoke")){o.debug_smoke=true;o.console_smoke=true;o.smoke=true;}
         else if(!strcmp(argv[i],"--console-smoke")){o.console_smoke=true;o.smoke=true;}
         else if (!strcmp(argv[i],"--menu-smoke-start")&&o.menu_smoke==MenuSmoke::none)

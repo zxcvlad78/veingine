@@ -379,7 +379,8 @@
 - [x] Viewer and PathPicker reuse a single authored shared ECS virtual
   scroller: actual SDL thumb capture/drag/Home, bounded 64/24 pooled rows,
   4098/1031 logical entries, no selected-item mutation or idle rebinds,
-  3840×2160 logical layout, all Viewer GL + ASan/UBSan. Broader game UI open.
+  3840×2160 logical layout, all Viewer GL + ASan/UBSan. V304 actual game
+  physical grid also shares this control; see game roadmap. Broader game UI open.
 - [ ] UI: improve retained layout, focus, editing, sliders, popup, drag/drop,
   keyboard/accessibility, shaping, themes and usability; editor features
   explicitly deferred until stable engine APIs.

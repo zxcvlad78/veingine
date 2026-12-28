@@ -5,6 +5,21 @@
 [история](../../docs/history.md). Текущий журнал изменений ядра:
 [корневой PROGRESS.md](../../PROGRESS.md).
 
+## 28 декабря — V304
+
+- Настоящий retained ECS Scrollbar на физической сетке инвентаря;
+  старый пассивный thumb и duplicated range removed. Grid retains sole
+  ScrollPosition, rail не перекрывает item hitboxes; один UI node и handle удалены.
+- Изолированная записанная Lua fixture (3 физических контейнера;
+  4-й уникальный предмет в контейнере), actual 1280×800/960×540 SDL/Mesa.
+  Scroll range288/428, drag/Home/End/wheel, хвост доступен, ни одна ревизия
+  ledger/identity/durability/placement не изменилась от прокрутки; реальный
+  drag затем перемещает тот же предмет в ячейку (2,0).
+  При выборе пустого actor rail скрыт. Проверены реальные кадры, не финальный
+  визуал: fixture uses diagnostic existing authored meshes and isolated data.
+- Werror CPU281/281, GL56/56; focused ASan/UBSan4/4 (22.28s), no LSan.
+  Бинарник пользователя не заменялся. UI/UX ещё требует большой доработки.
+
 ## 28 декабря — V297
 
 - Консоль использует единственный retained ECS TextField, без второго

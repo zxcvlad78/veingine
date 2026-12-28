@@ -58,6 +58,9 @@ Veingine ([план движка](../../ROADMAP.md)); игра остаётся 
   hand-painted PBR, полноценные анимации, живой ландшафт, вода/трава,
   материал terrain anti-tiling, частицы/кровь, читаемые силуэты и LOD.
   Сопоставлять реальные кадры с референсами; не объявлять текущий визуал финальным.
+- [x] V304: actual physical inventory grid uses core ECS scrollbar instead
+  of passive manual thumb; 1280×800/960×540 real SDL input and exact item
+  drag/conservation, independent grid authority. Overall UI/UX remains open.
 - [ ] Удобные WoW/Warcraft-like панели, контекстные действия и курсоры,
   живые портреты, реальные minimap/selection ring под юнитом,
   понятные popup, drag/drop, меню, настройки, моды, консоль/debug и

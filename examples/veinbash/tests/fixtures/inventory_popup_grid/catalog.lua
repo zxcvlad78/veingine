@@ -1,0 +1,2 @@
+data.mods[#data.mods+1]={key="inventory_popup_grid",name="Physical grid UI fixture",version={major=1,minor=0,patch=0},dependencies={},conflicts={},inventory_profile="grid",
+ overrides={scenario="mods/inventory_popup_grid/scenario.lua",match="mods/inventory_popup_grid/match.lua",economy="mods/inventory_popup_grid/economy.lua",client="mods/inventory_popup_grid/client.lua",visuals="mods/inventory_popup_grid/visuals.lua"}}
