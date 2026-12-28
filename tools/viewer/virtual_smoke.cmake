@@ -19,7 +19,7 @@ execute_process(COMMAND "${VIEWER}" --pack "${root}/large.vngpck" --font-key Dej
     --smoke-key ui/menu_backdrop.tex --capture "${TEST_ROOT}/viewer-virtual-list.bmp" --list-capture "${TEST_ROOT}/viewer-virtual-unfiltered.bmp" RESULT_VARIABLE status OUTPUT_VARIABLE output)
 message(STATUS "${output}")
 if(NOT status STREQUAL "0" OR NOT output MATCHES "Browser VirtualList: 4098 logical entries, 64 pooled rows" OR
-    NOT output MATCHES "Browser idle: 0 row rebinds / 3 layouts")
+    NOT output MATCHES "Browser idle: 0 row rebinds / 3 layouts" OR NOT output MATCHES "Browser scrollbar: SDL thumb drag to end and Home, no row selection PASS")
     message(FATAL_ERROR "Virtual browser package smoke failed: ${status}")
 endif()
 file(REMOVE_RECURSE "${root}") # only test-created unique directory

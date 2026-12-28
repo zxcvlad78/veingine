@@ -5,6 +5,7 @@
 #include "veingine/ecs/component.hpp"
 #include "veingine/graphics/device.hpp"
 #include <limits.h>
+#include <math.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -146,6 +147,29 @@ bool wheel_while_pressed(App &app,ecs::EcsEntity row){
     event=examples::ui_button_event(p,false);
     return examples::ui_event(app.input,event,&input)==examples::UiEventKind::input&&dispatch(app,input)&&draw(app);
 }
+bool drag_scrollbar_end(App &app,ecs::EcsEntity rail,ecs::EcsEntity list){
+    auto &v=app.view;
+    const auto *bar=widgets::get<u::ComputedNode>(v,rail,v.ids.computed);
+    const auto *target=widgets::get<u::ComputedNode>(v,list,v.ids.computed);
+    const auto *control=widgets::get<u::Scrollbar>(v,rail,v.ids.scrollbar);
+    const auto *scroll=widgets::get<u::ScrollPosition>(v,list,v.ids.scroll);
+    if(!bar||!target||!control||!scroll||!bar->visible||target->max_scroll.y<=0||scroll->y!=0)return false;
+    const float h=bar->content.height,maximum=target->max_scroll.y;
+    const float thumb=float(fmin(h,fmax(control->min_thumb,double(h)*target->content.height/(double(target->content.height)+maximum))));
+    const u::UiPoint start{bar->content.x+bar->content.width*.5f,bar->content.y+thumb*.5f};
+    const u::UiPoint end{start.x,bar->content.y+h+1};
+    const auto offset_is=[&](float value){const auto *current=widgets::get<u::ScrollPosition>(v,list,v.ids.scroll);return current&&current->y==value;};
+    auto event=examples::ui_button_event(start,true);u::UiInput input{};
+    if(examples::ui_event(app.input,event,&input)!=examples::UiEventKind::input||!dispatch(app,input)||
+       !offset_is(0))return false;
+    event={};event.type=SDL_EVENT_MOUSE_MOTION;event.motion.x=end.x;event.motion.y=end.y;
+    examples::ui_event(app.input,event,&input);
+    if(!dispatch(app,examples::ui_snapshot(app.input))||!draw(app)||
+       !offset_is(maximum))return false;
+    event=examples::ui_button_event(end,false);
+    return examples::ui_event(app.input,event,&input)==examples::UiEventKind::input&&dispatch(app,input)&&draw(app)&&
+        u::ui_tree_focused(v.tree)==rail&&offset_is(maximum);
+}
 bool picker_wait(App &app){
     for(unsigned i=0;i<5000&&path_picker::scan_active(app.view.picker.scan);++i){if(!draw(app))return false;SDL_Delay(1);}
     return !path_picker::scan_active(app.view.picker.scan)&&draw(app);
@@ -186,6 +210,9 @@ bool picker_paths_smoke(App &app,const char *parent,const char *root,const char 
     const auto wheel_binds=picker.row_binds-binds;
     if(!wheel_binds||wheel_binds>=path_picker::row_capacity||!click(app,picker.previous)||!draw(app)||
        widgets::virtual_range(picker.surface,picker.list,picker.rows).first!=0||!type_field(app,picker.name,"out.vngpck",picker.name_text,sizeof(picker.name_text)))return false;
+    if(!drag_scrollbar_end(app,picker.list_bar,picker.list)||widgets::virtual_range(picker.surface,picker.list,picker.rows).last!=picker.listing.count-1||
+       picker.selected!=UINT32_MAX||!key(app,SDLK_HOME)||widgets::virtual_range(picker.surface,picker.list,picker.rows).first!=0||picker.selected!=UINT32_MAX)return false;
+    puts("Picker scrollbar: SDL thumb drag to end and Home, no row selection PASS");
     const auto idle=picker.row_binds,layouts=app.view.layout_passes;
     for(int i=0;i<3;++i)if(!draw(app))return false;
     if(picker.row_binds!=idle||app.view.layout_passes-layouts!=3)return false;
@@ -310,6 +337,9 @@ bool smoke(App &app,const Options &opt){
         if(!wheel_binds||wheel_binds>=max_visible_rows||!click(app,view.previous)||!draw(app)||widgets::virtual_range(view,view.list,view.rows).first!=0)return false;
         if(!click(app,view.next)||!draw(app)||widgets::virtual_range(view,view.list,view.rows).first==0||
            !click(app,view.previous)||!draw(app)||widgets::virtual_range(view,view.list,view.rows).first!=0)return false;
+        if(!drag_scrollbar_end(app,view.list_bar,view.list)||widgets::virtual_range(view,view.list,view.rows).last!=app.mount->browser.count-1||
+           browser_selected(app.mount->browser)!=selected||!key(app,SDLK_HOME)||widgets::virtual_range(view,view.list,view.rows).first!=0||browser_selected(app.mount->browser)!=selected)return false;
+        puts("Browser scrollbar: SDL thumb drag to end and Home, no row selection PASS");
         if(!click(app,widgets::virtual_item_row(view,view.list,view.rows,0))||!key(app,SDLK_END)||
            widgets::virtual_range(view,view.list,view.rows).last!=app.mount->browser.count-1||!key(app,SDLK_HOME)||
            widgets::virtual_range(view,view.list,view.rows).first!=0)return false;

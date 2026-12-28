@@ -82,9 +82,7 @@ bool view_create(View *out,const ui::UiFont *font,Browser *browser,Preview *prev
        !label(v,left,1,&search_label,"Search keys",14,v.colors.muted,20))return false;
     if(!field(v,left,2,&v.search,v.query,sizeof(v.query)))return false;
     if(!label(v,left,3,&v.summary,"",14,v.colors.muted,24))return false;
-    Node list{};list.flex_grow=1;list.min_height=px(0);list.flex_direction=FlexDirection::Column;
-    list.overflow_x=Overflow::Clip;list.overflow_y=Overflow::Scroll;list.max_height=px((max_visible_rows-1)*row_height);
-    if(!spawn(v,left,4,list,&v.list)||!virtual_list(v,v.list,browser->count,row_height))return false;
+    if(!virtual_scroller(v,left,4,browser->count,max_visible_rows,row_height,&v.list,&v.list_bar))return false;
     for(uint32_t i=0;i<max_visible_rows;++i)if(!button(v,v.list,int(i),&v.rows[i],"",row_height)||!virtual_row(v,v.rows[i]))return false;
     Node pager=h(34);pager.column_gap=px(8);
     if(!spawn(v,left,5,pager,&nav)||!button(v,nav,0,&v.previous,"< Previous",34,110)||

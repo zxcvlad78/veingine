@@ -3258,3 +3258,32 @@ LSan disabled. Root Release CPU281/281 49.29s, actual SDL/Mesa GL55/55
 206.59s, relocated SDK14/14 including the exact shared test source.
 River1411 ticks/9 draws/48556 triangles, payload904200B scratch1027776B; known V298 RGB variant exact; 3/614400 differing pixels vs V301, max78, SHA 564b119ef4e233ffea1458e32a418700033cf8a7fd8832c0b51f240351e00c3b. No native OS shaping/IME, owner GPU, Windows/macOS or game-release
 claim; user binary not replaced.
+
+
+## V303 — actual Viewer and PathPicker scrollbar adoption (2026-12-28)
+
+One explicit authored wrapper and rail constructed by the shared tool
+helper, no extra scroll authority, no modifications to core V302. Viewport
+height is capped by the product of row_pool minus one and row_height,
+validated finite; rail shares the same tool palette and keyboard navigation.
+Actual Browser 4098 logical entries/64 pooled rows, wheel15 rebinds,
+and PathPicker 1031 logical entries/24 pooled rows, wheel12 rebinds;
+two package-picker passes. Grab leaves offset unchanged, motion to end sets
+exact max, release retains rail focus, Home returns to zero and selection is
+unchanged. Three idle draws: zero row binds and three layouts. Both
+3840×2160 logical layouts stay within pools, not hardware performance.
+
+Inspected actual 1120×700 SDL/Mesa screenshots, visible nonoverlapping
+rail and unchanged preview region. Browser RGB SHA
+e1a6b01f195cefa068b4a5e97be7fae6cc4b3a3a6497414026232b2e6c2d681c;
+picker RGB SHA 1ad4028ef3a924e041aaef871bfb977010f0cf7e64434f890471519424482e75
+(the fixture directory nonce varies). Root Release Werror CPU281/281
+49.38s plus five separately selected Viewer/PathPicker CPU tests .09s;
+actual GL55/55 205.35s (all seven Viewer smokes), relocated SDK14/14.
+Standalone Debug Werror ASan/UBSan12/12 23.97s, all seven Viewer GL
+smokes, model/package-worker/WAV/PCM/path picker. LSan disabled for
+this environment; no leak-free or new TSan claim. River metrics unchanged
+1411ticks/9 draws/48556 triangles, payload904200B, scratch1027776B;
+RGB SHA564b119ef4e233ffea1458e32a418700033cf8a7fd8832c0b51f240351e00c3b,
+0/614400 different pixels vs V302. Owner GPU/binary and Windows/macOS
+runtime not tested. No game UI redesign or throughput claim.

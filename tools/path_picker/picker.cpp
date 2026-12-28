@@ -114,8 +114,7 @@ bool picker_create(Picker &p,const widgets::Surface &surface,ecs::EcsEntity pare
        !button(s,path_row,2,&p.go,"Go",35,62)||!label(s,p.body,2,&p.summary,"",14,s.colors.muted,22))return false;
     const auto stretch=[&](EcsEntity e){const auto *old=get<Node>(s,e,s.ids.node);if(!old)return false;Node n=*old;n.flex_grow=1;n.min_width=px(0);return set(s,e,s.ids.node,n);};
     if(!stretch(p.directory))return false;
-    Node list{};list.flex_direction=FlexDirection::Column;list.flex_grow=1;list.min_height=px(0);list.overflow_x=Overflow::Clip;list.overflow_y=Overflow::Scroll;list.max_height=px((row_capacity-1)*row_height);
-    if(!spawn(s,p.body,3,list,&p.list)||!virtual_list(s,p.list,0,row_height))return false;
+    if(!virtual_scroller(s,p.body,3,0,row_capacity,row_height,&p.list,&p.list_bar))return false;
     for(uint32_t i=0;i<row_capacity;++i)if(!button(s,p.list,int(i),&p.rows[i],"",row_height)||!virtual_row(s,p.rows[i]))return false;
     if(!spawn(s,p.body,4,bar,&nav)||!button(s,nav,0,&p.previous,"< Previous",35,110)||!button(s,nav,1,&p.next,"Next >",35,100)||
        !spawn(s,p.body,5,bar,&name_row)||!field(s,name_row,0,&p.name,p.name_text,sizeof(p.name_text))||!stretch(p.name)||

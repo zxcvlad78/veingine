@@ -20,7 +20,7 @@ struct View {
     Browser *browser{};
     Preview *preview{};
     tools::widgets::Palette colors{};
-    ecs::EcsEntity root{},browse_body{},browse_tab{},package_tab{},conversion_tab{},search{},summary{},list{},rows[max_visible_rows]{},previous{},next{},
+    ecs::EcsEntity root{},browse_body{},browse_tab{},package_tab{},conversion_tab{},search{},summary{},list{},list_bar{},rows[max_visible_rows]{},previous{},next{},
         heading{},key{},meta{},status{},preview_frame{},image{};
     uint64_t row_binds{},layout_passes{};
     char query[256]{},summary_text[128]{},meta_text[128]{},status_text[128]{};

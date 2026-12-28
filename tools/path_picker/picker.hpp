@@ -6,7 +6,7 @@ enum class Mode:uint8_t {existing_file,existing_directory,file_path,new_director
 inline constexpr uint32_t row_capacity=24;
 struct Picker {
     widgets::Surface surface{};
-    ecs::EcsEntity body{},directory{},go{},up{},list{},rows[row_capacity]{},previous{},next{},name{},choose{},cancel{},status{},summary{};
+    ecs::EcsEntity body{},directory{},go{},up{},list{},list_bar{},rows[row_capacity]{},previous{},next{},name{},choose{},cancel{},status{},summary{};
     char directory_text[path_capacity]{},name_text[name_capacity]{},message[160]{},summary_text[96]{},labels[row_capacity][name_capacity+24]{};
     Listing listing{};DirectoryScan scan{};
     uint32_t selected=UINT32_MAX,limit{};

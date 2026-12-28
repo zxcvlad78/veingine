@@ -1,10 +1,25 @@
 #pragma once
 #include "ui_widgets.hpp"
 #include <math.h>
+#include <float.h>
 namespace veingine::tools::widgets {
 // Tool adapters use engine-owned VirtualList/ScrollPosition and the published
 // row binding. No mirrored scroll offset or pointer capture state.
 template<class S> bool virtual_list(S &s,EcsEntity list,uint32_t count,float height){return add(s,list,s.ids.virtual_list,VirtualList{count,height,0,1});}
+// Viewer and file picker share the same authored tool chrome. The wrapper
+// caps its height to the row pool; the sibling rail never scrolls itself.
+// The core Scrollbar uses only the list's existing ScrollPosition.
+template<class S> bool virtual_scroller(S &s,EcsEntity parent,int order,uint32_t count,uint32_t pool,float height,EcsEntity *list,EcsEntity *rail){
+    if(pool<2||!isfinite(height)||height<=0)return false;
+    const double limit=double(pool-1)*height;if(limit>FLT_MAX)return false;
+    EcsEntity row{};Node wrapper{};wrapper.flex_grow=1;wrapper.min_height=px(0);wrapper.max_height=px(float(limit));wrapper.column_gap=px(6);
+    Node content{};content.flex_grow=1;content.min_height=px(0);content.min_width=px(0);content.flex_direction=FlexDirection::Column;
+    content.overflow_x=Overflow::Clip;content.overflow_y=Overflow::Scroll;
+    Node bar{};bar.width=px(14);bar.flex_shrink=0;
+    const ScrollbarStyle skin{s.colors.canvas,s.colors.accent,s.colors.hover,s.colors.selected,s.colors.panel,s.colors.normal,s.colors.border,s.colors.accent,1};
+    return spawn(s,parent,order,wrapper,&row)&&spawn(s,row,0,content,list)&&virtual_list(s,*list,count,height)&&
+        spawn(s,row,1,bar,rail)&&add(s,*rail,s.ids.scrollbar,Scrollbar{*list,UI_VERTICAL,18,height})&&add(s,*rail,s.ids.scrollbar_style,skin);
+}
 template<class S> bool virtual_row(S &s,EcsEntity row){return add(s,row,s.ids.virtual_row,VirtualRow{})&&add(s,row,s.ids.focus,FocusTarget{});}
 template<class S> bool virtual_dataset(S &s,EcsEntity list,uint32_t count){
     const auto *old=get<VirtualList>(s,list,s.ids.virtual_list);if(!old||old->revision==UINT64_MAX)return false;

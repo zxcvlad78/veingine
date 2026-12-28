@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V302 — retained ECS scrollbars (28.12.2026). Ранее записанные
+Текущий проверенный срез: V303 — Viewer и PathPicker используют ECS Scrollbar (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -25,11 +25,38 @@
   измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний full verified build V302: Linux Release Werror CPU allowlist
-  281/281, actual SDL/Mesa GL55/55, nested relocated SDK14/14;
-  standalone UI+dependencies29/29 and ASan/UBSan29/29. LSan disabled.
+- Последний full verified build V303: Linux Release Werror CPU allowlist
+  281/281 + 5/5 Viewer/PathPicker CPU separately, actual SDL/Mesa GL55/55,
+  nested relocated SDK14/14; standalone Viewer/PathPicker ASan/UBSan12/12
+  including 7 actual GL cases. LSan disabled.
   Native Windows/macOS, owner GPU, Jolt shared jobs, .NET runtime and user
   binary not revalidated.
+
+### 28 декабря — V303: реальные скроллбары Viewer и PathPicker
+
+- Оба инструмента строят одну и ту же retained ECS-композицию через
+  shared virtual_scroller в tools/common/virtual_widgets.hpp: горизонтальный
+  контейнер с ограничением высоты по существующему row pool, scrollable content
+  и самостоятельная вертикальная rail с authored tool palette. ScrollPosition
+  списка остаётся единственным источником истины; не добавлены отдельная
+  позиция, обработчик drag или копии данных. Переиспользуются 64 и 24 строки.
+  Pagination, поиск, wheel, keyboard navigation и выбор файлов сохранены.
+- Реальные SDL thumb press/motion/release на 4098 ассетах и 1031 записях
+  каталога; точный max offset, grab без скачка, Home возвращает к началу,
+  не меняя выбранный ассет/файл. При idle 0 rebinds / 3 обычных layout,
+  wheel 15/12 rebinds соответственно; 3840×2160 logical layout в обоих
+  инструментах (не 4K GPU benchmark). Проверены actual 1120×700 кадры
+  обоих инструментов, rail не перекрывает item hitboxes; unchanged preview
+  behavior across actual texture/mesh/skin/atlas/material/waveform operations.
+- Root Werror CPU281/281 (49.38s) plus Viewer/PathPicker CPU5/5 (.09s),
+  actual GL55/55 (205.35s), relocated SDK14/14. Standalone Debug
+  ASan/UBSan12/12 (23.97s), including all seven actual Viewer GL smokes
+  and path-picker/model/worker/waveform tests; LSan disabled.
+  Actual river metrics unchanged 1411 ticks/9 draw calls/48556 triangles,
+  payload904200B scratch1027776B, RGB exact V302 (0/614400).
+  No owner GPU/native Windows/macOS or performance improvement claim.
+  Бинарники пользователя не заменялись. Next: remove duplicate passive
+  inventory-grid thumb, use same core control in game and verify transfers.
 
 ### 28 декабря — V302: ECS Scrollbar / ScrollbarStyle
 
