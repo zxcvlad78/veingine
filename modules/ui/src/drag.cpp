@@ -43,7 +43,7 @@ bool shown(const Record &r){return r.computed.laid_out&&r.computed.visible;}
 bool hit(const Record &r,UiPoint point){return shown(r)&&detail::contains(detail::intersection(r.computed.rect,r.computed.clip),point);}
 void cancel_capture(UiTree *t){
     if(t->pointer_down||t->active.generation)t->suppress_pointer=true;
-    t->active={};t->drag={};
+    t->active={};t->drag={};t->scrollbar_drag={};
 }
 bool drag_source_valid(const DragSource &s){
     if(!s.enabled)return true;

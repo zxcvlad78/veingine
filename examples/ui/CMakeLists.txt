@@ -22,6 +22,9 @@ if(VEINGINE_TESTS AND VEINGINE_GPU_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_A
     add_test(NAME veingine_ui_demo_popup_below COMMAND veingine_ui_demo --popup-below-smoke)
     add_test(NAME veingine_ui_demo_preedit COMMAND veingine_ui_demo --preedit-smoke)
     add_test(NAME veingine_ui_demo_preedit_light COMMAND veingine_ui_demo --preedit-smoke --light --kerning)
+    add_test(NAME veingine_ui_demo_scrollbar COMMAND veingine_ui_demo --scrollbar-smoke)
+    add_test(NAME veingine_ui_demo_scrollbar_light COMMAND veingine_ui_demo --scrollbar-smoke --light --kerning)
+    set_tests_properties(veingine_ui_demo_scrollbar veingine_ui_demo_scrollbar_light PROPERTIES TIMEOUT 20)
     add_test(NAME veingine_ui_demo_wrapped_text COMMAND veingine_ui_demo --wrapped-text-smoke)
     add_test(NAME veingine_ui_demo_wrapped_text_light COMMAND veingine_ui_demo --wrapped-text-smoke --light --kerning)
     set_tests_properties(veingine_ui_demo veingine_ui_demo_focus_scroll veingine_ui_demo_kerning

@@ -121,6 +121,8 @@ static constexpr ComponentBinding bindings[] = {
     {&UiComponents::tooltip, {sizeof(Tooltip), alignof(Tooltip), ecs::ECS_SPARSE}},
     {&UiComponents::drag_source, {sizeof(DragSource), alignof(DragSource), ecs::ECS_SPARSE}},
     {&UiComponents::drop_target, {sizeof(DropTarget), alignof(DropTarget), ecs::ECS_SPARSE}},
+    {&UiComponents::scrollbar, {sizeof(Scrollbar), alignof(Scrollbar), ecs::ECS_SPARSE}},
+    {&UiComponents::scrollbar_style, {sizeof(ScrollbarStyle), alignof(ScrollbarStyle), ecs::ECS_SPARSE}},
 };
 static bool ids_valid(const ecs::EcsWorld *w, const UiComponents &ids) {
     for (size_t i = 0; i < sizeof(bindings) / sizeof(bindings[0]); ++i) {
@@ -158,7 +160,8 @@ ecs::EcsStatus ui_register_components(ecs::EcsWorld *world, UiComponents *out) {
     for(uint32_t i=0;i<n;++i)descs[i]=bindings[i].desc;
     constexpr uint32_t tooltip=binding_index(&UiComponents::tooltip);
     constexpr uint32_t drag=binding_index(&UiComponents::drag_source),drop=binding_index(&UiComponents::drop_target);
-    static_assert(tooltip<n&&drag<n&&drop<n);
+    constexpr uint32_t scrollbar=binding_index(&UiComponents::scrollbar);
+    static_assert(tooltip<n&&drag<n&&drop<n&&scrollbar<n);
     const Node default_node{};
     const FocusTarget default_focus{};
     const ecs::EcsBundleRequirement reqs[]{{node,computed,true,nullptr},{node,parent,true,nullptr},
@@ -166,7 +169,8 @@ ecs::EcsStatus ui_register_components(ecs::EcsWorld *world, UiComponents *out) {
         {field,node,true,&default_node},{field,interaction,true,nullptr},{field,focus,true,&default_focus},{field,font,true,nullptr},
         {checkbox,node,true,&default_node},{checkbox,interaction,true,nullptr},{checkbox,focus,true,&default_focus},
         {group,node,true,&default_node},{radio,node,true,&default_node},{radio,interaction,true,nullptr},{radio,focus,true,&default_focus},
-        {combo,node,true,&default_node},{combo,interaction,true,nullptr},{combo,focus,true,&default_focus},{combo,font,true,nullptr},{list,node,true,&default_node},{list,scroll,true,nullptr},{virtual_row,node,true,&default_node},{tooltip,node,true,&default_node},{drag,node,true,&default_node},{drag,interaction,true,nullptr},{drop,node,true,&default_node},{drop,interaction,true,nullptr}};
+        {combo,node,true,&default_node},{combo,interaction,true,nullptr},{combo,focus,true,&default_focus},{combo,font,true,nullptr},{list,node,true,&default_node},{list,scroll,true,nullptr},{virtual_row,node,true,&default_node},{tooltip,node,true,&default_node},{drag,node,true,&default_node},{drag,interaction,true,nullptr},{drop,node,true,&default_node},{drop,interaction,true,nullptr},
+        {scrollbar,node,true,&default_node},{scrollbar,interaction,true,nullptr},{scrollbar,focus,true,&default_focus}};
     ecs::EcsComponent registered[n]{};
     const auto status=ecs::ecs_register_bundle(world,descs,n,reqs,sizeof(reqs)/sizeof(*reqs),registered);
     if(status!=ecs::ECS_OK)return status;
@@ -304,18 +308,18 @@ static TreeStatus layout_impl(UiTree *t, ecs::EcsWorld *world, const UiComponent
         return TREE_INVALID;
     if (t->world != world) {
         t->active = t->pending_virtual_list = {};tree_detail::set_focus(t,{});
-        t->drag={};
+        t->drag={};t->scrollbar_drag={};
         t->pointer_down = t->suppress_pointer = false;
     }
     if(t->world!=world||t->viewport.x!=viewport.x||t->viewport.y!=viewport.y||
        t->viewport.width!=viewport.width||t->viewport.height!=viewport.height){
         tree_detail::tooltip_reset(t);
-        if(t->drag.view.source.entity.generation)tree_detail::cancel_capture(t);
+        if(t->drag.view.source.entity.generation||t->scrollbar_drag.target.generation)tree_detail::cancel_capture(t);
     }
     t->world = world;
     t->ids = ids;
     t->viewport = viewport;
-    t->count = t->popup_count = 0;
+    t->count = t->popup_count = t->scrollbar_count = 0;
     t->has_anchored_popup=false;
     t->root_first = t->root_last = none;
     memset(t->hash, 0, size_t(t->hash_capacity) * sizeof(uint32_t));
@@ -418,6 +422,8 @@ static TreeStatus layout_impl(UiTree *t, ecs::EcsWorld *world, const UiComponent
     }
     if (seen != t->count)
         return TREE_CYCLE;
+    if(t->scrollbar_count)for(uint32_t i=0;i<t->count;++i)
+        if(t->records[i].scrollbar&&!tree_detail::scrollbar_structure(t,t->records[i]))return TREE_INVALID;
     auto status = tree_detail::layout(t);
     if (status != TREE_OK)
         return status;
@@ -428,6 +434,7 @@ static TreeStatus layout_impl(UiTree *t, ecs::EcsWorld *world, const UiComponent
     tree_detail::refresh_paint(t);
     tree_detail::cancel_invalid_popups(t);
     tree_detail::cancel_invalid_combos(t);
+    tree_detail::scrollbar_layout(t);
     tree_detail::validate_focus(t);
     tree_detail::tooltip_layout(t);
     tree_detail::drag_layout(t);
@@ -435,7 +442,7 @@ static TreeStatus layout_impl(UiTree *t, ecs::EcsWorld *world, const UiComponent
 }
 TreeStatus ui_tree_layout(UiTree *t,ecs::EcsWorld *w,const UiComponents &ids,UiRect viewport){
     const auto status=layout_impl(t,w,ids,viewport);
-    if(status!=TREE_OK&&t&&t->drag.view.source.entity.generation)tree_detail::cancel_capture(t);
+    if(status!=TREE_OK&&t&&(t->drag.view.source.entity.generation||t->scrollbar_drag.target.generation))tree_detail::cancel_capture(t);
     return status;
 }
 } // namespace veingine::ui

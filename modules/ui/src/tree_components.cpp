@@ -139,6 +139,7 @@ bool collect_optional(UiTree *t) {
         !bind(t, ids.drag_source, &Record::drag_source) || !bind(t, ids.drop_target, &Record::drop_target) ||
         !bind(t, ids.virtual_list, &Record::virtual_list) || !bind(t, ids.virtual_row, &Record::virtual_row) ||
         !bind(t, ids.popup, &Record::popup) ||
+        !gather<Scrollbar,false>(t,ids.scrollbar,[t](Record &r,const Scrollbar *){r.scrollbar=true;++t->scrollbar_count;return true;}) ||
         !gather<Visibility, false>(t, ids.visibility, [](Record &r, const Visibility *value) {
             r.visible = value->visible;
             return true;

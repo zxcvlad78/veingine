@@ -49,7 +49,7 @@ struct Demo {
     char count_text[64]{}, toggle_text[64]{}, exposure_text[64]{}, selected_text[64]{},radio_text[64]{};
     char name[64]="Veinbash";
     UiTextHistory *name_history{};
-    EcsEntity list{},row_nodes[demo_row_pool]{};
+    EcsEntity list{},list_bar{},row_nodes[demo_row_pool]{};
     char rows[demo_row_pool][40]{};
 };
 static void check(bool valid, const char *label) {
@@ -122,7 +122,7 @@ static Node panel_node() {
     return n;
 }
 static GridTrack cols[] = {fr(1), fr(1), fr(1)}, rows[] = {fr(1), fr(1)};
-static void construct(Demo &d) {
+static void construct(Demo &d,bool scrollbar) {
     Node root{};
     root.width = percent(100);
     root.height = percent(100);
@@ -156,9 +156,18 @@ static void construct(Demo &d) {
     list.min_height = px(0);
     list.row_gap = px(4);
     list.overflow_y = Overflow::Scroll;
-    auto container = node(d, left, 1, list);
+    EcsEntity list_parent=left;
+    if(scrollbar){Node row{};row.flex_grow=1;row.min_height=px(0);row.column_gap=px(6);list_parent=node(d,left,1,row);list.min_width=px(0);}
+    auto container = node(d, list_parent, 1, list);
     d.list=container;const VirtualList virtual_list{demo_items,32,4,1};
     add(d,container,d.ids.virtual_list,&virtual_list);
+    if(scrollbar){
+        Node rail{};rail.width=px(14);rail.flex_shrink=0;
+        d.list_bar=node(d,list_parent,2,rail);
+        const Scrollbar control{d.list,UI_VERTICAL,18,36};
+        const ScrollbarStyle skin{d.colors.canvas,d.colors.accent,d.colors.hover,d.colors.held,d.colors.panel,d.colors.normal,d.colors.border,d.colors.accent,1};
+        add(d,d.list_bar,d.ids.scrollbar,&control);add(d,d.list_bar,d.ids.scrollbar_style,&skin);
+    }
     const VirtualRow row_binding{};const FocusTarget focus{};
     for(uint32_t i=0;i<demo_row_pool;++i){
         d.row_nodes[i]=button(d,container,int(i),d.rows[i],{SELECT},32);
@@ -486,7 +495,7 @@ static bool verify_wrap_smoke(const Demo &d,const UiDrawData &data){
 }
 int main(int argc, char **argv) {
     bool smoke = false, light = false, focus_scroll_smoke=false, kerning=false;
-    bool popup_smoke=false,popup_near_bottom=false,wrap_smoke=false,preedit_smoke=false;
+    bool popup_smoke=false,popup_near_bottom=false,wrap_smoke=false,preedit_smoke=false,scrollbar_smoke=false;
     const char *capture_path = nullptr, *path = nullptr;
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--smoke"))
@@ -500,6 +509,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--wrapped-text-smoke"))
             wrap_smoke=smoke=true;
         else if(!strcmp(argv[i],"--preedit-smoke"))preedit_smoke=smoke=true;
+        else if(!strcmp(argv[i],"--scrollbar-smoke"))scrollbar_smoke=smoke=true;
         else if (!strcmp(argv[i], "--kerning"))
             kerning = true;
         else if (!strcmp(argv[i], "--light"))
@@ -535,7 +545,7 @@ int main(int argc, char **argv) {
     Texture font_texture{};
     UiGlRenderer render{};
     if(!smoke||preedit_smoke)check(SDL_SetHint(SDL_HINT_IME_IMPLEMENTED_UI,"composition"),"SDL composition UI hint");
-    const bool narrow=popup_near_bottom||wrap_smoke||(preedit_smoke&&light);
+    const bool narrow=popup_near_bottom||wrap_smoke||((preedit_smoke||scrollbar_smoke)&&light);
     check(window_open(&window, {"Veingine ECS UI", narrow?720:1120, narrow?560:700, 3, 3, 0, smoke, true}, &we), we.message);
     SDL_SetWindowMinimumSize(window.handle, 720, 560);
     if(smoke)check(keyboard_adapter_smoke(),"shared SDL keyboard event policy");
@@ -559,7 +569,7 @@ int main(int argc, char **argv) {
           "data registry");
     demo.name_history=ui_text_history_create(64,sizeof(demo.name)*8);
     check(demo.name_history,"text history reserve");
-    construct(demo);
+    construct(demo,!smoke||scrollbar_smoke);
     if(wrap_smoke)setup_wrap_smoke(demo);
     if(popup_near_bottom){
         // Authored test layout: anchor the actual trigger at the panel's foot.
@@ -660,7 +670,34 @@ int main(int argc, char **argv) {
         const UiRect viewport{0, 0, float(w), float(h)};
         if (!layout_demo(viewport))
             break;
-        if(preedit_smoke){
+        if(scrollbar_smoke){
+            const auto bar=*static_cast<const ComputedNode*>(ecs_get_const(demo.world,demo.list_bar,demo.ids.computed));
+            const auto list=*static_cast<const ComputedNode*>(ecs_get_const(demo.world,demo.list,demo.ids.computed));
+            const auto offset=[&](){return static_cast<const ScrollPosition*>(ecs_get_const(demo.world,demo.list,demo.ids.scroll))->y;};
+            const auto tail_visible=[&](){
+                for(auto row:demo.row_nodes){const auto *binding=static_cast<const VirtualRow*>(ecs_get_const(demo.world,row,demo.ids.virtual_row));
+                    if(binding&&binding->item==demo_items-1)return true;}
+                return false;
+            };
+            SDL_Event motion{};motion.type=SDL_EVENT_MOUSE_MOTION;motion.motion.x=bar.content.x+bar.content.width*.5f;
+            motion.motion.y=bar.content.y+bar.content.height;
+            if(frames==0){
+                SDL_Event gained{};gained.type=SDL_EVENT_WINDOW_FOCUS_GAINED;
+                SDL_Event enter{};enter.type=SDL_EVENT_WINDOW_MOUSE_ENTER;
+                const UiPoint grab{motion.motion.x,bar.content.y+8};
+                ok=deliver(gained)&&deliver(enter)&&deliver(ex::ui_button_event(grab,true))&&offset()==0&&ui_tree_focused(tree)==demo.list_bar;
+                ok=ok&&deliver(motion)&&dispatch(ex::ui_snapshot(input_state))&&offset()==list.max_scroll.y&&tail_visible();
+                ok=ok&&deliver(ex::ui_button_event({motion.motion.x,motion.motion.y},false))&&demo.selected==0;
+            }else if(frames==1){
+                SDL_Event home{};home.type=SDL_EVENT_KEY_DOWN;home.key.scancode=SDL_SCANCODE_HOME;
+                SDL_Event down=home;down.key.scancode=SDL_SCANCODE_DOWN;
+                ok=deliver(home)&&offset()==0&&deliver(down)&&offset()==36;
+            }else if(frames==2){
+                SDL_Event end{};end.type=SDL_EVENT_KEY_DOWN;end.key.scancode=SDL_SCANCODE_END;
+                ok=deliver(end)&&offset()==list.max_scroll.y&&tail_visible()&&demo.selected==0&&ui_tree_focused(tree)==demo.list_bar;
+                if(ok)printf("UI demo: actual SDL scrollbar drag, Home/Down/End, %u virtual items, offset %.2f PASS\n",demo_items,offset());
+            }
+        }else if(preedit_smoke){
             if(frames==0){
                 const auto *node=static_cast<const ComputedNode *>(ecs_get_const(demo.world,demo.name_field,demo.ids.computed));
                 const UiPoint point{node->content.x+node->content.width*.5f,node->content.y+node->content.height*.5f};
@@ -850,6 +887,7 @@ int main(int argc, char **argv) {
         glClear(GL_COLOR_BUFFER_BIT);
         if (!ui_gl_draw(&render, data, w, h, {0, 0, pw, ph}, &error))
             break;
+        if(scrollbar_smoke&&frames==2){success=capture(pw,ph,capture_path,&error);break;}
         if(preedit_smoke){
             if(frames==0&&!capture(pw,ph,capture_path,&error))break;
             if(frames==2){success=!ui_tree_preedit_active(tree)&&!strcmp(demo.name,"Rune \xd0\x96");

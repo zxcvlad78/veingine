@@ -4,6 +4,7 @@
 #include "veingine/ui/draw.hpp"
 #include "veingine/ui/font.hpp"
 #include "veingine/ui/text_edit.hpp"
+#include "veingine/ui/layout.hpp"
 namespace veingine::ui {
 struct Parent {
     ecs::EcsEntity entity{};
@@ -60,6 +61,22 @@ struct Visibility {
 struct ScrollPosition {
     float x, y;
 }; // typed scroll offset, clamped to content range
+// Independently positioned control bound to one axis of another scrollable
+// Node. ScrollPosition on the target is the sole offset. No implied child,
+// size, padding or overlay. The bar must not be in the target's scrolled
+// subtree and both nodes must belong to the same popup layer.
+// min_thumb and keyboard_step are authored logical pixels; zero respectively
+// allows the exact proportional thumb or disables arrow steps (Home/End remain).
+struct Scrollbar {
+    ecs::EcsEntity target{};
+    UiAxis axis=UI_VERTICAL;
+    float min_thumb{},keyboard_step{};
+};
+// Optional authored skin. Missing skin uses the context palette.
+struct ScrollbarStyle {
+    UiColor track,thumb,hover,held,disabled_track,disabled_thumb,border,focus_border;
+    float border_width{};
+};
 // Fixed-height vertical list or uniform multi-column grid: direct VirtualRow children form a bounded
 // reusable pool, in Parent.order. No entity is required per logical item.
 // Revision must change when item identity/order changes, even at equal count.

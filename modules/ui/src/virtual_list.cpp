@@ -71,7 +71,7 @@ bool virtual_list_seek(UiTree *t,Record &row,uint32_t item){
 }
 void publish_virtual_bindings(UiTree *t){
     const auto capture=rebound_ancestor(t,t->active),focused=rebound_ancestor(t,t->focused);
-    if(capture!=none)cancel_capture(t);
+    if(capture!=none||rebound_ancestor(t,t->scrollbar_drag.target)!=none)cancel_capture(t);
     else if(rebound_ancestor(t,t->drag.view.target.entity)!=none)t->drag.view.target={};
     if(focused!=none){
         const auto &r=t->records[focused];

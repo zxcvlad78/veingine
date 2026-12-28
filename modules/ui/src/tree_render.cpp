@@ -119,7 +119,7 @@ TreeStatus ui_tree_popup_open(UiTree *t,ecs::EcsEntity e){
     tree_detail::tooltip_reset(t);
     r.popup->return_focus=ui_tree_focused(t);r.popup->open=true;
     if(r.popup->modal){tree_detail::set_focus(t,{});cancel_capture(t);}
-    else if(t->drag.view.source.entity.generation)cancel_capture(t);
+    else if(t->drag.view.source.entity.generation||t->scrollbar_drag.target.generation)cancel_capture(t);
     t->valid=false;return TREE_OK;
 }
 TreeStatus ui_tree_popup_close(UiTree *t,ecs::EcsEntity e){return tree_detail::current(t)?close_popup(t,tree_detail::record_index(t,e)):TREE_STALE;}
@@ -127,9 +127,9 @@ TreeStatus ui_tree_interact(UiTree *t,const UiInput &raw,UiTreeRoute *route){
     auto input=raw;
     UiTreeRoute result{};result.pointer_consumed=result.wheel_consumed=result.keyboard_consumed=true;
     if(route)*route=result;
-    if(!tree_detail::current(t)){if(t&&t->drag.view.source.entity.generation)cancel_capture(t);return TREE_STALE;}
+    if(!tree_detail::current(t)){if(t&&(t->drag.view.source.entity.generation||t->scrollbar_drag.target.generation))cancel_capture(t);return TREE_STALE;}
     if(!isfinite(input.mouse.x)||!isfinite(input.mouse.y)||!isfinite(input.wheel_y)||(input.text_bytes&&!input.text)){
-        if(t->drag.view.source.entity.generation)cancel_capture(t);
+        if(t->drag.view.source.entity.generation||t->scrollbar_drag.target.generation)cancel_capture(t);
         return TREE_INVALID;
     }
     t->pointer_down=input.left_down;
@@ -145,7 +145,7 @@ TreeStatus ui_tree_interact(UiTree *t,const UiInput &raw,UiTreeRoute *route){
     detail::preedit_route(t->preedit,input,current_focus!=none&&t->records[current_focus].text_field);
     const uint32_t top=top_popup(t);
     const bool escape=(input.keys_pressed&UI_ESCAPE)!=0;
-    if(escape&&t->drag.view.source.entity.generation){
+    if((escape&&t->drag.view.source.entity.generation)||((escape||!input.pointer_available)&&t->scrollbar_drag.target.generation)){
         cancel_capture(t);tree_detail::tooltip_reset(t);
         result.focused=t->focused;
         if(input.left_released||!input.left_down)t->suppress_pointer=false;
@@ -183,6 +183,11 @@ TreeStatus ui_tree_interact(UiTree *t,const UiInput &raw,UiTreeRoute *route){
             auto *scroll=r.scroll;
             if(scroll&&(r.computed.max_scroll.y>0||r.computed.max_scroll.x>0)){
                 wheel=scroll;wheel_node=n;wheel_x=r.computed.max_scroll.y<=0;wheel_max=wheel_x?r.computed.max_scroll.x:r.computed.max_scroll.y;}
+            else if(r.scrollbar&&!r.disabled){
+                UiAxis axis{};const auto target=tree_detail::scrollbar_target(t,r,&axis);
+                if(target!=none){auto &dst=t->records[target];wheel=dst.scroll;wheel_node=target;
+                    wheel_x=axis==UI_HORIZONTAL;wheel_max=wheel_x?dst.computed.max_scroll.x:dst.computed.max_scroll.y;}
+            }
         }
     }
     if(t->active.generation&&!active_present)cancel_capture(t);
@@ -192,7 +197,8 @@ TreeStatus ui_tree_interact(UiTree *t,const UiInput &raw,UiTreeRoute *route){
     if((top!=none&&(hover_hint==none||!tree_detail::within(t,hover_hint,top)))||t->suppress_pointer||t->active.generation||input.left_down||input.left_pressed||input.left_released||
        input.wheel_y||(input.keys_pressed&~UI_SHIFT)||input.text_bytes||!input.pointer_available)tree_detail::tooltip_reset(t);
     else tree_detail::tooltip_update(t,hover_hint,input);
-    const bool press=input.left_pressed&&!t->active.generation&&hot.generation&&!t->suppress_pointer;
+    const bool press=input.left_pressed&&!t->active.generation&&hot.generation&&!t->suppress_pointer&&
+        (input.pointer_available||!t->records[tree_detail::record_index(t,hot)].scrollbar);
     if(press){t->active=hot;const auto n=tree_detail::record_index(t,hot);
         if(focusable(t,n))tree_detail::set_focus(t,hot);
         tree_detail::drag_begin(t,n,input.mouse);
@@ -201,6 +207,7 @@ TreeStatus ui_tree_interact(UiTree *t,const UiInput &raw,UiTreeRoute *route){
     if(hot.generation)t->records[tree_detail::record_index(t,hot)].interaction->hovered=true;
     const bool drag_owned=tree_detail::drag_step(t,hot,input,result);
     uint32_t pointer_slider=none,pointer_field=none,pointer_choice=none,activate=none;
+    bool scrollbar_owned=false,scrollbar_changed=false;
     if(t->active.generation&&!drag_owned){const uint32_t n=tree_detail::record_index(t,t->active);auto &r=t->records[n];
         if(auto *state=r.interaction){
             state->pressed=press;state->held=input.left_down;state->released=input.left_released;
@@ -210,15 +217,27 @@ TreeStatus ui_tree_interact(UiTree *t,const UiInput &raw,UiTreeRoute *route){
             if(!tree_detail::slider_input(t,r,input,true))return TREE_INVALID;
             pointer_slider=n;
         }
+        if(r.scrollbar&&(press||input.left_down||input.left_released)){
+            scrollbar_owned=true;
+            if(!tree_detail::scrollbar_input(t,r,input,true,press,&scrollbar_changed))return TREE_INVALID;
+            // A scroll gesture owns the pointer, not a generic button click.
+            r.interaction->clicked=false;
+        }
         if(r.text_field&&(press||input.left_down||input.left_released))pointer_field=n;
         if(r.checkbox||r.radio||r.combo){
             pointer_choice=n;
             if(r.interaction->clicked)activate=n;
         }
     }
-    result.pointer_consumed=drag_owned||modal||layer!=none||hot.generation||disabled_hot||t->active.generation||t->suppress_pointer;
-    result.wheel_consumed=drag_owned||modal||layer!=none||wheel||t->suppress_pointer;
-    if(input.left_released||!input.left_down){t->active={};t->drag={};t->suppress_pointer=false;}
+    result.pointer_consumed=scrollbar_owned||drag_owned||modal||layer!=none||hot.generation||disabled_hot||t->active.generation||t->suppress_pointer;
+    result.wheel_consumed=scrollbar_owned||drag_owned||modal||layer!=none||wheel||t->suppress_pointer;
+    if(input.left_released||!input.left_down){t->active={};t->drag={};t->scrollbar_drag={};t->suppress_pointer=false;}
+    if(scrollbar_owned){
+        if(scrollbar_changed){t->valid=false;result.layout_required=true;}
+        result.focused=t->focused;result.keyboard_consumed=true;
+        if(route)*route=result;
+        return TREE_OK;
+    }
     if(activate!=none){
         if(!activate_choice(t,activate,result))return TREE_INVALID;
         if(result.opened_popup.generation||result.closed_popup.generation){
@@ -229,7 +248,7 @@ TreeStatus ui_tree_interact(UiTree *t,const UiInput &raw,UiTreeRoute *route){
     }
     if(wheel){float &offset=wheel_x?wheel->x:wheel->y;const double current=fmin(wheel_max,fmax(0,offset));
         const float next=float(fmin(wheel_max,fmax(0,current-double(input.wheel_y)*t->config.scroll_step)));
-        if(offset!=next&&wheel_node!=none&&(t->records[wheel_node].virtual_list||drag_owned)){
+        if(offset!=next&&wheel_node!=none&&(t->records[wheel_node].virtual_list||t->records[wheel_node].scroll_bound||drag_owned)){
             offset=next;t->valid=false;result.layout_required=true;result.focused=t->focused;
             if(route)*route=result;
             return TREE_OK;
@@ -260,6 +279,10 @@ TreeStatus ui_tree_interact(UiTree *t,const UiInput &raw,UiTreeRoute *route){
             // One reducer per gesture: captured pointer wins over keyboard
             // on the same slider; Tab and modal Escape already consumed.
             if(n!=pointer_slider&&!tree_detail::slider_input(t,t->records[n],input,false))return TREE_INVALID;
+        }else if(n!=none&&t->records[n].scrollbar){
+            bool changed=false;
+            if(!tree_detail::scrollbar_input(t,t->records[n],input,false,false,&changed))return TREE_INVALID;
+            if(changed){t->valid=false;result.layout_required=true;}
         }else if(n!=none&&t->records[n].text_field){
             auto &r=t->records[n];
             if(n!=pointer_field&&!tree_detail::text_field_input(t,r,input,tree_detail::same(previous_focus,r.entity),false,true,&result.clipboard,&result.history))return TREE_INVALID;
@@ -318,7 +341,7 @@ TreeStatus ui_tree_draw(UiTree *t, ui::UiContext *ctx) {
     if (!ctx)
         return TREE_INVALID;
     if (!tree_detail::current(t)) {
-        if(t&&t->drag.view.source.entity.generation)cancel_capture(t);
+        if(t&&(t->drag.view.source.entity.generation||t->scrollbar_drag.target.generation))cancel_capture(t);
         detail::fail(ctx, UI_INVALID);
         return TREE_STALE;
     }
@@ -362,6 +385,7 @@ TreeStatus ui_tree_draw(UiTree *t, ui::UiContext *ctx) {
         if(ok&&r.combo)ok=tree_detail::combo_draw(t,r,ctx);
         if (ok&&r.slider)
             ok=tree_detail::slider_draw(t,r,ctx);
+        if(ok&&r.scrollbar)ok=tree_detail::scrollbar_draw(t,r,ctx);
         if (ok&&r.text_field)
             ok=tree_detail::text_field_draw(t,r,ctx);
         if (ok&&!(r.radio&&tree_detail::combo_trigger(t,r.parent)!=none))

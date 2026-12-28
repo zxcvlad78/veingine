@@ -6,7 +6,7 @@ namespace veingine::ui {
 // IDs allocated by the caller's ECS; never use IDs from another world. Register once at initialization.
 struct UiComponents {
     ecs::EcsComponent node, computed, parent, background, border, radius, text, text_font, text_color,
-        text_layout, image, visibility, scroll, interaction, grid, placement, focus, popup, disabled, slider, slider_style, text_field, text_field_style, frame, checkbox, radio_group, radio_button, choice_style, combo_box, virtual_list, virtual_row, tooltip, drag_source, drop_target;
+        text_layout, image, visibility, scroll, interaction, grid, placement, focus, popup, disabled, slider, slider_style, text_field, text_field_style, frame, checkbox, radio_group, radio_button, choice_style, combo_box, virtual_list, virtual_row, tooltip, drag_source, drop_target, scrollbar, scrollbar_style;
 };
 // Exact registry capacity required by ui_register_components.
 uint32_t ui_component_count();
@@ -32,7 +32,7 @@ UiTreeStats ui_tree_stats(const UiTree *);
 TreeStatus ui_tree_layout(UiTree *, ecs::EcsWorld *, const UiComponents &, ui::UiRect viewport);
 // One authoritative retained input result. Applications must not forward a
 // consumed pointer/wheel/keyboard to other controls or gameplay. keyboard_target
-// is the sole consumer of raw text/keys (zero when handled by popup/Tab/Slider/TextField/Checkbox/RadioButton
+// is the sole consumer of raw text/keys (zero when handled by popup/Tab/Slider/Scrollbar/TextField/Checkbox/RadioButton
 // or an opted-in FocusTarget activation).
 struct UiDragEndpoint {ecs::EcsEntity entity{};DragToken token{};};
 struct UiDragView {UiDragEndpoint source{},target{};UiPoint pointer{};bool dragging{};};
@@ -49,7 +49,8 @@ struct UiTreeRoute {
 // Frontmost visible pickable node wins; popup layers use the same paint order.
 // The top visible modal traps input in its subtree. Outside dismissal consumes
 // the whole pointer gesture, including the later release. Stale layouts reject.
-// Opened popups, virtual-list scrolling and opted-in offscreen Tab reveal set
+// Opened popups, scrollbar changes (including wheel on bound panes),
+// virtual-list scrolling and opted-in offscreen Tab reveal set
 // layout_required. Relayout and rebind VirtualRow content before further
 // interaction/draw. reveal_on_tab is used only when a route is supplied; its
 // focus handle is pending until layout publishes the newly visible geometry.

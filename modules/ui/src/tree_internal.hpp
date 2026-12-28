@@ -37,7 +37,7 @@ struct Record {
     uint32_t pre,subtree_end,scope,paint_first,paint_last,paint_next;
     uint32_t parent, first, last, next;
     int32_t order;
-    bool visible,disabled;
+    bool visible,disabled,scrollbar,scroll_bound;
     ui::UiPoint intrinsic;
     ui::UiRect assigned;
     ComputedNode computed;
@@ -48,6 +48,12 @@ struct Record {
         GridScratch cell;
     };
 };
+struct ScrollbarGesture {
+    ecs::EcsEntity target{};
+    uint64_t revision{};
+    float pointer{},grab{},origin{},travel{},maximum{};
+    UiAxis axis=UI_VERTICAL;
+};
 struct DragGesture {UiDragView view;UiPoint anchor;float threshold;};
 struct UiTree {
     UiTreeConfig config;
@@ -55,7 +61,7 @@ struct UiTree {
     uint32_t *hash, *preorder,*paint;
     float *columns, *rows, *column_offsets, *row_offsets;
     uint64_t *occupied;
-    uint32_t hash_capacity, count, root_first, root_last,modal,popup_count;
+    uint32_t hash_capacity, count, root_first, root_last,modal,popup_count,scrollbar_count;
     size_t bytes;
     ecs::EcsWorld *world;
     UiComponents ids;
@@ -64,6 +70,7 @@ struct UiTree {
     ecs::EcsEntity active,focused;
     detail::Preedit preedit;
     DragGesture drag;
+    ScrollbarGesture scrollbar_drag;
     ecs::EcsEntity tooltip_source;
     uint64_t tooltip_since,tooltip_last;
     UiPoint tooltip_pointer;
@@ -111,6 +118,11 @@ bool choice_style_valid(const ChoiceStyle &);
 bool choice_draw(const UiTree *,const Record &,UiContext *);
 bool combo_draw(const UiTree *,const Record &,UiContext *);
 uint32_t combo_trigger(const UiTree *,uint32_t group);
+bool scrollbar_structure(const UiTree *,const Record &);
+void scrollbar_layout(UiTree *);
+bool scrollbar_input(UiTree *,Record &,const UiInput &,bool pointer,bool press,bool *changed);
+bool scrollbar_draw(const UiTree *,const Record &,UiContext *);
+uint32_t scrollbar_target(const UiTree *,const Record &,UiAxis *axis=nullptr);
 bool slider_valid(const Slider &);
 bool slider_style_valid(const SliderStyle &);
 bool slider_input(UiTree *,Record &,const UiInput &,bool pointer);

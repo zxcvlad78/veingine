@@ -3221,3 +3221,40 @@ SDL/Mesa GL52/52 202.35s, relocated SDK13/13. Actual river 1411 ticks,
 f2fa819a8273550f22545ba604777a796b57dad9d8ac3fd16858ff9a2a573db3,
 0/614400 different RGB pixels vs V300. No native Windows/macOS or owner GPU,
 full game scale or stable 60Hz claim.
+
+## V302 retained ECS scrollbars (28 December 2026)
+
+Optional ECS control and style; same ScrollPosition single authority.
+Full native horizontal/vertical exact thumb geometry, pointer grab/track
+click/outside motion/release, keyboard, bound-pane and bar wheel, stale
+layout cancellation, pending external offset, nonpickable hidden/disabled/
+zero-range targets, invalid axes/entity/style/reducer/scope, modal and
+recycled nested virtual target. Actual 100,000-item list retains the
+existing bounded reusable rows. Reused the two existing padding bytes
+for derived scrollbar/scroll_bound flags: Record376B unchanged; UiTree
+544→600B (+56 bytes once per tree, including 2 component IDs and bounded
+active gesture state), no frame allocations.
+
+Actual root baseline/candidate AB/BA benchmark (10k nodes, one pinned CPU2):
+
+| Ordinary 10k-ish sibling workload | Baseline layout p50/p95 ms | Candidate p50/p95 ms | ECS bytes delta | Exact geometry/draw digest |
+|---|---:|---:|---:|---|
+| ordered | 3.914/5.575 | 3.537/4.521 | +523 | `5588cfaee33f0df9` |
+| flat | 10.504/20.677 | 6.466/13.062 | +523 | `1c8ca9a0c3ac7e81` |
+| groups | 6.902/10.364 | 5.541/8.811 | +523 | `6a20deba3cbb98d7` |
+| small-groups | 6.113/8.614 | 5.761/9.177 | +523 | `9b408713fcb8484f` |
+
+Independent 10k-node layout/draw fixture p50/p95: layout 3.744/5.069→3.873/5.300ms, draw 1.780/2.167→1.794/2.200ms; scratch 3972208→3972264 bytes, ECS 3531923→3532198 bytes. All commands/vertices exact in order fixtures; fixed per-world registry/gesture overhead, no per-node byte increase. Initial four AB/BA pairs before moving validation to the scrollbar-only structural pass showed mixed p50 and noisy p95; final single pinned CPU2 measurements below remain workload-dependent; separate two-CPU run was noisy and retained in evidence. No general acceleration claim.
+
+Actual dark1120×700 and light720×560 SDL/Mesa frames inspected: real thumb
+drag and Home/Down/End on a 100,000-item list, final offsets3599496 and
+3599636 logical pixels, tail content visible without clicking a recycled
+item. Existing non-scrollbar default smoke 172 nodes,7992 vertices,30
+commands; exact RGB SHA946012f5f03d0aef04f2d974c2a9099b2a0def5268051d432be3ebc423f757dd,
+0/784000 different pixels. Generic UI demo, not game art or owner GPU.
+
+Release Werror standalone UI+deps29/29, ASan/UBSan29/29 (8.18s),
+LSan disabled. Root Release CPU281/281 49.29s, actual SDL/Mesa GL55/55
+206.59s, relocated SDK14/14 including the exact shared test source.
+River1411 ticks/9 draws/48556 triangles, payload904200B scratch1027776B; known V298 RGB variant exact; 3/614400 differing pixels vs V301, max78, SHA 564b119ef4e233ffea1458e32a418700033cf8a7fd8832c0b51f240351e00c3b. No native OS shaping/IME, owner GPU, Windows/macOS or game-release
+claim; user binary not replaced.

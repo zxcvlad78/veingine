@@ -371,6 +371,11 @@
   first outside-click cancellation and guarded raw shortcuts; actual
   SDL/OpenGL consumer smoke, CPU274/274, GL52/52, UI ASan/UBSan13/13.
   No native OS IME or complete physical-transfer/UX claim.
+- [x] Retained ECS Scrollbar: explicit world-local target+axis, actual
+  proportional thumb/style, captured pointer/keyboard/wheel and virtual
+  list rebind with single ScrollPosition. Exact ordinary geometry/draw,
+  real 100k-item SDL sample, disabled/stale/popup/recycled target cases;
+  no per-node scratch increase, consumer-wide UX still open.
 - [ ] UI: improve retained layout, focus, editing, sliders, popup, drag/drop,
   keyboard/accessibility, shaping, themes and usability; editor features
   explicitly deferred until stable engine APIs.

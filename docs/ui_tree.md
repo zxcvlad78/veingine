@@ -11,6 +11,7 @@
 - [Build and verification](#build-and-verification)
 - [Retained binary and exclusive choices](#retained-binary-and-exclusive-choices)
 - [ComboBox (dropdown)](#combobox-dropdown)
+- [Scrollbar (explicit retained scroll control)](#scrollbar-explicit-retained-scroll-control)
 - [VirtualList (fixed-height vertical row virtualization)](#virtuallist-fixed-height-vertical-row-virtualization)
   - [Tooltip](#tooltip)
 
@@ -184,6 +185,62 @@ The example dropdown uses this policy without special-case coordinates.
 window, checks the flip, actual click selection and keyboard dismiss.
 Both accept `--capture PATH.bmp` to capture the open menu. This does not
 claim a general responsive layout redesign or portal implementation.
+
+## Scrollbar (explicit retained scroll control)
+
+Attach `Scrollbar{target, UI_VERTICAL or UI_HORIZONTAL, min_thumb,
+keyboard_step}` to an independently positioned Node (usually a sibling
+of the scrollable pane in one flex row or column). It automatically
+requires Node, Interaction, FocusTarget. The target must have
+`ScrollPosition` with the matching Node overflow set to `Scroll`.
+The target handle belongs to the same world and popup layer; the bar must
+not be a scrolled descendant of the target. No implied overlay, layout
+reservation, extra target children or automatic UI creation. The author
+chooses width, height, position and spacing, e.g.:
+
+```cpp
+u::Node rail{};
+rail.width = u::px(14);
+rail.flex_shrink = 0;
+e::EcsEntity scrollbar{};
+if (u::ui_node_spawn(world, ids, rail, {row, 1}, &scrollbar) != e::ECS_OK)
+    return false;
+const u::Scrollbar control{list, u::UI_VERTICAL, 18, 30};
+if (e::ecs_add(world, scrollbar, ids.scrollbar, &control) != e::ECS_OK)
+    return false;
+```
+
+The target's `ScrollPosition` remains the only offset. The bar uses the
+last computed viewport and maximum scroll range to derive thumb fraction
+`viewport / (viewport + range)` and clamps the authored minimum thumb to
+its track. `min_thumb=0` permits the exact proportional length;
+`keyboard_step=0` disables arrow steps but not Home/End. No second Slider
+or per-bar runtime offset; optional `ScrollbarStyle` supplies track/thumb,
+hover/held/disabled/border/focus colors and border width. Otherwise use the
+context palette. Invalid axis, target, competing control or style reject
+before layout publication. Hidden/clipped/disabled target, no range or
+no thumb travel disables input and focus; disabled bars still block pointer
+click-through like other controls.
+
+Clicking the actual thumb keeps the current value and preserves the grab
+position. Track click centers the thumb under the pointer; drag clamps
+outside the track. Vertical Up/Down, horizontal Left/Right and Home/End
+operate on the same target. Wheel over a bar uses its bound axis. No fake
+Interaction.clicked or external command. A changed offset invalidates the
+current tree and sets `UiTreeRoute.layout_required`, also for wheel on a
+pane bound to a scrollbar (including nonvirtual panes). Relayout and
+rebind `VirtualRow` content before further input/draw; ordinary unbound
+wheel behavior remains unchanged. A stale input/draw cancels a held
+scrollbar gesture; Escape, pointer loss, changed target/range/viewport or
+recycled target row also cancel. No extra per-node pointer, layout-state
+mirror or per-frame allocation. Recompile clients against the expanded
+UiComponents (two new sparse registrations).
+
+Actual demo `veingine_ui_demo --scrollbar-smoke --capture PATH` validates
+SDL pointer/keyboard input on a 100,000-entry virtual list with existing
+bounded reusable rows; use `--light --kerning` for the alternate narrow
+frame. The ordinary interactive demo enables the bar; the original smoke
+fixture remains unchanged. See [validation](validation.md#v302-retained-ecs-scrollbars-28-december-2026).
 
 ## VirtualList (fixed-height vertical row virtualization)
 

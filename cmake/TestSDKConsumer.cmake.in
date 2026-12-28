@@ -30,7 +30,8 @@ file(COPY "${source}/modules/ecsdb/tests/database_test.cpp"
     "${source}/modules/algorithm/tests/identity_test.cpp"
     "${source}/modules/algorithm/tests/mix64_test.cpp"
     "${source}/modules/threading/tests/threading_test.cpp" "${source}/modules/jobs/tests/jobs_test.cpp"
-    "${source}/modules/ui/tests/ui_test.cpp" "${source}/modules/ui/tests/clipboard_fixture.hpp"
+    "${source}/modules/ui/tests/ui_test.cpp" "${source}/modules/ui/tests/scrollbar_test.cpp"
+    "${source}/modules/ui/tests/clipboard_fixture.hpp"
     "${source}/modules/ui/tests/word_edit_fixture.hpp"
     DESTINATION "${work}/consumer")
 # Verify only public module headers were installed, and that every enabled

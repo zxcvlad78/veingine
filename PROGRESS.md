@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V301 — exact native contact geometry reuse (28.12.2026). Ранее записанные
+Текущий проверенный срез: V302 — retained ECS scrollbars (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -25,12 +25,45 @@
   измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний full verified build V301: Linux Release Werror CPU allowlist
-  280/280, actual SDL/Mesa GL52/52, nested relocated SDK13/13;
-  standalone native Box2D3 14/14, actual native ASan/UBSan14/14,
-  instrumented native TSan3/3 including exact contact oracle. LSan disabled.
+- Последний full verified build V302: Linux Release Werror CPU allowlist
+  281/281, actual SDL/Mesa GL55/55, nested relocated SDK14/14;
+  standalone UI+dependencies29/29 and ASan/UBSan29/29. LSan disabled.
   Native Windows/macOS, owner GPU, Jolt shared jobs, .NET runtime and user
   binary not revalidated.
+
+### 28 декабря — V302: ECS Scrollbar / ScrollbarStyle
+
+- Opt-in sparse component binds an explicitly positioned control to another
+  scrollable Node in the same popup layer. Actual ScrollPosition on the
+  target is sole authority; proportional thumb with authored minimum,
+  horizontal/vertical axis, no mirrored Slider value or automatic overlay.
+  Requires Node/Interaction/FocusTarget. Thumb grab preserves initial offset,
+  track click centers thumb, captured mouse drag/keyboard Home/End + axis
+  arrows, wheel on bar or bound pane. Changes invalidate layout and require
+  real VirtualRow rebind; ordinary unbound wheel policy unchanged.
+- Authored optional style (palette fallback), false click suppression,
+  target visibility/disabled/zero range and stale generations, conflicting
+  controls/invalid axis/self/target ancestor/popup scope validated. Capture
+  canceled on release/Escape/pointer loss/stale layout/viewport change,
+  target geometry or virtual revision/rebind, no reinterpreted old drag.
+  Actual nested virtual list/recycled target, exact thumb vertices in both
+  axes, pending external offset preservation and modal route tests.
+- Record376B unchanged using two existing padding bytes; UiTree544→600B
+  (+56B total including two registry IDs/gesture; no per-node allocation).
+  Sparse gather only marks actual authored bars; no ECS lookup per ordinary
+  node for the new capability. Layout/draw remain bounded. Actual 10k order fixtures final AB/BA p50: ordered 3.914→3.537ms, flat 10.504→6.466ms, groups 6.902→5.541ms, small-groups 6.113→5.761ms; layout/draw p50 3.744/1.780→3.873/1.794ms. Scope validation only on actual sparse bars, exact geometry/commands. Tail variability and fixed registration bytes recorded in validation; no universal speedup.
+- Actual SDL/Mesa demo 100,000 logical items with existing bounded row pool,
+  drag, Home/Down/End, final rows visible without accidental click.
+  Dark1120×700 and light720×560 (inspected actual frames); unchanged prior
+  default demo 172 nodes/7992 vertices/30 commands, 0/784000 RGB pixels
+  different, SHA946012f5f03d0aef04f2d974c2a9099b2a0def5268051d432be3ebc423f757dd.
+  This is the general UI demo, not final Veinbash UI art.
+- Standalone Werror UI+deps29/29, ASan/UBSan29/29 (8.18s), root
+  CPU281/281 (49.29s), GL55/55 (206.59s), installed SDK14/14 includes
+  exact same scrollbar fixture. River1411 ticks/9 draws/48556 triangles, payload904200B scratch1027776B; known V298 RGB variant exact; 3/614400 differing pixels vs V301, max78, SHA 564b119ef4e233ffea1458e32a418700033cf8a7fd8832c0b51f240351e00c3b. LSan disabled, no new TSan,
+  no owner GPU or native Windows/macOS claim. User binaries unchanged.
+  Next apply the generic scrollbar to real Viewer/file picker and game UI
+  with explicit consumer layout; preserve virtual row authority.
 
 ### 28 декабря — V301: reuse точной геометрии нативных контактов
 

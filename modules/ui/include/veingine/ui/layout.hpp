@@ -2,7 +2,8 @@
 #include "veingine/ui/types.hpp"
 
 namespace veingine::ui {
-enum UiAxis { UI_HORIZONTAL, UI_VERTICAL };
+// Fixed representation permits validation of invalid authored axis values.
+enum UiAxis : uint32_t { UI_HORIZONTAL, UI_VERTICAL };
 // A nested layout allocates rectangles along one axis; cross-axis fills bounds.
 bool ui_layout_begin(UiContext *, UiRect bounds, UiAxis, float spacing);
 UiRect ui_layout_next(UiContext *, float extent);
