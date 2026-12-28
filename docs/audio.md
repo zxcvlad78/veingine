@@ -165,3 +165,30 @@ pairs each Linux Cloud CPU2,4, identical PCM hashes and binding bytes:
 not an overall throughput win. Callback lock time and actual device
 latency are not measured by this offline benchmark; the dummy SDL playback
 test verifies callback lifecycle, not real speakers.
+
+## Actual SDL dummy lock-hold reference (V309)
+
+Exact V307 before authored preflight versus V308, test-only linker wrapper
+on control-thread outer `SDL_LockAudioStream`/unlock; no production
+instrumentation. Actual SDL dummy stream and callbacks, 80 control ticks
+(20 warmup), 60Hz target, CPU2,4, 3 alternating paired processes per scene.
+Median hold p50 (microseconds), short 4-frame loop:
+
+| Actual ECS sources / active voices | V307 | V308 |
+|---|---:|---:|
+| 100/100 | 13.46 | 9.44 |
+| 1000/1000 | 80.33 | 72.12 |
+| 10000/2500 | 356.62 | 286.13 |
+| 100000/1000 | 2082.97 | 1246.49 |
+| 10000/2500, moving listener | 359.65 | 305.62 |
+| 10000/10000 | 769.40 | 668.47 |
+
+One-second 48k frame loop: 1000 active86.55→76.75us; 10000/2500 moving
+383.16→344.23us; 10000 active864.12→735.53us. All median hold p50
+values lower, total/wait/tails vary. Actual dummy device at48kHz, 1024
+frame period: with 10000 active voices short-loop p95 wait ~83ms and
+~10240 submitted frames per ~1s; long clip p95 wait ~54ms and ~14336
+frames. This overload indicates expensive callback mixing; it is not
+a hardware underrun measurement or proof of enough capacity for game
+100k units. 1000 active long clip ~36864 frames/s in this Cloud
+measurement; no submit failures. Code unchanged from V308.

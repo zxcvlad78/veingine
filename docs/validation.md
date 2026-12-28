@@ -3447,3 +3447,22 @@ Final Linux Release Werror CPU286/286 (60.30s), actual SDL/Mesa GL56/56
 (249.52s), relocated SDK14/14, focused audio ASan/UBSan4/4 (0.87s), dummy
 SDL callback. LSan disabled, no new TSan/owner GPU/native OS tests or
 binary release. River regression: 1411 ticks/9 draws/48556 triangles/payload904200B scratch1027776B; (960, 640) RGB SHA f2fa819a8273550f22545ba604777a796b57dad9d8ac3fd16858ff9a2a573db3; V307 3 / 614400 max 78.
+
+## V309 — actual SDL dummy control lock audit (2026-12-28)
+
+Evidence only, no production source change. Exact V307 audio source
+objects and current V308 static library, identical SDL/dependencies and
+test-only outer SDL stream lock wrappers; actual dummy callbacks and
+real ECS loop sources. 3 alternate AB/BA processes per scene, 80 ticks
+20 warmup, CPU2,4, actual hierarchy for moving listener. Median hold
+p50 (us) short clip 100 active13.46→9.44, 1000 80.33→72.12,
+10k/2500 356.62→286.13, 100k/1000 2082.97→1246.49, moving10k/2500
+359.65→305.62, 10k all769.40→668.47. Long48k frames 1000
+86.55→76.75, moving10k/2500 383.16→344.23, all10k864.12→735.53.
+All median hold p50s improve; p95/wait/total varies; no blanket claim.
+10k active callback overload with device period1024/48000, actual
+short-loop wait p95 ~83ms and ~10240 frames per ~1s, long-frame wait
+p95 ~54ms and ~14336 frames per ~1s, no submit failures. Synthetic
+PCM test signal, not real hardware audio, no output/latency acceptance.
+Next exact matched-rate native mixing/clock optimization. Full V308
+regressions remain latest; no user binary change.

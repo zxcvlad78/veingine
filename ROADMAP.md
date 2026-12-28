@@ -290,6 +290,10 @@
   exact failed-tick PCM/playback/listener preservation, shared validation,
   retained binding proof removes repeated ready asset lookup, actual
   10k/100k active/mixed PCM parity and explicit CPU tradeoffs.
+- [x] Audio: actual SDL dummy callback lock wait/hold paired V307/V308,
+  100–100k sources and actual100–10k voices, moving listener and short/long
+  loop native workloads. Median hold p50 lower across measured scenes;
+  real callback overload remains, no hardware latency claim.
 - [ ] Audio: real hardware/device queue latency, further efficient source
   selection and optional audio features only with actual reference tests.
 - [x] 2D extraction: exact finite planar projection, no unused Z work; measured

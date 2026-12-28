@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V308 — атомарная валидация AudioSystem (28.12.2026). Ранее записанные
+Текущий проверенный срез: V309 — измерение SDL callback lock (код V308 без изменений) (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -30,6 +30,34 @@
   focused audio ASan/UBSan4/4 (0.87s), including SDL dummy playback.
   LSan disabled; no new native TSan, native Windows/macOS, owner GPU,
   .NET runtime or user binary revalidation.
+
+### 28 декабря — V309: фактическое время блокировки SDL (evidence only)
+
+- Exact V307 audio source objects (12 source/header hashes verified) vs
+  V308 root library: real SDL dummy playback, same CPU2,4, 60Hz control
+  deadline, 80 updates (20 warmup), 3 alternating AB/BA pairs per workload.
+  Test-only outer SDL_LockAudioStream/UnlockAudioStream wrappers separate
+  lock wait and hold, no production instrumentation/callback changes.
+  actual retained PCM loop sources, spatial/nonspatial, moving listener
+  uses actual hierarchy. Four-frame short loop and one-second PCM clip.
+- Median per-run control hold p50 (us), V307→V308, short clip:
+  100 active 13.46→9.44; 1000 active80.33→72.12; 10k/2500 active
+  356.62→286.13; 100k/1000 active2082.97→1246.49 (-40.2%);
+  10k/2500 moving359.65→305.62; 10k all769.40→668.47.
+  Long clip 1000 active86.55→76.75; 10k/2500 moving383.16→344.23;
+  10k all864.12→735.53us. All nine paired median hold p50s improved;
+  lock wait, total and p95 vary. No blanket latency/FPS claim.
+- Overload bottleneck actual mixer callback, not just ECS lock: 10k
+  simultaneously active short-loop voices wait p95 ~83ms, ~10 callbacks/
+  10240 frames per ~1s; one-second loop wait p95 ~54ms, ~14 callbacks/
+  14336 frames per ~1s, dummy period1024 frames at48kHz (21.3ms).
+  1000 active long clip ~36 callbacks/36864 frames; no hardware
+  underrun/end-to-end latency claim. No submit failures. Actual mixer
+  output rate is unchanged, overload is measured not accepted as real-time.
+- No production code, existing V308 full CPU/GL/ASan remains latest.
+  Next: exact matched-rate integer native cursor/mixer specialization,
+  preserve fractional resampling, gain ramp, clock/loop/one-shot/PCM,
+  test real offline+dummy paired workload. User binaries untouched.
 
 ### 28 декабря — V308: атомарная валидация authored audio state
 
