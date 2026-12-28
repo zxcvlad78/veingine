@@ -91,6 +91,11 @@
   admission/ABA-safe tickets and actual native barrier groups (ABI11).
   Actual 100k ECS state/contact/load differential and performance, native
   ASan/UBSan and TSan. Small scenes remain serial by default.
+- [x] Actual 2D demo opts in to shared native jobs with SDK-derived public
+  capacity helper, exact CLI rejection, separate native/adapter/consumer
+  p50/p95 timings and actual 100k floor/sensor workloads. Internal profile
+  identifies exact contact/overlap capture as the remaining dominant cost;
+  no 100k 60Hz claim or extra per-body memory.
 - [ ] Shared physical job budget across other backends and active-world
   scale remain open; Jolt shared pool and stable60Hz are unproven.
 - [ ] Jolt: расширять заявленные capabilities только реальными операциями

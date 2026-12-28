@@ -1,8 +1,19 @@
 #include "box2d3_internal.hpp"
+#include "veingine/physics/box2d3.hpp"
 #include "veingine/jobs/async.hpp"
 #include "veingine/threading/sync.hpp"
 #include <errno.h>
 #include <stdlib.h>
+namespace veingine::physics {
+uint32_t box2d3_required_job_capacity(uint32_t additional_workers){
+    // Pinned SDK constants.h: at most 64 total participants. Solver peers
+    // can coexist with one tree task and one split-island task; other
+    // parallel-for phases finish before the next phase. Thus W+2 slots
+    // cover both task tickets and ranges, where W includes the caller.
+    constexpr uint32_t native_max_workers=64;
+    return additional_workers&&additional_workers<native_max_workers?additional_workers+3:0;
+}
+}
 namespace veingine::physics::box2d3_detail {
 struct NativeTask {jobs::JobTaskHandle ticket;b2TaskCallback *fn;void *context;};
 struct NativeJobs {
@@ -12,17 +23,12 @@ struct NativeJobs {
     uint32_t workers,capacity;
 };
 namespace {
-// Pinned Box2D 3.1.1 constants.h. SDK otherwise silently clamps workerCount.
-constexpr uint32_t native_max_workers=64;
-// Native solver.c launches one barrier-participating task per worker with
-// possible concurrent tree and split-island tasks; other parallel-for phases
-// finish before the next phase. Bounded queue ranges never exceed workers
-// per parallel-for, while solver/tree/split each have exactly one range.
-uint32_t required_tokens(uint32_t workers){return workers+2;}
 bool limits(jobs::JobPool *pool,uint32_t *workers){
     jobs::JobAsyncLimits limit{};
-    if(!jobs::job_async_limits(pool,&limit)||!limit.workers||limit.workers>=native_max_workers)return false;
-    const uint32_t total=limit.workers+1,required=required_tokens(total);
+    if(!jobs::job_async_limits(pool,&limit))return false;
+    const uint32_t required=box2d3_required_job_capacity(limit.workers);
+    if(!required)return false;
+    const uint32_t total=limit.workers+1;
     if(limit.tasks<required||limit.ranges<required)return false;
     *workers=total;return true;
 }
@@ -72,7 +78,7 @@ bool configure_jobs(Context &c,jobs::JobPool *pool,b2WorldDef &def){
     if(!pool)return true;
     uint32_t workers{};if(!limits(pool,&workers))return false;
     auto *s=static_cast<NativeJobs*>(calloc(1,sizeof(NativeJobs)));if(!s)return false;
-    s->pool=pool;s->workers=workers;s->capacity=required_tokens(workers);
+    s->pool=pool;s->workers=workers;s->capacity=box2d3_required_job_capacity(workers-1);
     s->tokens=static_cast<NativeTask*>(calloc(s->capacity,sizeof(NativeTask)));
     if(!s->tokens){free(s);return false;}
     c.jobs=s;def.workerCount=int(workers);def.enqueueTask=enqueue;def.finishTask=finish;def.userTaskContext=s;

@@ -42,6 +42,7 @@ cmake --build out/physics2d-v3 -j2
 ctest --test-dir out/physics2d-v3 --output-on-failure --no-tests=error
 ./out/physics2d-v3/veingine_physics2d_demo --bodies 100000 --ticks 180 --substeps 4 --profile-solver
 ./out/physics2d-v3/veingine_physics2d_demo --bodies 100000 --ticks 180 --substeps 4 --sensor-stride 10 --profile-solver
+./out/physics2d-v3/veingine_physics2d_demo --bodies 100000 --ticks 180 --substeps 4 --sensor-stride 10 --contact-events --event-digest --profile-solver --jobs-workers 1
 ```
 
 For the complete engine, additionally use `-DVEINGINE_PHYSICS=ON`.
@@ -1095,3 +1096,25 @@ small default test and explicit `10000 120` or `100000 120 --reverse`
 benchmark arguments. Benchmarks include actual loads, body states and
 canonical contact history; keep heavy native tests supervised and respect
 CPU/thermal limits. Recompile ABI11 C++ clients.
+
+### Shared-pool example and workload profiling (V300)
+
+Use `box2d3_required_job_capacity(additional_workers)` for the pinned SDK
+budget. The result is the minimum **both** async task and queue range
+capacity; 0 means the configured worker count is unsupported. In the native
+example, `--jobs-workers 1` means one helper plus the caller, with four
+slots of each kind; no extra per-world thread pool. The option is rejected
+by the legacy SDK and query-only special benchmarks. Leave it absent for
+single-caller execution. The ordinary and distance-joint scenes both use
+this path. The pool must live longer than the physics world.
+
+`--profile-solver` reports p50/p95 native step, adapter (physics step minus
+native step), and demo event consumer separately. The fixed-step timer
+includes all three; medians of phases need not sum to the median total.
+Previously the residual included the demo's history consumers. Timing
+buffers and additional timing read exist only in the profiled example;
+no per-entity engine instrumentation. The actual 100k lane fixture (100k
+supports and 10k sensor overlaps) verifies all final transforms and native
+witnesses, event digests and memory; see [validation](validation.md#v300-shared-physics-example-and-phase-profile-28-december-2026).
+The 100k whole tick remains well over 16.7ms; choose the worker budget based
+on measured workload and do not infer game FPS or native owner-GPU timing.

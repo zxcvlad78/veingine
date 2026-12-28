@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V299 — shared asynchronous JobPool for Box2D3 (28.12.2026). Ранее записанные
+Текущий проверенный срез: V300 — shared physics demo and workload profiling (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -25,12 +25,49 @@
   измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний full verified build V299: Linux Release Werror CPU allowlist
-  278/278, actual SDL/Mesa GL52/52, nested relocated SDK13/13;
-  standalone Jobs2/2, Box2D3 14/14, legacy Box2D13/13;
-  ASan/UBSan16/16 and TSan3/3 including instrumented native C SDK.
-  LSan disabled. Native Windows/macOS, owner GPU, Jolt shared jobs, .NET
-  runtime and user binary not revalidated.
+- Последний full verified build V300: Linux Release Werror CPU allowlist
+  280/280, actual SDL/Mesa GL52/52, nested relocated SDK13/13;
+  standalone legacy 2D demo23/23, ASan/UBSan actual Box2D3 demo5/5 +
+  shared joint control + helper boundary/native jobs test. LSan disabled.
+  Native Windows/macOS, owner GPU, Jolt shared jobs, .NET runtime and user
+  binary not revalidated; V299 native TSan evidence remains separate.
+
+### 28 декабря — V300: shared physics example / точный профиль
+
+- `box2d3_required_job_capacity(additional_workers)` exposes one SDK-derived
+  `W+2` calculation for callers and backend validation (W includes caller).
+  Zero or more than 63 additional workers rejects; tested 0/1/63/64/MAX.
+  Existing 2D example opts in via `--jobs-workers N`, owns the shared pool,
+  closes it after physics, default serial unchanged. Unsupported legacy and
+  query-only modes reject before creating a world. Exact CLI status2 tests.
+  Installed SDK consumer links the helper, no ABI/schema/wire change.
+- `--profile-solver` separates real native solve, ECS adapter and event
+  consumers (previous residual included history traversal by the demo).
+  Additional timing/storage only in explicitly profiled demo, not engine.
+  Two serial/shared and shared/serial pairs on pinned CPUs2,4, 180 ticks,
+  20 warm-up, actual floor contacts and 10% sensors, final body tests:
+  100k fixed p50/p95 88.544/133.825→70.247/114.435ms (−20.7/−14.5%);
+  native p50 17.268→8.835ms, adapter51.206ms shared, event consumer2.282ms.
+  10k p50/p95 5.372/10.771→5.166/10.991ms: tail regression, no universal gain.
+  All four runs per workload same canonical contact/overlap event digest,
+  100k `56582770b8a66e42`/`cc750bfe19a8723f`, 100k support contacts, 10k
+  sensor overlaps, core24,114,736B / ECS21,317,912B exact (no extra per-body
+  memory). Final body geometry verified within existing fixture tolerances;
+  V299 remains the separate per-tick bitwise state comparison.
+- An out-of-tree measurement translation unit (not part of engine/build)
+  isolates preflight/reconcile/native/read/capture/publish on the same
+  100k fixture. Shared p50 capture_pairs34.084ms versus preflight4.760,
+  reconcile3.285, read3.151 and publish1.190ms. Serial capture32.857ms.
+  Same event digests. This is diagnostic evidence, not an engine speedup.
+  Next target exact native contact history traversal; retain final geometry,
+  stored solved-feature validation and canonical pair semantics.
+- Release Werror CPU280/280, GL52/52 actual SDL/Mesa, relocated SDK13/13,
+  standalone legacy demo23/23 (including exact CLI rejection), actual
+  native ASan/UBSan v3 demo5/5 + 64 shared joints/max error0.000692m +
+  helper boundary/native jobs1/1. Actual river frame identical to V299
+  (0/614400 RGB pixels differ), 9 draws/48556 triangles, payload904200B.
+  No LSan, owner GPU, new TSan or stable
+  100k/60Hz game claim. User binary unchanged; no publication.
 
 ### 28 декабря — V299: shared asynchronous JobPool for Box2D3
 

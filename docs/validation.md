@@ -3108,3 +3108,53 @@ Werror CPU278/278 (47.71s), GL52/52 (194.26s), relocated SDK13/13. River
 1411 ticks/9 draws/48556 triangles, V298 3/614400 pixels; max 78; RGB SHA f2fa819a8273550f22545ba604777a796b57dad9d8ac3fd16858ff9a2a573db3; V295 alternate exact.
 Scene payload904200B vs earlier904144B. Native Windows/macOS,
 owner GPU, public WAN, Jolt shared pool and full game100k remain open.
+
+## V300 shared physics example and phase profile (28 December 2026)
+
+Actual engine demo, 10k/100k dynamic bodies with horizontal lanes, 10%
+native sensors, raw final support verification, fixed 180 ticks/substeps4,
+20 warm-up ticks; CPUs2,4 and two AB/BA pairs. `--jobs-workers 1` uses
+existing shared asynchronous pool; default serial. Aggregate medians of
+per-run p50/p95 (ms):
+
+| Bodies | Serial fixed p50/p95 | Shared fixed p50/p95 | Serial native p50 | Shared native p50 | Serial adapter p50 | Shared adapter p50 | Serial/Shared consumer p50 |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 10,000 | 5.372/10.771 | 5.166/10.991 | 1.014 | .693 | 3.181 | 3.627 | .200/.207 |
+| 100,000 | 88.544/133.825 | 70.247/114.435 | 17.268 | 8.835 | 56.193 | 51.206 | 2.411/2.282 |
+
+100k whole tick −20.7% p50/−14.5% p95; 10k p95 worsens slightly. Earlier
+pairs before instrumentation showed variability; compare actual workloads,
+not universal improvements. Exact 100k event digests `56582770b8a66e42`
+and `cc750bfe19a8723f`, 100k begin/13.6m persist/0 end; 10k overlap begin,
+1.48m persist/0 end. All final supports/overlaps and body positions satisfy
+fixture checks, core24,114,736B and ECS21,317,912B unchanged. The V299
+separate per-tick benchmark proves exact serialized physical trace parity;
+this demo verifies final poses within fixture tolerances and exact events.
+
+An out-of-tree instrumented single translation unit, linked ahead of the
+unchanged native physics archive, investigated the exact 100k phase costs
+(excluded from shipped source; warm-up20):
+
+| Phase | Serial p50/p95 ms | Shared p50/p95 ms |
+|---|---:|---:|
+| Preflight | 4.886/6.713 | 4.760/6.491 |
+| Reconcile and loads | 2.975/4.180 | 3.285/5.138 |
+| Actual native step | 12.957/73.464 | 7.883/52.655 |
+| Stage native output | 3.327/5.059 | 3.151/4.095 |
+| Capture contact/overlap histories | 32.857/47.037 | 34.084/49.876 |
+| ECS publish | 1.164/1.904 | 1.190/1.865 |
+
+Identical event digests; capture is dominant; this instrumentation is
+separate from the production build and is not a new speedup. Follow-up
+should isolate native traversal vs pair capture/sort, preserving exact
+solved feature and final geometry; no shortcut that changes semantics.
+
+Release Werror CPU280/280, actual SDL/Mesa GL52/52, installed relocated
+SDK13/13, standalone Box2D2.4 demo23/23 including exact invalid CLI; native
+Box2D3 ASan/UBSan demo5/5, separate shared joints64 with max error0.000692m,
+helper boundary/native jobs1/1. Actual river frame RGB SHA
+f2fa819a8273550f22545ba604777a796b57dad9d8ac3fd16858ff9a2a573db3,
+0/614400 differing pixels versus V299, 9 draws/48556 triangles, payload
+904200B, scratch1027776B. LSan disabled; no new TSan run for the
+profile-only path. Owner GPU, Linux actual hardware presentation, Windows/
+macOS native runtime and 100k full game remain unverified.

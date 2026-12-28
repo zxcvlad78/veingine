@@ -12,6 +12,11 @@ void pool_config(j::JobPool &pool,uint32_t workers=1,uint32_t capacity=4){
     CHECK(j::job_pool_open(&pool,{workers,capacity,1,1,0,capacity}).status==j::job_ok);
 }
 void control(){
+    CHECK(p::box2d3_required_job_capacity(0)==0);
+    CHECK(p::box2d3_required_job_capacity(1)==4);
+    CHECK(p::box2d3_required_job_capacity(63)==66);
+    CHECK(p::box2d3_required_job_capacity(64)==0);
+    CHECK(p::box2d3_required_job_capacity(UINT32_MAX)==0);
     j::JobPool pool{};pool_config(pool);
     auto f=fixture();auto cfg=config2_v3(4);cfg.gravity={};cfg.job_pool=&pool;
     auto backend=p::box2d3_backend();CHECK(backend.capabilities&p::physics2d_shared_jobs);

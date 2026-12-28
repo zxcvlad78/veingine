@@ -9,6 +9,7 @@ namespace e=veingine::ecs;
 using namespace veingine::physics::test;
 namespace {
 void config_contract(){
+    check(p::box2d3_required_job_capacity(1)==4,"installed native job budget helper");
     auto f=fixture();
     const auto backend=p::box2d3_backend();
     check(p::physics2d_backend_valid(backend)&&backend.capabilities==
@@ -266,7 +267,8 @@ void world_lifecycle(){
 int main(int argc,char **argv){
     if(argc==2&&!strcmp(argv[1],"--shared-jobs")){
         namespace j=veingine::jobs; j::JobPool pool{};
-        check(j::job_pool_open(&pool,{1,4,1,1,0,4}).status==j::job_ok,"shared test pool");
+        constexpr uint32_t workers=1;const auto capacity=p::box2d3_required_job_capacity(workers);
+        check(j::job_pool_open(&pool,{workers,capacity,1,1,0,capacity}).status==j::job_ok,"shared test pool");
         floor_rays_and_lifecycle(&pool);loads_and_motion(&pool);ccd(&pool);dynamic_ccd(&pool);ecs_queries(&pool);
         check(j::job_pool_close(&pool).status==j::job_ok,"shared test pool closes");puts("Box2D3 shared jobs same floor/filters/loads/CCD/queries contracts PASS");return 0;
     }

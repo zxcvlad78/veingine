@@ -10,13 +10,14 @@
 #include "veingine/scene/hierarchy.hpp"
 #include "veingine/schedule/schedule.hpp"
 #include "veingine/loop/core.hpp"
+#include "veingine/jobs/async.hpp"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
 
 namespace a=veingine::assets;namespace p=veingine::physics;namespace e=veingine::ecs;namespace s=veingine::scene;
-namespace sch=veingine::schedule;namespace loop=veingine::loop;namespace ex=veingine::examples;
+namespace sch=veingine::schedule;namespace loop=veingine::loop;namespace ex=veingine::examples;namespace j=veingine::jobs;
 namespace {
 constexpr float radius=.5f;
 p::Backend2D selected_backend(){
@@ -38,9 +39,10 @@ void configure_substeps(p::PhysicsConfig2D &config,uint32_t substeps){
 struct Expected {e::EcsEntity body{},floor{},sensor{};float x{},y{},z{};uint32_t contacts{},overlaps{},expected_contacts{},support_mask{};};
 struct EventCounts {uint64_t begin{},persist{},end{},digest{14695981039346656037ull};};
 struct Demo {
+    j::JobPool jobs{};
     e::EcsWorld *ecs{};p::PhysicsWorld2D *physics{};sch::Schedule *schedule{};s::Hierarchy *hierarchy{};
     a::AssetServer *assets{};a::AssetHandle chain_asset{};a::ChainImportLimits2D chain_import{};
-    Expected *expected{};e::EcsEntity *floors{};uint64_t *samples{},*solver{},*adapter{},*sweep_samples{},*volume_samples{},step_ns{};
+    Expected *expected{};e::EcsEntity *floors{};uint64_t *samples{},*solver{},*adapter{},*consumer{},*sweep_samples{},*volume_samples{},step_ns{};
     p::PhysicsVolumeHit2D *volume_hits{};
     uint32_t count{},capacity{},ticks{},sensors{},sweep_count{},volume_count{};
     EventCounts contact_events{},overlap_events{};bool track_contacts{},compound{},events_valid{true},event_digest{};
@@ -51,9 +53,10 @@ bool measured_step(void *context,float seconds){
 }
 void cleanup(Demo &d){
     sch::schedule_destroy(d.schedule);p::physics2d_destroy(d.physics);
+    if(j::job_pool_close(&d.jobs).status!=j::job_ok)abort();
     if(d.assets){if(d.chain_asset.generation)a::asset_release(d.assets,d.chain_asset);a::asset_server_destroy(d.assets);}
     s::hierarchy_destroy(d.hierarchy);e::ecs_destroy(d.ecs);
-    free(d.expected);free(d.floors);free(d.samples);free(d.solver);free(d.adapter);free(d.sweep_samples);free(d.volume_samples);free(d.volume_hits);
+    free(d.expected);free(d.floors);free(d.samples);free(d.solver);free(d.adapter);free(d.consumer);free(d.sweep_samples);free(d.volume_samples);free(d.volume_hits);
 }
 bool prepare_chain_floor(Demo &d,uint32_t columns,float spacing,a::AssetTypeId *type,p::ChainColliderSource2D *source){
     const uint32_t count=columns+1;
@@ -99,14 +102,19 @@ bool overlap_event(void *opaque,const p::PhysicsOverlapEvent2D &e){return event(
 bool fixed(e::EcsWorld *world,const sch::SystemFrame &frame,void *opaque){
     auto &d=*static_cast<Demo *>(opaque);
     if(world!=d.ecs||frame.phase!=sch::Phase::Fixed||!frame.tick||frame.tick->step_ns!=d.step_ns||d.count>=d.ticks)return false;
-    uint64_t start{},elapsed{};if(!ex::monotonic_ns(&start))return false;
+    uint64_t start{},elapsed{},physics_elapsed{};if(!ex::monotonic_ns(&start))return false;
     solver_ns=0;const auto r=p::physics2d_step(d.physics);
     if(r.status!=p::PhysicsStatus::ok){fprintf(stderr,"2D fixed: %s entity=%u/%u\n",p::physics_status_text(r.status),r.entity.index,r.entity.generation);return false;}
+    if(d.solver&&(!ex::elapsed_ns(start,&physics_elapsed)||physics_elapsed<solver_ns))return false;
     if(d.track_contacts&&p::physics2d_visit_contact_events(d.physics,contact_event,&d).status!=p::PhysicsStatus::ok)return false;
     if(d.sensors&&p::physics2d_visit_overlap_events(d.physics,overlap_event,&d).status!=p::PhysicsStatus::ok)return false;
     if(!d.events_valid||!ex::elapsed_ns(start,&elapsed)||elapsed<solver_ns)return false;
     d.samples[d.count]=elapsed;
-    if(d.solver){d.solver[d.count]=solver_ns;d.adapter[d.count]=elapsed-solver_ns;}
+    if(d.solver){
+        if(elapsed<physics_elapsed)return false;
+        d.solver[d.count]=solver_ns;d.adapter[d.count]=physics_elapsed-solver_ns;
+        d.consumer[d.count]=elapsed-physics_elapsed;
+    }
     ++d.count;return true;
 }
 bool spawn(Demo &d,const s::SceneComponents &scene,const p::PhysicsComponents &ids,
@@ -309,12 +317,20 @@ int grid_queries(uint32_t side,uint32_t probes,bool volume,uint32_t substeps){
     cleanup(d);return ok?0:1;
 }
 
+void report_profile(Demo &d,bool profile,uint32_t workers,uint32_t capacity){
+    if(workers)printf("Shared jobs: additional_workers=%u participants=%u task_and_range_capacity=%u\n",workers,workers+1,capacity);
+    if(profile)printf("Profile: actual_backend_step_p50_us=%.2f adapter_p50_us=%.2f event_consumer_p50_us=%.2f backend_p95_us=%.2f adapter_p95_us=%.2f event_consumer_p95_us=%.2f\n",
+        percentile(d.solver,d.ticks,50),percentile(d.adapter,d.ticks,50),percentile(d.consumer,d.ticks,50),
+        percentile(d.solver,d.ticks,95),percentile(d.adapter,d.ticks,95),percentile(d.consumer,d.ticks,95));
+}
+
 }
 int main(int argc,char **argv){
-    uint32_t bodies=64,ticks=180,sensor_stride=0,ccd_stride=0,polygon_stride=0,sweep_probes=0,long_chain_segments=0,diagonal_side=0,volume_probes=0,substeps=0;bool profile=false,track_contacts=false,joints=false,compound=false,polygon_reorder=false,chain_floor=false,edge_floor=false,volume_bench=false,raw_history=false,event_digest=false,interleave_lanes=false;
+    uint32_t bodies=64,ticks=180,sensor_stride=0,ccd_stride=0,polygon_stride=0,sweep_probes=0,long_chain_segments=0,diagonal_side=0,volume_probes=0,substeps=0,job_workers=0;bool profile=false,track_contacts=false,joints=false,compound=false,polygon_reorder=false,chain_floor=false,edge_floor=false,volume_bench=false,raw_history=false,event_digest=false,interleave_lanes=false;
     for(int i=1;i<argc;++i){
         if(!strcmp(argv[i],"--bodies")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&bodies)||!bodies)return 2;}
         else if(!strcmp(argv[i],"--ticks")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],1000,&ticks)||ticks<180)return 2;}
+        else if(!strcmp(argv[i],"--jobs-workers")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],UINT32_MAX,&job_workers)||!job_workers)return 2;}
         else if(!strcmp(argv[i],"--substeps")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],1000,&substeps)||!substeps)return 2;}
         else if(!strcmp(argv[i],"--sensor-stride")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&sensor_stride)||!sensor_stride)return 2;}
         else if(!strcmp(argv[i],"--polygon-stride")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&polygon_stride)||!polygon_stride)return 2;}
@@ -338,6 +354,11 @@ int main(int argc,char **argv){
     }
     if(interleave_lanes&&(joints||diagonal_side||long_chain_segments))return 2;
     const auto capabilities=selected_backend().capabilities;
+    uint32_t job_capacity=0;
+#if defined(VEINGINE_PHYSICS_HAS_BOX2D3)
+    if(job_workers)job_capacity=p::box2d3_required_job_capacity(job_workers);
+#endif
+    if(job_workers&&(!job_capacity||long_chain_segments||diagonal_side)){fprintf(stderr,"Shared jobs unsupported for selected benchmark or worker count\n");return 2;}
     const bool native_substeps=capabilities&p::physics2d_substep_solver;
     const bool native_contacts=capabilities&p::physics2d_contacts,native_sensors=capabilities&p::physics2d_sensors;
     if(bool(substeps)!=native_substeps||(track_contacts&&!native_contacts)||(sensor_stride&&!native_sensors)||
@@ -369,12 +390,14 @@ int main(int argc,char **argv){
     d.expected=static_cast<Expected *>(calloc(total,sizeof(Expected)));d.samples=static_cast<uint64_t *>(calloc(ticks,sizeof(uint64_t)));
     if(sweep_probes)d.sweep_samples=static_cast<uint64_t *>(calloc(sweep_probes,sizeof(uint64_t)));
     if(volume_probes)d.volume_samples=static_cast<uint64_t *>(calloc(volume_probes,sizeof(uint64_t)));
-    if(profile){d.solver=static_cast<uint64_t *>(calloc(ticks,sizeof(uint64_t)));d.adapter=static_cast<uint64_t *>(calloc(ticks,sizeof(uint64_t)));}
+    if(profile){d.solver=static_cast<uint64_t *>(calloc(ticks,sizeof(uint64_t)));d.adapter=static_cast<uint64_t *>(calloc(ticks,sizeof(uint64_t)));d.consumer=static_cast<uint64_t *>(calloc(ticks,sizeof(uint64_t)));}
     bool ok=false;const char *failure="allocate owner workspace";
     do{
         s::SceneComponents scene{};p::PhysicsComponents ids{};
-        if(!d.ecs||!d.hierarchy||!d.expected||!d.samples||(sweep_probes&&!d.sweep_samples)||(volume_probes&&!d.volume_samples)||(profile&&(!d.solver||!d.adapter))||
+        if(!d.ecs||!d.hierarchy||!d.expected||!d.samples||(sweep_probes&&!d.sweep_samples)||(volume_probes&&!d.volume_samples)||(profile&&(!d.solver||!d.adapter||!d.consumer))||
            s::scene_register(d.ecs,&scene)!=e::ECS_OK||p::physics_register(d.ecs,scene,&ids)!=e::ECS_OK)break;
+        failure="open shared job pool";
+        if(job_workers&&j::job_pool_open(&d.jobs,{job_workers,job_capacity,1,1,0,job_capacity}).status!=j::job_ok)break;
         failure="create real native solver";
         p::PhysicsConfig2D config{native_bodies,d.step_ns,{0,-9.81f},8,3,
             {float(rows)*lane+extent+10,.01f,extent+.5f,.01f,100,100,80,100,4,0,0,0,0},track_contacts?bodies:0,sensors};
@@ -388,6 +411,7 @@ int main(int argc,char **argv){
         }
         if(joints){config.max_constraints=bodies;config.max_constraint_anchor=2;config.max_constraint_length=2;config.max_constraint_angle=4;}
         configure_substeps(config,substeps);
+        if(job_workers)config.job_pool=&d.jobs;
         auto backend=selected_backend();if(raw_history){backend.capabilities&=~p::physics2d_contact_pairs;backend.contact_pairs=nullptr;}if(profile)backend.step=measured_step;
         d.physics=p::physics2d_create(d.ecs,scene,ids,config,backend);if(!d.physics)break;
         const p::RigidBody2D ground{p::Motion2D::static_body,0,.7f,0,0,0,1,1};
@@ -508,7 +532,7 @@ int main(int argc,char **argv){
             if(verified!=bodies){fprintf(stderr,"verified actual joints %u/%u error %.6f\n",verified,bodies,double(max_error));break;}
             printf("Physics2D joints: dynamic=%u anchors=%u joints=%u ticks=%u verified=%u max_distance_error_m=%.6f core_bytes=%zu ECS_allocated_bytes=%zu fixed_step_p50_us=%.2f p95_us=%.2f\n",
                 bodies,bodies,stats.constraints,ticks,verified,double(max_error),stats.core_allocated_bytes,e::ecs_stats(d.ecs).allocated_bytes,percentile(d.samples,ticks,50),percentile(d.samples,ticks,95));
-            if(profile)printf("Profile: actual_backend_step_p50_us=%.2f adapter_p50_us=%.2f\n",percentile(d.solver,ticks,50),percentile(d.adapter,ticks,50));
+            report_profile(d,profile,job_workers,job_capacity);
             ok=true;break;
         }
         failure="actual floor-contact manifold and all dynamic transforms";
@@ -578,7 +602,7 @@ int main(int argc,char **argv){
         else printf("Physics2D substeps=%u: dynamic=%u floors=%u ticks=%u floor_contacts=unsupported supporting_rays=%u verified=%u core_bytes=%zu ECS_allocated_bytes=%zu fixed_step_p50_us=%.2f p95_us=%.2f max_us=%.2f max_x_error=%.6f max_y_error=%.6f max_speed=%.6f\n",
             substeps,bodies,rows,ticks,checked,checked,stats.core_allocated_bytes,e::ecs_stats(d.ecs).allocated_bytes,
             percentile(d.samples,ticks,50),percentile(d.samples,ticks,95),percentile(d.samples,ticks,100),double(max_x_error),double(max_y_error),double(max_speed));
-        if(profile)printf("Profile: actual_backend_step_p50_us=%.2f adapter_p50_us=%.2f\n",percentile(d.solver,ticks,50),percentile(d.adapter,ticks,50));
+        report_profile(d,profile,job_workers,job_capacity);
         ok=true;
     }while(false);
     if(!ok)fprintf(stderr,"Physics2D demo failed: %s\n",failure);
