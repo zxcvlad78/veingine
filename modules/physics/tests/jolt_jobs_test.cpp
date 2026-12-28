@@ -35,6 +35,7 @@ void graph(j::JobPool &pool,uint32_t workers){
     t::AtomicWord32 parents{},children{},tails{},helper{},helper_child{},worker_creations{},batch_count{};
     for(uint32_t n=0;n<rounds;++n){
         CHECK(backend.begin_step(opaque)==p::PhysicsStatus::ok);
+        CHECK(p::jolt_detail::claim_step(ctx)&&p::jolt_detail::start_jobs(ctx));
         {
             auto *barrier=jobs.CreateBarrier();CHECK(barrier);
             // No barrier help from owner until this specific independent
@@ -127,7 +128,7 @@ void staged_failure(j::JobPool &pool){
         pose(f,first).translation.y==2&&velocity(f,first).linear.y==0&&
         static_cast<const p::Load3D*>(e::ecs_get_const(f.ecs,first,f.ids.load))->impulse.y==1);
     pool_idle(pool);CHECK(p::physics_destroy(w)==p::PhysicsStatus::ok);e::ecs_destroy(f.ecs);
-    puts("Jolt shared failure before native Update: pre-admitted helpers joined, pool released PASS");
+    puts("Jolt shared failure before native Update: reservation released without launching helpers PASS");
 }
 void native_exhaustion(j::JobPool &pool){
     constexpr uint32_t count=32;

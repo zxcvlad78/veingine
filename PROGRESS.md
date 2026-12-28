@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V306 — Jolt через общий JobSystem (28.12.2026). Ранее записанные
+Текущий проверенный срез: V307 — Jolt без лишнего dispatch спящей физики (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -25,11 +25,59 @@
   измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний full verified build V306: Linux Release Werror CPU allowlist
-  284/284 (63.18s), actual SDL/Mesa GL56/56 (300.62s), relocated SDK14/14;
-  standalone Jolt+native SDK ASan/UBSan10/10 (15.83s), actual separately instrumented SDK TSan 1/1 (0.55s) +5/5 repeated runs (3.91s).
+- Последний full verified build V307: Linux Release Werror CPU allowlist
+  285/285 (52.51s), actual SDL/Mesa GL56/56 (251.31s), relocated SDK14/14;
+  standalone Jolt+native SDK ASan/UBSan11/11 (12.57s), actual separately
+  instrumented SDK TSan2/2 (1.19s) +5 repeats each (5.21s).
   LSan disabled. Native Windows/macOS, owner GPU, .NET runtime and user
   binary not revalidated.
+
+### 28 декабря — V307: Jolt idle без лишних helper tickets
+
+- V306 резервировал worker scope и запускал все helper ranges ещё до
+  native body reconciliation, даже если настоящий Jolt fast path не
+  создаёт native jobs. В V307 reserve/validate capability и task/range
+  budgets остаются до мутации; actual native helper tickets создаются
+  только после flush bodies/joints + loads и проверки действительных
+  native active rigid/soft counts. Adapter не регистрирует step listeners;
+  pinned FrameSync удаляет старые broadphase nodes, не будит тела.
+  Даже при zero active count всегда вызывается настоящий Update для
+  broadphase/contact maintenance, не fake skip/second solver. Owner-only
+  step state (idle/reserved/claimed/dispatched) rejects second raw step;
+  queue guard rejects publication without admitted helpers.
+- Ошибка позднего submit после native mutation => backend_failed, fault
+  world, drain already submitted helper tickets, release reservation, no
+  partial ECS pose/load publication; actual failed lock status/error trace.
+  Rejected busy/config/input preflight remains pre-mutation. ABI16 and
+  public ECS/config unchanged; one state byte, no added per-body storage.
+- Actual production native Linux lock probe: empty/static only, staged
+  dynamic wake after reserve, 64 spheres fall/sleep81 ticks, 1000 actual
+  idle Updates for each 1 and2 helpers, exactly two owner pool locks
+  (reserve/end), zero helper tickets and exact body states. Actual
+  impulse/teleport/remove support wakes, native CCD/sensor/constraint and
+  dynamic graph unchanged. Injected real pool lock EIO on first and second
+  late submission: partial ticket drained, load still pending, pool reusable,
+  ECS world faulted. Initial test assertion corrected after observing
+  native owner helping queued stop-only task may re-lock once per helper;
+  idle exact lock count preserved.
+- Actual paired same-CPU2,4 V306/V307 Release (both real shared1 helper),
+  3 AB/BA-like settling pairs180 ticks, warmup20, median of process
+  percentiles: 10k fixed p50/p95 1.219/9.166→1.128/8.762ms
+  (-7.5%/-4.4%), native backend p50 69.62→2.62us (-96.2%);
+  100k 15.829/148.032→15.301/136.494ms (-3.3%/-7.8%),
+  native backend113.11→11.89us (-89.5%). 100k core22,800,900B unchanged,
+  peak RSS176568→176516KiB; one candidate settling p50 regressed, native
+  idle cost consistently reduced. Active CCD100k×12 ticks, warmup5,
+  2 AB/BA pairs fixed p50/p95 292.954/357.849→289.607/331.354ms;
+  native177.778→175.869ms, each1,200,000 validated stops/zero crossings.
+  Initial active10k 2 pairs had a noisy +20.9% fixed p50; repeated 8
+  alternating AB/BA pairs fixed p50/p95 23.497/26.669→23.044/25.006ms,
+  native14.361→14.331ms, each120,000 stops. No reliable active speedup
+  claim, no stable60Hz or whole-game FPS claim.
+- Full Werror CPU285/285 (52.51s), actual GL56/56 (251.31s), relocated
+  SDK14/14, actual instrumented Jolt ASan/UBSan11/11 (12.57s),
+  TSan2/2 (1.19s) +5 repeats each (5.21s). LSan disabled.
+  River regression: 1411 ticks/9 draws/48556 triangles/payload904200B scratch1027776B; (960, 640) RGB SHA 564b119ef4e233ffea1458e32a418700033cf8a7fd8832c0b51f240351e00c3b; V306 0 / 614400 max 0. No owner GPU/native OS/binary change.
 
 ### 28 декабря — V306: общий физический worker budget для Jolt
 

@@ -131,12 +131,19 @@ The backend implements Jolt's required native virtual JobSystemWithBarrier
 interface, not a second engine abstraction. One native job system per
 context (serial OR shared), one native barrier (pinned PhysicsSystem creates
 one per exclusive Update), SDK fixed free list and bounded owned ready
-references; no additional threads or per-body adapter memory. Each helper
-is one existing async range; dynamically enqueued native jobs from any
-participant are executed outside the queue lock, with the native atomic
-once-only job protocol and the same FP guard as native workers. Helpers
-drain references and join before ECS readback; the owner releases the scope
-on every admitted path. The native documented Update error faults the world
+references; no additional threads or per-body adapter memory. The exclusive scope and capacity checks occur before any native mutation.
+Actual helper tickets are started only after body/joint synchronization and
+loads, if native rigid or soft active-body count is nonzero (the adapter does
+not register step listeners; pinned FrameSync only discards old broadphase
+nodes). Zero active bodies still run the real native Update for maintenance,
+without starting helper tasks. Each active helper is one existing async range;
+dynamically enqueued native jobs from any participant execute outside the
+queue lock, with the native atomic once-only job protocol and the same FP
+guard as native workers. One native step per reservation; helpers drain
+references and join before ECS readback. The owner releases the scope on
+every admitted path. A late helper admission failure after mutation drains
+partially admitted helpers, faults the ECS world and does not publish pose
+or consume ECS load. Documented native Update errors also fault the world
 without ECS/load publication. Unexpected job graph allocation/ownership or
 callback exception is fail-stop because abandoning native dependencies
 cannot safely unwind native locks/barriers. This is not a general job graph
@@ -160,6 +167,19 @@ stops each run. Shared reduces active-tail/solver cost but not all idle
 costs; native active100k remains much slower than 60Hz. No bit-exact
 whole-world or game-FPS claim. Real native graph, preflight/reuse and
 fault controls exercised, actual SDK ASan/UBSan10/10; actual separately instrumented SDK TSan 1/1 (0.55s) +5/5 repeated runs (3.91s).
+
+V307 differential measured actual zero-dispatch maintenance: 64 bodies and
+one floor, slept after81 ticks, 1000 real idle Updates for each 1/2 helpers,
+exact body states and two owner JobPool locks (reserve + end), no helper
+tickets. Native load, teleport and removed support wake correctly; late
+first/second helper lock failure after sync is tested without partial ECS
+publication. Same CPU2,4 paired V306/V307 shared1 helper 3 settling pairs:
+10k native backend p50 69.62→2.62us, fixed tick1.219→1.128ms; 100k native
+113.11→11.89us, fixed tick15.829→15.301ms; no additional per-body storage.
+100k fully active CCD p50 292.954→289.607ms, actual 1.2m stops per run.
+Initial 10k active sample noisy regression, eight repeat pairs p50
+23.497→23.044ms, native14.361→14.331ms; no reliable active speedup claim.
+Actual native SDK ASan/UBSan11/11, TSan2/2 plus five repeats each.
 
 ## Capability matrix
 

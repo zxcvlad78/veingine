@@ -3375,3 +3375,42 @@ actual SDL/Mesa OpenGL56/56 (300.62s), relocated SDK14/14, standalone Debug
 instrumented native Jolt ASan/UBSan10/10 (15.83s), actual separately instrumented SDK TSan 1/1 (0.55s) +5/5 repeated runs (3.91s). LSan disabled;
 no leak-free/owner GPU/native Windows/macOS/WAN/.NET runtime or binary
 publication claim. River regression: 1411 ticks/9 draws/48556 triangles/payload904200B scratch1027776B; (960, 640) RGB SHA 564b119ef4e233ffea1458e32a418700033cf8a7fd8832c0b51f240351e00c3b; V305 0 / 614400 max 0.
+
+
+## V307 — avoid shared Jolt helper dispatch on actual idle Update (2026-12-28)
+
+ABI16 unchanged; reserve/validate exclusive scope prior to native mutation,
+claim one step, check actual native active rigid/soft counts after native
+flush/loads; no registered step listeners. Pinned FrameSync discards old
+nodes and does not activate. Native Update always runs, including idle
+maintenance, with no helper ranges in true idle; no second solver. Actual
+Linux owner JobPool lock proof: empty/static-only and 1000 idle Updates on
+64 native sleeping bodies per1/2 helper config, 2 pool locks per idle step
+(reserve/end), body snapshots exact. Actual staged dynamic insertion,
+impulse/teleport/removal of sleeping support wake and start helpers; second
+raw native step per reservation rejected. Active join may execute queued
+stop-only helper task on caller and add a lock, tested explicitly; no
+duplicate work claim. Inject actual owner pool lock EIO during first/second
+helper submit, staged native writes already happened: fault ECS, retain
+pending load and last committed transform, finish partially admitted
+tickets and allow pool reuse. Other native graph/sensor/CCD/load tests.
+
+Paired exact V306 executable versus V307, actual Linux CPU2,4, shared1 helper.
+3 settling interleaved pairs180 ticks (20 warmup), 10k p50/p95
+1.219/9.166→1.128/8.762ms, native69.62→2.62us; 100k
+15.829/148.032→15.301/136.494ms, native113.11→11.89us; all actual
+support checks, 100k core22,800,900B unchanged, peak RSS176568→176516KiB.
+One candidate process total p50 regressed but native idle improvement was
+consistent. Active100k CCD12 ticks5 warmup2 paired processes
+p50/p95 292.954/357.849→289.607/331.354ms, native177.778→175.869ms,
+1,200,000 actual stops and zero crossings per run. Initial active10k
+2 pairs p50 +20.9% noisy first candidate; 8 additional alternating paired
+processes p50/p95 23.497/26.669→23.044/25.006ms, native14.361→14.331ms,
+each120,000 validated stops. No reliable active speedup claim; no 60Hz or
+whole-world exact digest claim.
+
+Final Linux Release Werror CPU285/285 (52.51s), actual OpenGL56/56 (251.31s),
+relocated SDK14/14, standalone actual native Jolt Debug ASan/UBSan11/11
+(12.57s), separate instrumented Jolt TSan2/2 (1.19s), five repeats each
+(5.21s). LSan disabled, no owner GPU or native Windows/macOS/WAN/.NET
+runtime claim, binary unchanged. River: 1411 ticks/9 draws/48556 triangles/payload904200B scratch1027776B; (960, 640) RGB SHA 564b119ef4e233ffea1458e32a418700033cf8a7fd8832c0b51f240351e00c3b; V306 0 / 614400 max 0.

@@ -105,6 +105,11 @@
   dependencies/barrier, exact pre-step admission and drain before ECS
   publication; no second thread pool. Actual serial/shared 100k floor and
   fully active CCD burst, native error and reuse controls, sanitizer tests.
+- [x] Jolt: reserve shared scope pre-mutation, start helper tickets only
+  after actual native wake/body/joint/load synchronization, zero active
+  bodies use actual native idle Update with no dispatch. Exact wake/lifecycle,
+  late partial-admission failure, 10k/100k active/settling differential and
+  native sanitizer verification, no per-body state.
 - [ ] Shared physical job budget across other backends and active-world
   scale remain open; stable 100k active physics at 60Hz is unproven.
 - [ ] Jolt: расширять заявленные capabilities только реальными операциями

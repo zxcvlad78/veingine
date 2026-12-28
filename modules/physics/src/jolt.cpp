@@ -293,7 +293,14 @@ bool read(void *opaque,uint32_t slot,BodyState3D *out){
 }
 bool step(void *opaque,float seconds){
     auto &c=*static_cast<Context *>(opaque);
-    if(!jobs_ready(c)||!flush_bodies(c)||!flush_joints(c))return false;
+    if(!claim_step(c)||!flush_bodies(c)||!flush_joints(c))return false;
+    // Pinned Jolt Update creates no jobs when both native active body
+    // counts are zero and there are no step listeners (this adapter never
+    // registers one). Observe after body/joint synchronization and loads,
+    // not before wakeups. FrameSync only discards old broadphase nodes.
+    // Keep calling Update for native maintenance even when no helpers run.
+    if(c.shared_jobs&&(c.system.GetNumActiveBodies(JPH::EBodyType::RigidBody)||
+        c.system.GetNumActiveBodies(JPH::EBodyType::SoftBody))&&!start_jobs(c))return false;
     bool ok=false;
 #if defined(JPH_ENABLE_ASSERTS)
     native_update_active=true;

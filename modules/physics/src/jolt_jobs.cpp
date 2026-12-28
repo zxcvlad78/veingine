@@ -48,7 +48,10 @@ struct SharedJobs final : JPH::JobSystemWithBarrier {
     threading::Mutex mutex{};
     threading::Condition ready{};
     uint32_t workers{},submitted{},first{},count{};
-    bool stop{},mutex_ready{},condition_ready{};
+    // Step state is owner-only; stop is the ready-queue predicate.
+    enum class StepState : uint8_t {idle,reserved,claimed,dispatched};
+    StepState state{};
+    bool stop{true},mutex_ready{},condition_ready{};
 
     // This adapter owns one native PhysicsSystem and one synchronous Update
     // at a time. Pinned PhysicsSystem.cpp creates exactly one live barrier.
@@ -56,7 +59,7 @@ struct SharedJobs final : JPH::JobSystemWithBarrier {
         jobs.Init(JPH::cMaxPhysicsJobs,JPH::cMaxPhysicsJobs);
     }
     ~SharedJobs() override {
-        require_sync(scope.id||count||submitted?EBUSY:0);
+        require_sync(scope.id||count||submitted||state!=StepState::idle?EBUSY:0);
         if(condition_ready)require_sync(threading::condition_destroy(&ready));
         if(mutex_ready)require_sync(threading::mutex_destroy(&mutex));
     }
@@ -85,7 +88,7 @@ struct SharedJobs final : JPH::JobSystemWithBarrier {
     }
     void FreeJob(Job *job) override {jobs.DestructObject(job);}
     void enqueue_locked(Job *job){
-        require_sync(!scope.id||count==JPH::cMaxPhysicsJobs?EOVERFLOW:0);
+        require_sync(!scope.id||stop?EINVAL:count==JPH::cMaxPhysicsJobs?EOVERFLOW:0);
         job->AddRef();queue[(first+count)%JPH::cMaxPhysicsJobs]=job;++count;
     }
     void QueueJob(Job *job) override {
@@ -145,19 +148,40 @@ PhysicsStatus begin_step(void *opaque){
     const auto admitted=jobs::job_async_begin(s.pool,&s.scope);
     if(admitted.status!=jobs::job_ok)return admission_status(admitted);
     if(helpers(s.pool)!=s.workers){require_job(jobs::job_async_end(&s.scope));return PhysicsStatus::invalid;}
-    s.stop=false;
+    s.state=SharedJobs::StepState::reserved;
+    return PhysicsStatus::ok;
+}
+bool claim_step(Context &c){
+    if(!c.shared_jobs)return true;
+    auto &s=*c.shared_jobs;
+    if(!s.scope.id||s.state!=SharedJobs::StepState::reserved)return false;
+    s.state=SharedJobs::StepState::claimed;
+    return true;
+}
+bool start_jobs(Context &c){
+    if(!c.shared_jobs)return true;
+    auto &s=*c.shared_jobs;
+    if(!s.scope.id||s.state!=SharedJobs::StepState::claimed)return false;
+    // Only the owner enters here, before any native job is published.
+    s.state=SharedJobs::StepState::dispatched;s.stop=false;
     for(;s.submitted<s.workers;++s.submitted){
         const auto result=jobs::job_async_submit(s.scope,1,1,run,&s,&s.tickets[s.submitted]);
         if(result.status!=jobs::job_ok){
-            join(s);require_job(jobs::job_async_end(&s.scope));return admission_status(result);
+            // Native synchronization/loads may already have mutated the
+            // backend. Drain admitted helpers; the step now faults instead
+            // of pretending this was a recoverable pre-mutation rejection.
+            JPH::Trace("Jolt shared helper admission failed: status %u error %d",uint32_t(result.status),result.error);
+            join(s);return false;
         }
     }
-    return PhysicsStatus::ok;
+    return true;
 }
-bool jobs_ready(const Context &c){return !c.shared_jobs||(c.shared_jobs->scope.id&&!c.shared_jobs->stop);}
 void join_jobs(Context &c){if(c.shared_jobs&&c.shared_jobs->submitted)join(*c.shared_jobs);}
 void end_step(void *opaque){
     auto &c=*static_cast<Context*>(opaque);
-    if(c.shared_jobs){join_jobs(c);require_job(jobs::job_async_end(&c.shared_jobs->scope));}
+    if(c.shared_jobs){
+        auto &s=*c.shared_jobs;join_jobs(c);require_job(jobs::job_async_end(&s.scope));
+        s.state=SharedJobs::StepState::idle;
+    }
 }
 }
