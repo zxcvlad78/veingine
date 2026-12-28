@@ -17,6 +17,7 @@ struct ConsoleModel {
     char *storage{},*line{},*draft{},*output{},*rows{};
     size_t bytes{};
     uint32_t row_capacity{},row_count{},head{},history_position{};
+    uint64_t row_next{};
     uint32_t command_capacity{},field_capacity{};
     const co::Command **commands{};const schema::Property **fields{};
     uint64_t permissions{};
@@ -26,20 +27,20 @@ struct ConsoleModel {
 };
 namespace {
 void append(ConsoleModel &m,const char *text,size_t size){
-    if(!text)return;
+    if(!text||m.row_next==UINT64_MAX)return;
     const size_t n=size<m.bytes-1?size:m.bytes-1;
     auto *row=m.rows+size_t(m.head)*m.bytes;
     for(size_t i=0;i<n;++i){const unsigned char ch=text[i];row[i]=ch<32||ch==127?' ':char(ch);}
     row[n]=0;
     if(m.row_count<m.row_capacity)++m.row_count;
-    m.head=(m.head+1)%m.row_capacity;
+    m.head=(m.head+1)%m.row_capacity;++m.row_next;
 }
 bool copy_text(char *dst,size_t cap,const char *s){
     if(!s)return false;
     const size_t n=strlen(s);if(n>=cap)return false;memcpy(dst,s,n+1);return true;
 }
 bool clear(void *ctx,const void *,char *,size_t){
-    auto &m=*static_cast<ConsoleModel *>(ctx);m.row_count=m.head=0;return true;
+    auto &m=*static_cast<ConsoleModel *>(ctx);m.row_count=m.head=0;if(m.row_next!=UINT64_MAX)++m.row_next;return true;
 }
 bool echo(void *,const void *payload,char *out,size_t cap){return copy_text(out,cap,static_cast<const char *>(payload));}
 bool status(void *ctx,const void *,char *out,size_t cap){
@@ -72,7 +73,7 @@ const char *status_name(co::Status s){
 ConsoleModel *console_model_create(const ConsoleSettings &s,ConsoleStatusProbe probe,void *context){
     if(!s.enabled||s.line_bytes<64||s.line_bytes>4096||!s.history_entries||!s.scrollback_rows||s.commands<5||!s.fields)return nullptr;
     auto *m=static_cast<ConsoleModel *>(calloc(1,sizeof(ConsoleModel)));if(!m)return nullptr;
-    m->bytes=size_t(s.line_bytes)+1;m->row_capacity=s.scrollback_rows;m->command_capacity=s.commands;m->field_capacity=s.fields;
+    m->row_next=1;m->bytes=size_t(s.line_bytes)+1;m->row_capacity=s.scrollback_rows;m->command_capacity=s.commands;m->field_capacity=s.fields;
     if(size_t(m->row_capacity)>SIZE_MAX/m->bytes-3){console_model_destroy(m);return nullptr;}
     m->storage=static_cast<char *>(calloc(size_t(m->row_capacity)+3,m->bytes));
     m->commands=static_cast<const co::Command **>(calloc(s.commands,sizeof(*m->commands)));
@@ -125,7 +126,8 @@ void console_model_log(ConsoleModel *m,const char *text){
         append(*m,p,size_t(end-p));p=*end?end+1:end;
     }
 }
-uint32_t console_model_rows(const ConsoleModel *m){return m?m->row_count:0;}
+ConsoleRows console_model_window(const ConsoleModel *m){return m?ConsoleRows{m->row_next,m->row_count}:ConsoleRows{};}
+uint32_t console_model_rows(const ConsoleModel *m){return console_model_window(m).count;}
 const char *console_model_row(const ConsoleModel *m,uint32_t newest){
     if(!m||newest>=m->row_count)return nullptr;
     const auto index=(m->head+m->row_capacity-1-newest)%m->row_capacity;

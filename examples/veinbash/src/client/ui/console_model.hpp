@@ -15,6 +15,10 @@ void console_model_changed(ConsoleModel *); // abandon recalled history position
 bool console_model_submit(ConsoleModel *);
 bool console_model_history(ConsoleModel *,bool older);
 bool console_model_complete(ConsoleModel *);
+// Exclusive monotonic output sequence; retained logical identities are
+// [next-count, next). Clear advances the sequence, never reuses a row ID.
+struct ConsoleRows {uint64_t next{};uint32_t count{};};
+ConsoleRows console_model_window(const ConsoleModel *);
 uint32_t console_model_rows(const ConsoleModel *);
 const char *console_model_row(const ConsoleModel *,uint32_t newest_index);
 void console_model_log(ConsoleModel *,const char *);

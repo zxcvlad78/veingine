@@ -37,3 +37,24 @@ Submission also clears it: undo cannot rerun, undo or replay commands, Lua,
 save actions or network messages. Keyboard editing stays local to the focused
 console and never grants authority in the simulation. The text history does
 not go into saves or replication.
+
+
+## Retained scrollback (V305)
+
+The authored scrollback_rows bounds the model ring and reusable retained
+row pool. A monotonically increasing exclusive sequence identifies the
+retained logical window; clear advances it and replaces the view with an
+empty range. VirtualList maps oldest to newest; each changed row borrows
+the original ring text, not a duplicate log or per-frame string. The core
+ScrollPosition owns the viewport. The proportional sibling Scrollbar
+supports thumb drag, track clicks, wheel, arrows, Home/End. Click the
+command field to resume typing. Its Up/Down command
+history and Tab completion work only with field focus; the rail cannot
+execute or recall a command. New output auto-follows at the bottom;
+inspecting older output preserves the available sequence anchor through
+ring overwrite, and a submitted command follows its new output. Clear
+removes all rows and scroll range. A captured rail gesture is invalidated
+by a new log revision, with the current layout rebound before more input.
+No new network/authority capabilities; line editing/IME behavior remains
+the local focused TextField. Actual SDL/Mesa two-size smoke included
+typed commands and saves/debug, not a claim of native OS IME parity.

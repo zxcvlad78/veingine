@@ -5,6 +5,22 @@
 [история](../../docs/history.md). Текущий журнал изменений ядра:
 [корневой PROGRESS.md](../../PROGRESS.md).
 
+## 28 декабря — V305
+
+- Retained ECS VirtualList/Scrollbar истории консоли вместо ручного
+  индекса, единый ScrollPosition; лог-кольцо сохраняет sequence ключи,
+  новый вывод следует за хвостом только при чтении хвоста/submit.
+  Перезапись кольца сохраняет доступный якорь, если читается старый вывод.
+  Данные текста не копируются; idle не перестраивает строки/геометрию.
+- Actual SDL/Mesa1280×800/960×540: drag/track/wheel/Home/End, отмена
+  capture при старой ревизии, фокус rail отделён от TextField.
+  Clear сбрасывает диапазон, реальные команды/сохранение/IME/debug работают;
+  исправлена stale-layout ошибка из первого регресса. Диагностика вынесена
+  из production overlay (441→333 строки).
+- Werror CPU281/281, actual GL56/56; ASan/UBSan4/4 (37.11s) including
+  model/save/console/debug; no LSan. Бинарник не заменён. UI/UX и native
+  OS IME остаются открытыми.
+
 ## 28 декабря — V304
 
 - Настоящий retained ECS Scrollbar на физической сетке инвентаря;

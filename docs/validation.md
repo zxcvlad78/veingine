@@ -3311,3 +3311,34 @@ Werror CPU281/281 54.09s, actual GL56/56 227.55s, relocated SDK14/14;
 focused game ASan/UBSan4/4 22.28s (two actual popup SDL/Mesa cases and
 two native inventory tests). LSan disabled; no leak-free, native owner-GPU or
 cross-platform runtime claim, user binary unchanged.
+
+
+## V305 — retained ECS console scrollback and SRP (2026-12-28)
+
+Cloud workspace reset recovered exact V304 1879-path manifest and verified
+pinned signed native dependency/physics caches before cold build. Model
+ring next/count sequence, clear, oldest-to-newest pointer bindings, one
+ScrollPosition; no manual offset/shown count, no copied log rows, changed
+bindings only and idle early return. One sequence field, three new UI nodes
+and per-pooled-row sparse VirtualRow metadata, not a measured memory win. Real Scrollbar sibling with authored
+gap, existing color palette, captured pointer and keyboard focus.
+First real SDL test reproduced stale focus after scroll invalidation;
+caller now consumes layout_required before querying focus or applying
+a second reducer. Actual registered regression verifies full ring wrap,
+anchor shift and expired clamp, follow end/submit/resize, thumb drag,
+track/wheel/Home/End/Down, captured revision cancellation, rail focus
+cannot execute or edit command, field focus resumes actual native input,
+clear removes all bindings/range; prior local IME/undo/commands/saves/debug
+tests preserved. ConsoleOverlay production TU441→333 lines, diagnostics244,
+private declaration/accessor28; no engine-core changes.
+
+Actual SDL/Mesa screenshot 1280×800 final visible submitted output RGB
+a3ea88e17412e9a8ca03e555b1ee62df8d82ba5d4243e6f784dfe723fe404ab4;
+960×540 scroll view RGB5c2f93bd7198cff647ddf323959c97cfcc204ca5bd7238f2e94551483c475e34;
+IME frame RGB14b0a446896a41cdd329644a89426a1c9d361af155394fe024e73198113ccb74.
+Actual screenshots inspected, small view clips partial first row by design,
+not visual acceptance or throughput claim. River1411ticks/9 draws/48556triangles, payload904200B scratch1027776B, RGB known V303 exact 564b119ef4e233ffea1458e32a418700033cf8a7fd8832c0b51f240351e00c3b (3/614400 max78 vs V304). Cold root Werror1206,
+final incremental verified, CPU281/281 73.89s, GL56/56 292.02s,
+relocated SDK14/14, focused Release4/4 23.44s, Debug ASan/UBSan
+4/4 37.11s including actual console/debug/save menu. LSan disabled,
+no new TSan/native OS IME/owner hardware or user binary publication.

@@ -24,7 +24,13 @@ int main(){
     CHECK(line("lua code=\"console_print(42)\"")&&output("42"));
     CHECK(line("lua code=\"while true do end\"")&&console_model_rows(m)>0);
     CHECK(line("does_not_exist")&&output("Unknown command"));
+    const auto full=console_model_window(m);CHECK(full.count==s.scrollback_rows&&full.next>full.count);
+    for(uint32_t i=0;i<2*s.scrollback_rows;++i){char row[32]{};snprintf(row,sizeof(row),"row-%u",i);console_model_log(m,row);}
+    const auto wrapped=console_model_window(m);CHECK(wrapped.count==s.scrollback_rows&&wrapped.next==full.next+2*s.scrollback_rows);
+    for(uint32_t i=0;i<wrapped.count;++i){char row[32]{};snprintf(row,sizeof(row),"row-%u",2*s.scrollback_rows-1-i);CHECK(!strcmp(console_model_row(m,i),row));}
     CHECK(line("clear")&&console_model_rows(m)==0);
+    const auto cleared=console_model_window(m);CHECK(cleared.next==wrapped.next+2&&!cleared.count);
+    console_model_log(m,"after clear");const auto next=console_model_window(m);CHECK(next.next==cleared.next+1&&next.count==1&&output("after clear"));
     console_model_destroy(m);
     s.local_eval=false;s.custom_count=1;m=console_model_create(s,nullptr,nullptr);CHECK(m);
     CHECK(console_model_register(m,def,nullptr,source,sizeof(source)-1));

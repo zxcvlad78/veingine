@@ -61,6 +61,9 @@ Veingine ([план движка](../../ROADMAP.md)); игра остаётся 
 - [x] V304: actual physical inventory grid uses core ECS scrollbar instead
   of passive manual thumb; 1280×800/960×540 real SDL input and exact item
   drag/conservation, independent grid authority. Overall UI/UX remains open.
+- [x] V305: actual retained console log scroller with stable ring
+  sequence, anchor preservation, keyboard/pointer focus and resize, real
+  SDL commands/IME/save/debug regressions. Visual UX/native OS IME open.
 - [ ] Удобные WoW/Warcraft-like панели, контекстные действия и курсоры,
   живые портреты, реальные minimap/selection ring под юнитом,
   понятные popup, drag/drop, меню, настройки, моды, консоль/debug и

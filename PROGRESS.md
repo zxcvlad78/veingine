@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V304 — интерактивный ECS-скроллбар физического инвентаря (28.12.2026). Ранее записанные
+Текущий проверенный срез: V305 — retained ECS-история консоли (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -25,11 +25,43 @@
   измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний full verified build V304: Linux Release Werror CPU allowlist
+- Последний full verified build V305: Linux Release Werror CPU allowlist
   281/281, actual SDL/Mesa GL56/56, nested relocated SDK14/14;
-  focused physical/legacy inventory ASan/UBSan4/4 (22.28s). LSan disabled.
+  focused console/save/debug ASan/UBSan4/4 (37.11s). LSan disabled.
   Native Windows/macOS, owner GPU, Jolt shared jobs, .NET runtime and user
   binary not revalidated.
+
+### 28 декабря — V305: история консоли через ECS
+
+- Убран ручной shown_rows/scroll, обновление каждой строки на каждом
+  draw. ConsoleModel хранит только реальный ограниченный лог-кольцо и
+  64-bit monotonic sequence (clear не переиспользует ID); VirtualList
+  определяет логические oldest→newest rows, единственный ScrollPosition
+  и реальный sibling Scrollbar. Bounded row pool derives from existing
+  authored scrollback_rows, no string copies, idle layout/rebind skipped.
+  Adds one 64-bit sequence and three UI nodes plus sparse VirtualRow metadata;
+  no extra row string storage or general memory/speedup claim.
+  When following the latest output, append/submit stays at end; when
+  inspecting older rows, ring overwrite preserves available anchor,
+  expired anchor clamps to zero. Resize follows bottom if at end.
+- Первый actual SDL regression обнаружил stale focus query при изменении
+  Scrollbar: исчерпывающий route now relayouts/rebinds перед focus/reducer.
+  Actual pointer/window/keyboard tests: thumb drag, track, wheel/Home/End,
+  arrow focus, revision during captured drag cancels, clear removes all
+  bindings/range, exact row pointer and ring sequence, resize1280×800/
+  960×540. TextField command history, IME preview/commit, undo/redo, keyed
+  typed native/Lua save/debug paths unchanged. Rail focus keeps SDL text
+  input inactive and cannot submit the command.
+- SRP: console_overlay.cpp 441→333 lines, existing and new actual smoke
+  diagnostics isolated in console_overlay_smoke.cpp (244 lines); private
+  shared state/accessor header28 lines. No change to network/authority.
+- Cloud reset: restored exact V304 source (1879 files) and verified pinned
+  signed dependencies/native SDKs; cold Release Werror1206 tasks, final
+  incremental after source split, focused model/save/console/debug4/4
+  (23.44s), full CPU281/281 (73.89s), GL56/56 (292.02s), relocated SDK14/14,
+  focused ASan/UBSan4/4 (37.11s). LSan disabled, no native OS IME/owner GPU
+  validation or user binary replacement. River1411ticks/9 draws/48556 triangles, payload904200B scratch1027776B; known V303 RGB variant exact, 3/614400 max78 vs V304. Actual console frames inspected;
+  no UI redesign or throughput claim.
 
 ### 28 декабря — V304: scrollable физический инвентарь
 
