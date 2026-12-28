@@ -64,6 +64,16 @@ inline bool ui_keyboard(ui::UiInput &in,const SDL_KeyboardEvent &event,uint32_t 
         in.keys_pressed|=ui::UI_WORD;
     return true;
 }
+// Translate one native text event only. Borrowed bytes are consumed
+// synchronously by the current router and never retained as SDL pointers.
+inline bool ui_text_event(ui::UiInput &in,const SDL_Event &event){
+    if(event.type==SDL_EVENT_TEXT_EDITING){
+        in.preedit={event.edit.text,event.edit.text?strlen(event.edit.text):0,event.edit.start,event.edit.length,true};
+        return true;
+    }
+    if(event.type!=SDL_EVENT_TEXT_INPUT)return false;
+    in.text=event.text.text;in.text_bytes=in.text?strlen(in.text):0;return true;
+}
 inline UiEventKind ui_event(UiEventState &state, const SDL_Event &event, ui::UiInput *out) {
     switch (event.type) {
     case SDL_EVENT_QUIT:
@@ -107,13 +117,9 @@ inline UiEventKind ui_event(UiEventState &state, const SDL_Event &event, ui::UiI
         *out = ui_snapshot(state);
         return ui_keyboard(*out,event.key)?UiEventKind::input:UiEventKind::ignored;
     case SDL_EVENT_TEXT_EDITING:
-        *out=ui_snapshot(state);
-        out->preedit={event.edit.text,event.edit.text?strlen(event.edit.text):0,event.edit.start,event.edit.length,true};
-        return UiEventKind::input;
     case SDL_EVENT_TEXT_INPUT:
-        *out = ui_snapshot(state);
-        out->text = event.text.text;
-        out->text_bytes = event.text.text ? strlen(event.text.text) : 0;
+        *out=ui_snapshot(state);
+        ui_text_event(*out,event);
         return UiEventKind::input;
     default:
         break;
@@ -135,6 +141,18 @@ inline bool ui_apply_text_area(SDL_Window *window,const ui::UiTextInputArea &are
     if(SDL_GetTextInputArea(window,&old,&old_cursor)&&old.x==desired.x&&old.y==desired.y&&
        old.w==desired.w&&old.h==desired.h&&old_cursor==cursor)return true;
     return SDL_SetTextInputArea(window,&desired,cursor);
+}
+// Keep SDL text input active only while the host's actual editable
+// focus is live. Main-thread bridge; native candidates remain OS-owned.
+// Focus/Escape cancellation must also dismiss any platform composition.
+inline bool ui_sync_text_input(SDL_Window *window,bool focused,bool before,bool after,const ui::UiInput &in,
+                               const ui::UiTextInputArea *area){
+    if(!window)return false;
+    if(before&&!after&&!in.preedit.updated&&!in.text_bytes&&SDL_TextInputActive(window))
+        if(!SDL_ClearComposition(window)&&!SDL_StopTextInput(window))return false;
+    if(focused!=SDL_TextInputActive(window))
+        if(!(focused?SDL_StartTextInput(window):SDL_StopTextInput(window)))return false;
+    return !focused||!area||ui_apply_text_area(window,*area);
 }
 // Small example smoke helper: produce the exact SDL button edge used by ui_event.
 inline SDL_Event ui_button_event(ui::UiPoint point, bool down) {

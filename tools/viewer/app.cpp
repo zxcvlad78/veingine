@@ -8,8 +8,10 @@ namespace veingine::tools::viewer {
 namespace a=assets;namespace g=graphics;namespace pl=platform;namespace u=ui;namespace gl=ui_gl;
 bool init(App &app,const Options &opt){
     app.material_kinds=opt.material_kinds;
+    SDL_SetHint(SDL_HINT_IME_IMPLEMENTED_UI,"composition");
     if(!pl::window_open(&app.window,{"Veingine Viewer",1120,700,3,3,0,opt.smoke!=nullptr,true},&app.window_error))return false;
     SDL_SetWindowMinimumSize(app.window.handle,820,610);
+    app.window_focused=opt.smoke!=nullptr||(SDL_GetWindowFlags(app.window.handle)&SDL_WINDOW_INPUT_FOCUS)!=0;
     if(opt.pack){a::AssetError open_error{};app.mount=mount_create(opt.pack,&open_error);
         if(!app.mount){fprintf(stderr,"Mount failed: status %u, detail %d\n",unsigned(open_error.status),open_error.detail);return false;}}
     const u::UiCodepointRange ranges[]{{32,126},{0xB7,0xB7},{0xD7,0xD7},{0x400,0x4FF},{0x2013,0x2013},{0x2026,0x2026}};
@@ -72,14 +74,19 @@ void package_dispatch(App &app){
 }
 void package_poll(App &app){a::AssetError result{};if(package_job_poll(app.package_job,&result))package_panel_result(app.view.packages,app.package_job.request.action,result);}
 bool dispatch(App &app,const u::UiInput &in){
-    if(!view_layout(app.view,viewport(app))||!view_input(app.view,in))return false;
+    if(!view_layout(app.view,viewport(app)))return false;
+    const bool composing=u::ui_tree_preedit_active(app.view.tree);
+    if(!view_input(app.view,in))return false;
     package_dispatch(app);
+    if(app.view.dirty&&!view_layout(app.view,viewport(app)))return false;
     const auto focus=u::ui_tree_focused(app.view.tree);
     const bool focused=focus.generation&&ecs::ecs_get_const(app.view.world,focus,app.view.ids.text_field);
-    if(focused!=SDL_TextInputActive(app.window.handle))
-        return focused?SDL_StartTextInput(app.window.handle):SDL_StopTextInput(app.window.handle);
-    return true;
+    const bool active=focused&&app.window_focused;
+    u::UiTextInputArea area{};
+    return examples::ui_sync_text_input(app.window.handle,active,composing,u::ui_tree_preedit_active(app.view.tree),in,
+        active&&u::ui_tree_text_input_area(app.view.tree,&area)?&area:nullptr);
 }
+
 bool draw(App &app){
     package_poll(app);
     const auto now=SDL_GetTicksNS();
@@ -100,6 +107,8 @@ bool interactive(App &app){
     while(running){
         const auto begin=SDL_GetTicksNS();bool ready=sizes(app);SDL_Event event{};
         while(SDL_PollEvent(&event)){
+            if(event.type==SDL_EVENT_WINDOW_FOCUS_LOST)app.window_focused=false;
+            else if(event.type==SDL_EVENT_WINDOW_FOCUS_GAINED)app.window_focused=true;
             u::UiInput in{};const auto kind=examples::ui_event(app.input,event,&in);
             if(kind==examples::UiEventKind::close){
                 if(package_job_active(app.package_job)){close_requested=true;}

@@ -135,6 +135,13 @@ TreeStatus ui_tree_interact(UiTree *t,const UiInput &raw,UiTreeRoute *route){
     t->pointer_down=input.left_down;
     clear_interactions(t);tree_detail::validate_focus(t);const auto previous_focus=t->focused;
     const auto current_focus=tree_detail::focused_index(t);
+    // A click on a different control cannot act on the old committed value
+    // while the field visibly shows a replacement. Consume the entire first
+    // gesture to cancel composition; a click within the field still edits.
+    if(t->preedit.length&&input.left_pressed&&
+       (current_focus==none||!hit(t->records[current_focus],input.mouse))){
+        cancel_capture(t);t->suppress_pointer=true;
+    }
     detail::preedit_route(t->preedit,input,current_focus!=none&&t->records[current_focus].text_field);
     const uint32_t top=top_popup(t);
     const bool escape=(input.keys_pressed&UI_ESCAPE)!=0;

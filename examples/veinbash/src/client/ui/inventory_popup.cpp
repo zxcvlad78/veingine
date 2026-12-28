@@ -503,7 +503,7 @@ bool route(Client &c,InventoryPopup &o,const SDL_Event &e){
     }
     if(!bind_drag_targets(c,o))return false;
     const auto &grid_style=c.config->inventory_popup.physical.grid;
-    if(grid_style.quantity.present&&(e.type==SDL_EVENT_KEY_DOWN||e.type==SDL_EVENT_KEY_UP)&&e.key.scancode==SDL_GetScancodeFromName(grid_style.quantity.input)){
+    if(!ui::ui_tree_preedit_active(o.tree)&&grid_style.quantity.present&&(e.type==SDL_EVENT_KEY_DOWN||e.type==SDL_EVENT_KEY_UP)&&e.key.scancode==SDL_GetScancodeFromName(grid_style.quantity.input)){
         if(!o.quantity.active)o.quantity.held=e.type==SDL_EVENT_KEY_DOWN;
         return true;
     }
@@ -512,7 +512,7 @@ bool route(Client &c,InventoryPopup &o,const SDL_Event &e){
         if(!e.key.repeat)inventory_grid_view_rotate(o.grid,c,o.model,drag,bound_row(o,drag.source.entity));
         return bind_drag_targets(c,o);
     }
-    auto in=o.input;in.left_pressed=in.left_released=false;in.wheel_y=0;in.keys_pressed=0;in.text=nullptr;in.text_bytes=0;in.time_ns=SDL_GetTicksNS();
+    auto in=o.input;in.left_pressed=in.left_released=false;in.wheel_y=0;in.keys_pressed=0;in.text=nullptr;in.text_bytes=0;in.preedit={};in.cancel_preedit=false;in.time_ns=SDL_GetTicksNS();
     if(e.type==SDL_EVENT_MOUSE_MOTION)in.mouse={e.motion.x,e.motion.y};
     else if(e.type==SDL_EVENT_MOUSE_BUTTON_DOWN||e.type==SDL_EVENT_MOUSE_BUTTON_UP){
         in.mouse={e.button.x,e.button.y};
@@ -521,9 +521,13 @@ bool route(Client &c,InventoryPopup &o,const SDL_Event &e){
     else if(e.type==SDL_EVENT_KEY_DOWN){
         const uint32_t allowed=o.quantity.active?UINT32_MAX:~uint32_t(ui::UI_BACKSPACE|ui::UI_DELETE);
         ui_keyboard(in,e.key,allowed,o.quantity.active);
-    }else if(o.quantity.active&&e.type==SDL_EVENT_TEXT_INPUT&&e.text.text){in.text=e.text.text;in.text_bytes=strlen(e.text.text);}
-    else return true;
+    }else if(!o.quantity.active||!ui_text_event(in,e))return true;
+    const bool composing=ui::ui_tree_preedit_active(o.tree);
     ui::UiTreeRoute result{};if(ui::ui_tree_interact(o.tree,in,&result)!=ui::TREE_OK)return false;
+    ui::UiTextInputArea area{};
+    if(o.quantity.active&&!ui_sync_text_input(c.window.handle,ui::ui_tree_focused(o.tree)==o.quantity.field,
+        composing,ui::ui_tree_preedit_active(o.tree),in,
+        ui::ui_tree_text_input_area(o.tree,&area)?&area:nullptr))return false;
     o.input.mouse=in.mouse;o.input.left_down=in.left_down;
     if(result.closed_popup==o.root||clicked(o,o.close)){o.swallow_release=in.left_down;return close(c,o);}
     if(o.quantity.active){
@@ -540,7 +544,9 @@ bool route(Client &c,InventoryPopup &o,const SDL_Event &e){
                 if(inventory_grid_quantity_capture(o.grid,c,o.model,result.drop,&request,&status_code)){
                     if(request.maximum){
                         if(!inventory_quantity_open(o.quantity,c,o.world,o.ids,o.tree,request)||!layout(c,o,c.w,c.h))return false;
-                        return ui::ui_tree_focus(o.tree,o.quantity.field)==ui::TREE_OK;
+                        ui::UiTextInputArea area{};
+                        return ui::ui_tree_focus(o.tree,o.quantity.field)==ui::TREE_OK&&
+                            ui::ui_tree_text_input_area(o.tree,&area)&&ui_apply_text_area(c.window.handle,area);
                     }
                     inventory_feedback(c,status_code);return refresh(c,o)&&layout(c,o,c.w,c.h);
                 }
@@ -605,7 +611,7 @@ bool inventory_popup_create(Client &c){
     const uint64_t required=4*uint64_t(o->pool_count)+30+(s.physical.layout.present?1+vicinity_filter_count:0)+grid.nodes+(s.physical.grid.quantity.present?inventory_quantity_nodes:0);
     if(required>UINT32_MAX)return false;
     const auto nodes=uint32_t(required);
-    o->world=ecs::ecs_create({nodes,ui::ui_component_count(),grid.panes?(s.physical.grid.quantity.present?40u:32u):24u});o->tree=ui::ui_tree_create({nodes,grid.cells?grid.cells:1u,float(s.row_height+s.gap)});
+    o->world=ecs::ecs_create({nodes,ui::ui_component_count(),s.physical.grid.quantity.present?40u:grid.panes?32u:24u});o->tree=ui::ui_tree_create({nodes,grid.cells?grid.cells:1u,float(s.row_height+s.gap),s.physical.grid.quantity.present?sizeof(o->quantity.digits):0});
     o->pool=static_cast<RowVisual *>(calloc(o->pool_count,sizeof(RowVisual)));
     if(!o->world||!o->tree||!o->pool||ui::ui_register_components(o->world,&o->ids)!=ecs::ECS_OK)return false;
     const auto &p=c.config->colors;const auto panel=color(p.ui_panel,.98f),ink=color(p.ui_text),accent=color(p.ui_accent);
@@ -756,7 +762,7 @@ bool inventory_popup_event(Client &c,const SDL_Event &e){
     if(o->swallow_release&&e.type==SDL_EVENT_MOUSE_BUTTON_UP&&e.button.button==SDL_BUTTON_LEFT){o->swallow_release=false;return true;}
     const bool active=shown(*o);
     if(!active&&console_overlay_open(c))return false;
-    if(e.type==SDL_EVENT_KEY_DOWN&&e.key.scancode==o->toggle){
+    if(e.type==SDL_EVENT_KEY_DOWN&&e.key.scancode==o->toggle&&!ui::ui_tree_preedit_active(o->tree)){
         if(!e.key.repeat)ok=active?close(c,*o):open(c,*o,inventory_popup_subject(c));
     }else if(!active){
         if(e.type==SDL_EVENT_MOUSE_BUTTON_DOWN&&e.button.button==SDL_BUTTON_LEFT&&c.hud_input.valid&&
@@ -929,6 +935,29 @@ bool inventory_popup_smoke(Client &c,const char *capture_path){
           inventory_equipped_quantity(stock,actor,commodity_resource,&reserved_after)&&reserved_after==reserved_before);
     InventoryTotals after_drag{};CHECK(inventory_totals(stock,actor,&after_drag)&&before_drag.units==after_drag.units&&
           before_drag.instances==after_drag.instances&&before_drag.mass_kg==after_drag.mass_kg&&inventory_integrity(stock));
+    if(o.quantity.root.generation){
+        // The optional dialog is actually authored and rendered here. This
+        // legacy fixture deliberately grants no physical grid transfer;
+        // it tests preview/cancel routes with a real current stock amount.
+        InventoryGridQuantity request{};request.maximum=held_before;
+        const auto limit=request.maximum;CHECK(limit&&inventory_quantity_open(o.quantity,c,o.world,o.ids,o.tree,request)&&
+          layout(c,o,c.w,c.h)&&ui::ui_tree_focus(o.tree,o.quantity.field)==ui::TREE_OK);
+        const auto rows_before=after_drag.units;
+        SDL_Event edit{};edit.type=SDL_EVENT_TEXT_EDITING;edit.edit.text="2";edit.edit.start=0;edit.edit.length=1;
+        CHECK(client_input_event(c,edit)&&o.quantity.active&&ui::ui_tree_preedit_active(o.tree)&&!strcmp(o.quantity.digits,"1")&&draw(&c,nullptr));
+        if(capture_path){char path[1024]{};const int n=snprintf(path,sizeof(path),"%s-quantity-ime.bmp",capture_path);
+            CHECK(n>0&&size_t(n)<sizeof(path)&&capture(c,path));}
+        CHECK(key(SDL_SCANCODE_RETURN)&&o.quantity.active&&ui::ui_tree_preedit_active(o.tree));
+        CHECK(hit(o.quantity.confirm)&&o.quantity.active&&!ui::ui_tree_preedit_active(o.tree));
+        CHECK(client_input_event(c,edit)&&ui::ui_tree_preedit_active(o.tree)&&key(SDL_SCANCODE_ESCAPE)&&o.quantity.active&&
+            !ui::ui_tree_preedit_active(o.tree));
+        CHECK(client_input_event(c,edit)&&ui::ui_tree_preedit_active(o.tree));
+        SDL_Event commit{};commit.type=SDL_EVENT_TEXT_INPUT;commit.text.text="1";
+        CHECK(client_input_event(c,commit)&&o.quantity.active&&!ui::ui_tree_preedit_active(o.tree)&&!strcmp(o.quantity.digits,"1")&&
+            key(SDL_SCANCODE_ESCAPE)&&!o.quantity.active&&inventory_popup_open(c));
+        CHECK(inventory_totals(stock,actor,&after_drag)&&after_drag.units==rows_before&&inventory_integrity(stock));
+        puts("Inventory quantity: actual SDL preedit, Enter and first Confirm click suppressed, commit/cancel and ledger unchanged PASS (legacy dialog fixture)");
+    }
     puts("Inventory drag actual SDL: exact worn/carried ID and durability, commodity one reservation, occupied refusal, alpha preview, ABA stale rejection, Escape cancel and totals PASS");
     CHECK(inventory_integrity(stock)&&key(SDL_SCANCODE_ESCAPE)&&!inventory_popup_open(c));
     // Lost focus while dragging: SDL may omit the old UP. The next fresh

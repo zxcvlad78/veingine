@@ -52,7 +52,7 @@ bool page(SessionPage &p,Client &c){
     if(from>=n&&from)return false;
     const uint32_t count=n-from<style.rows?n-from:style.rows;
     // Root/panel + heading + tabs(3) + list + navigation(3) + status + footer(3).
-    if(!menu_tree_create(p.tree,c,17+style.rows))return false;
+    if(!menu_tree_create(p.tree,c,17+style.rows,sizeof(p.seed_bytes)))return false;
     ecs::EcsEntity panel{};int32_t order=0;
     if(!menu_tree_panel(p.tree,c,float(style.height),&panel)||
        !label(p,c,panel,order++,float(style.title_height),p.mods?style.mods:style.maps,float(c.config->menu.map_font),color(colors.ui_accent))||
@@ -104,15 +104,11 @@ bool session_page_open(SessionPage &p,Client &c,const SessionCatalog &catalog){
 }
 bool session_page_show(SessionPage &p,Client &c){
     if(!p.selection.catalog||!p.labels||p.tree.world)return false;
-    if(page(p,c)&&menu_tree_layout(p.tree,c)){
-        if(!p.seed_field.generation)return true;
-        if(SDL_StartTextInput(c.window.handle)){p.text_window=c.window.handle;return true;}
-    }
+    if(page(p,c)&&menu_tree_layout(p.tree,c))return true;
     session_page_hide(p);return false;
 }
 void session_page_hide(SessionPage &p){
-    if(p.text_window)SDL_StopTextInput(p.text_window);
-    p.text_window=nullptr;p.seed_field=p.status_node={};menu_tree_destroy(p.tree);
+    p.seed_field=p.status_node={};menu_tree_destroy(p.tree);
 }
 void session_page_close(SessionPage &p){session_page_hide(p);session_selection_close(p.selection);free(p.labels);p={};}
 MenuIntent session_page_intent(SessionPage &p,Client &c,MenuIntent intent){

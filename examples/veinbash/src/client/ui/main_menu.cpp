@@ -77,10 +77,28 @@ MenuIntent keyboard_exit(MenuTree &m,Client &c,const char *focus_capture){
     if(intent.action==MenuAction::quit)puts("Main menu keyboard: real SDL Shift+Tab, Tab, Space and repeat suppression PASS");
     return intent;
 }
+bool preedit_fixture(MenuTree &m,const char *value){
+    const auto focused=ui::ui_tree_focused(m.tree);
+    const auto *field=static_cast<const ui::TextField *>(ecs::ecs_get_const(m.world,focused,m.ids.text_field));
+    char previous[sizeof(ConnectPage::address)]{};
+    if(!field||field->capacity>sizeof(previous)||strlen(field->bytes)>=sizeof(previous))return false;
+    memcpy(previous,field->bytes,strlen(field->bytes)+1);
+    SDL_Event edit{};edit.type=SDL_EVENT_TEXT_EDITING;edit.edit.text=value;edit.edit.start=0;edit.edit.length=1;
+    SDL_Event enter{};enter.type=SDL_EVENT_KEY_DOWN;enter.key.scancode=SDL_SCANCODE_RETURN;
+    if(menu_tree_event(m,edit).action!=MenuAction::none||!ui::ui_tree_preedit_active(m.tree)||
+       strcmp(field->bytes,previous)||menu_tree_event(m,enter).action!=MenuAction::none||
+       !ui::ui_tree_preedit_active(m.tree)||strcmp(field->bytes,previous))return false;
+    ui::UiTextInputArea area{};SDL_Rect native{};int cursor{};
+    if(!ui::ui_tree_text_input_area(m.tree,&area)||!SDL_GetTextInputArea(m.window,&native,&cursor)||native.w<=0||cursor<0||cursor>native.w)return false;
+    SDL_Event escape{};escape.type=SDL_EVENT_KEY_DOWN;escape.key.scancode=SDL_SCANCODE_ESCAPE;
+    if(menu_tree_event(m,escape).action!=MenuAction::none||ui::ui_tree_preedit_active(m.tree)||strcmp(field->bytes,previous))return false;
+    return menu_tree_event(m,edit).action==MenuAction::none&&ui::ui_tree_preedit_active(m.tree);
+}
 MenuIntent field_text(MenuTree &m,MenuAction action,const char *text){
-    if(click(m,action,0).action!=MenuAction::none)return {MenuAction::error};
+    SDL_Event gain{};gain.type=SDL_EVENT_WINDOW_FOCUS_GAINED;
+    if(menu_tree_event(m,gain).action!=MenuAction::none||click(m,action,0).action!=MenuAction::none||!SDL_TextInputActive(m.window))return {MenuAction::error};
     SDL_Event e{};e.type=SDL_EVENT_KEY_DOWN;e.key.scancode=SDL_SCANCODE_A;e.key.mod=SDL_KMOD_CTRL;
-    if(menu_tree_event(m,e).action!=MenuAction::none)return {MenuAction::error};
+    if(menu_tree_event(m,e).action!=MenuAction::none||!preedit_fixture(m,text))return {MenuAction::error};
     e={};e.type=SDL_EVENT_TEXT_INPUT;e.text.text=text;
     return menu_tree_event(m,e);
 }
@@ -323,12 +341,16 @@ MenuResult main_menu(Client &c,RunOptions &o,SessionLaunchPaths &launch){
                             target=generated<session.map_offset?MenuIntent{MenuAction::map_page,-1}:
                                    generated>=session.map_offset+c.config->session_menu.rows?MenuIntent{MenuAction::map_page,1}:MenuIntent{MenuAction::map_select,int32_t(generated)};
                         }else if(seed_smoke_step<4){
-                            if(!session.seed_field.generation||!SDL_TextInputActive(c.window.handle)){result=MenuResult::error;break;}
+                            if(!session.seed_field.generation){result=MenuResult::error;break;}
                             if(seed_smoke_step==0||seed_smoke_step==2){
-                                if(click(active,MenuAction::seed_change,0).action!=MenuAction::none){result=MenuResult::error;break;}
+                                SDL_Event gain{};gain.type=SDL_EVENT_WINDOW_FOCUS_GAINED;
+                                if(menu_tree_event(active,gain).action!=MenuAction::none||click(active,MenuAction::seed_change,0).action!=MenuAction::none||
+                                   !SDL_TextInputActive(c.window.handle)){result=MenuResult::error;break;}
                                 SDL_Event select{};select.type=SDL_EVENT_KEY_DOWN;select.key.scancode=SDL_SCANCODE_A;select.key.mod=SDL_KMOD_CTRL;
                                 if(menu_tree_event(active,select).action!=MenuAction::none){result=MenuResult::error;break;}
                                 SDL_Event text{};text.type=SDL_EVENT_TEXT_INPUT;text.text.text=seed_smoke_step==0?"4294967296":"junk 314159265";
+                                if(!preedit_fixture(active,text.text.text)){result=MenuResult::error;break;}
+                                puts("Map seed: IME preedit/Enter/Escape preserved committed numeric draft PASS");
                                 intent=menu_tree_event(active,text);if(intent.action!=MenuAction::seed_change){result=MenuResult::error;break;}
                                 if(seed_smoke_step==2){
                                     SDL_Event home{};home.type=SDL_EVENT_KEY_DOWN;home.key.scancode=SDL_SCANCODE_HOME;

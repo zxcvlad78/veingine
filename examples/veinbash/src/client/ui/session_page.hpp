@@ -12,7 +12,6 @@ struct SessionPage {
     bool mods{},allow_load{};
     char seed_bytes[16]{}; // uint32 decimal and limited invalid draft
     ecs::EcsEntity seed_field{},status_node{};
-    SDL_Window *text_window{};
     bool seed_valid{true};
     SessionResolveStatus status{SESSION_RESOLVE_OK};
 };

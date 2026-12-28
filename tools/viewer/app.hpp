@@ -14,7 +14,7 @@ struct App {
     ui::UiContext *ctx{};Browser empty_browser{};Preview empty_preview{};View view{};PackageJob package_job{};
     examples::UiEventState input{};
     int w{},h{},pw{},ph{};
-    uint64_t preview_ns{};
+    uint64_t preview_ns{};bool window_focused{};
 };
 bool init(App &,const Options &);
 void cleanup(App &);

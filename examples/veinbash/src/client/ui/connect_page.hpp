@@ -4,7 +4,6 @@ namespace veingine::examples::veinbash::client {
 struct ConnectPage {
     char address[64]{},port[16]{},status[128]{};
     ecs::EcsEntity note{};
-    SDL_Window *window{};
     bool unsupported_content{},failed{},secure_remote{};
     uint16_t validated_port{};
 };

@@ -28,9 +28,26 @@ bool type_field(App &app,ecs::EcsEntity field,const char *key,char *buffer,size_
     SDL_Event all{};all.type=SDL_EVENT_KEY_DOWN;all.key.key=SDLK_A;all.key.mod=SDL_KMOD_CTRL;
     u::UiInput in{};
     if(examples::ui_event(app.input,all,&in)!=examples::UiEventKind::input||!dispatch(app,in))return false;
+    if(*key){
+        // Use the real path/search field and exact committed buffer; editing
+        // text and IME Enter must not filter, open, convert or navigate.
+        char before[package_path_capacity]{};if(capacity>sizeof(before))return false;
+        memcpy(before,buffer,strlen(buffer)+1);
+        const auto count=app.view.browser->count;const auto mode=app.view.mode;
+        SDL_Event edit{};edit.type=SDL_EVENT_TEXT_EDITING;edit.edit.text=key;edit.edit.start=0;edit.edit.length=1;
+        if(examples::ui_event(app.input,edit,&in)!=examples::UiEventKind::input||!dispatch(app,in)||
+           !u::ui_tree_preedit_active(app.view.tree)||strcmp(buffer,before)||!draw(app))return false;
+        SDL_Event enter{};enter.type=SDL_EVENT_KEY_DOWN;enter.key.scancode=SDL_SCANCODE_RETURN;
+        if(examples::ui_event(app.input,enter,&in)!=examples::UiEventKind::input||!dispatch(app,in)||
+           !u::ui_tree_preedit_active(app.view.tree)||strcmp(buffer,before)||app.view.mode!=mode||
+           app.view.browser->count!=count||package_job_active(app.package_job))return false;
+        u::UiTextInputArea area{};SDL_Rect native{};int cursor{};
+        if(!u::ui_tree_text_input_area(app.view.tree,&area)||!SDL_GetTextInputArea(app.window.handle,&native,&cursor)||
+           native.w<=0||cursor<0||cursor>native.w)return false;
+    }
     SDL_Event text{};text.type=SDL_EVENT_TEXT_INPUT;text.text.text=key;
     if(examples::ui_event(app.input,text,&in)!=examples::UiEventKind::input||!dispatch(app,in))return false;
-    return !strcmp(buffer,key)&&view_layout(app.view,viewport(app));
+    return !u::ui_tree_preedit_active(app.view.tree)&&!strcmp(buffer,key)&&view_layout(app.view,viewport(app));
 }
 bool search(App &app,const char *key){return type_field(app,app.view.search,key,app.view.query,sizeof(app.view.query));}
 bool capture(App &app,const char *path,uint64_t *signature,bool require_preview){

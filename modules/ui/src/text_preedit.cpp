@@ -52,6 +52,11 @@ void preedit_route(Preedit &p,UiInput &in,bool text_focused){
         return;
     }
     if(!text_focused||in.left_pressed||in.left_down){
+        if(p.length){
+            // A cancellation gesture must not also commit hidden bytes or
+            // activate the old field through a combined input snapshot.
+            in.text=nullptr;in.text_bytes=0;in.keys_pressed&=UI_SHIFT;
+        }
         preedit_clear(p);
         return;
     }

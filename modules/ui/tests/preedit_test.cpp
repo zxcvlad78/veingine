@@ -125,6 +125,13 @@ void retained(){
     CHECK(ui_tree_text_input_area(tree,&after)&&after.cursor==12&&after.rect.width==before.rect.width);
     auto route=run(key(UI_ENTER|UI_TAB|UI_DELETE));CHECK(route.keyboard_consumed&&route.focused==a&&ui_tree_preedit_active(tree)&&!strcmp(text,"A\xd0\x96" "B"));
     const auto *field=static_cast<const TextField*>(ecs_get_const(w,a,ids.text_field));CHECK(field&&!field->changed&&!field->submitted);
+    UiInput press{};press.mouse={65,10};press.left_pressed=press.left_down=true;
+    press.keys_pressed=UI_ENTER;press.text="bad";press.text_bytes=3;
+    UiInput release{};release.mouse=press.mouse;release.left_released=true;
+    CHECK(run(press).pointer_consumed&&!ui_tree_preedit_active(tree)&&ui_tree_focused(tree)==a&&!strcmp(text,"A\xd0\x96" "B"));
+    press.keys_pressed=0;press.text=nullptr;press.text_bytes=0;
+    CHECK(run(release).pointer_consumed&&ui_tree_focused(tree)==a&&!strcmp(other,"other"));
+    CHECK(run(press).focused==b&&run(release).focused==b);
     CHECK(ui_tree_focus(tree,b)==TREE_OK&&!ui_tree_preedit_active(tree));
     CHECK(ui_tree_focus(tree,a)==TREE_OK);run(editing());run(commit("\xe4\xb8\xad"));
     CHECK(!ui_tree_preedit_active(tree)&&!strcmp(text,"A\xe4\xb8\xad" "B")&&ui_text_history_stats(history).undo==1);

@@ -388,3 +388,9 @@ taken from the same clipped field as rendering. No TextField component
 layout change, separate edit authority or per-node allocation. Existing
 `TextField.changed/submitted` remain false for preview; real commit
 runs normal shared editing. See [composition contract](ui.md#optional-text-composition).
+
+V297: clicking outside a composing retained TextField cancels the shared
+preview and suppresses that entire press/release, including a Confirm button.
+A second ordinary click transfers focus or activates the control. Combined
+key/text on a cancellation gesture is suppressed. Viewer and Veinbash now
+use the retained editor rather than duplicate edit authorities.

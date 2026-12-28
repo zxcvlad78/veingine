@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V296 — opt-in UI preedit and logical IME caret (28.12.2026). Ранее записанные
+Текущий проверенный срез: V297 — shared SDL text composition in Viewer and Veinbash (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -25,12 +25,42 @@
   измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний full verified build V296: Linux Release Werror CPU allowlist
-  274/274, actual SDL/Mesa GL46/46, nested relocated SDK13/13;
-  standalone UI Release28/28, checked UI Debug ASan/UBSan13/13
-  (LSan disabled). Optional Bullet/Jolt/Box2D3 included in Release.
-  Native Windows/macOS, owner GPU, native OS IME, .NET runtime and user
-  binary not revalidated. Game/Viewer preedit opt-in integration remains open.
+- Последний full verified build V297: Linux Release Werror CPU allowlist
+  274/274, actual SDL/Mesa GL52/52, nested relocated SDK13/13;
+  checked UI Debug ASan/UBSan13/13 and client SDL/Mesa ASan/UBSan3/3
+  (LSan disabled).
+  Optional Bullet/Jolt/Box2D3 included in Release. Native Windows/macOS,
+  owner GPU, native OS IME, .NET runtime and user binary not revalidated.
+
+### 28 декабря — V297: shared SDL text composition in Viewer and Veinbash
+
+- Console switched from an immediate borrowed editor plus retained focus
+  to one ECS TextField. The existing ConsoleModel remains the only line,
+  command/history and submit authority; no second buffer or duplicate editor.
+  The existing configured line budget reserves one preedit buffer for the
+  router. Only committed changes reach completion/history/model updates.
+- Viewer path/search, Veinbash menu address/port/seed and inventory quantity
+  opt in with budgets derived from their actual fields. Shared SDL bridge
+  maps editing and commit independently, starts/stops native text input on
+  actual editable/window focus, updates logical candidate rectangle only
+  when it changes, clears native composition or stops/restarts on failure.
+  Escape, Enter, raw completion/history/toggle and combined key/text cannot
+  bypass composing field authority. The first outside-click gesture clears
+  preview and consumes its release; second click acts normally.
+- Actual SDL Viewer conversion/search/package tests, console preview and
+  explicit commit/submit (1280×800), real menu seed/connection and refusal,
+  legacy quantity dialog (960×540) with Enter/first Confirm suppression,
+  actual commit/Escape cancellation and unchanged ledger. Quantity fixture
+  proves input isolation, not a successful physical-grid transfer UI;
+  native inventory tests remain separate. Screenshots visually checked
+  selection/underline; no visual redesign or native OS IME claim.
+- Final Linux Werror incremental41 targets, exact CPU274/274 (47.09s),
+  GL52/52 (187.98s), nested relocated SDK13/13, checked UI ASan/UBSan13/13
+  (1.40s), actual client ASan/UBSan3/3 (console, quantity, seed;
+  LSan disabled). River1411 ticks/9 draws/48556 triangles,
+  0/614400 different RGB pixels against V296 (3 against known alternate,
+  max78). No owner GPU, native OS IME, Windows/macOS or WAN validation.
+  Full shaping/bidi/graphemes and broader UI/UX remain open.
 
 ### 28 декабря — V296: opt-in UI preedit and logical IME caret
 

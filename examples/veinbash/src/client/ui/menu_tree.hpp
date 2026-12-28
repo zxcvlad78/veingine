@@ -7,16 +7,17 @@ struct MenuIntent {MenuAction action{};int32_t index{};};
 struct MenuTree {
     ecs::EcsWorld *world{};
     ui::UiTree *tree{};
+    SDL_Window *window{}; // borrowed from the client
     ui::UiComponents ids{};
     ecs::EcsComponent intent{};
     ecs::EcsEntity root{};
     const ClientPalette *palette{}; // borrowed from the pinned client config
     ui::UiInput input{};
     int width{},height{},pixel_width{},pixel_height{};
-    bool presented{},layout_dirty{},window_focused{},pointer_inside{};
+    bool presented{},layout_dirty{},window_focused{},pointer_inside{},owns_text_input{};
     ui::UiStyle hint_style{};bool has_hints{};
 };
-bool menu_tree_create(MenuTree &,Client &,uint32_t node_capacity);
+bool menu_tree_create(MenuTree &,Client &,uint32_t node_capacity,size_t preedit_bytes=0);
 void menu_tree_destroy(MenuTree &);
 bool menu_tree_node(MenuTree &,ui::Node,ecs::EcsEntity,int32_t,ecs::EcsEntity *);
 bool menu_tree_label(MenuTree &,Client &,ecs::EcsEntity,const char *,float,ui::UiColor);

@@ -27,7 +27,7 @@ bool refresh(ConnectPage &p,MenuTree &m,Client &c,bool show_invalid){
 bool connect_page_show(ConnectPage &p,MenuTree &m,Client &c,bool unsupported,bool secure_remote){
     const auto &style=c.config->menu;p.unsupported_content=unsupported;p.secure_remote=secure_remote;
     if(!*p.address)strcpy(p.address,style.connect_host);
-    if(!menu_tree_create(m,c,16))return false;
+    if(!menu_tree_create(m,c,16,sizeof(p.address)>sizeof(p.port)?sizeof(p.address):sizeof(p.port)))return false;
     ecs::EcsEntity panel{},heading{};ui::Node row{};row.height=ui::px(float(style.title_height));
     if(!menu_tree_panel(m,c,float(style.connect_height),&panel)||!menu_tree_node(m,row,panel,0,&heading)||
        !menu_tree_label(m,c,heading,style.connect_title,float(style.map_font),color(c.config->colors.ui_accent)))return false;
@@ -47,12 +47,11 @@ bool connect_page_show(ConnectPage &p,MenuTree &m,Client &c,bool unsupported,boo
     ecs::EcsEntity buttons{};
     if(!menu_tree_node(m,row,panel,4,&buttons)||!menu_tree_button(m,c,cell,buttons,0,style.cancel_label,float(style.settings_font),{MenuAction::back})||
        !menu_tree_button(m,c,cell,buttons,1,style.connect_button,float(style.settings_font),{MenuAction::connect_submit})||
-       !refresh(p,m,c,false)||!menu_tree_layout(m,c)||!SDL_StartTextInput(c.window.handle))return false;
-    p.window=c.window.handle;return true;
+       !refresh(p,m,c,false)||!menu_tree_layout(m,c))return false;
+    return true;
 }
 void connect_page_hide(ConnectPage &p,MenuTree &m){
-    if(p.window)SDL_StopTextInput(p.window);
-    p.window=nullptr;p.note={};menu_tree_destroy(m);
+    p.note={};menu_tree_destroy(m);
 }
 MenuIntent connect_page_intent(ConnectPage &p,MenuTree &m,Client &c,MenuIntent i){
     if(i.action==MenuAction::address_change||i.action==MenuAction::port_change){p.failed=false;return refresh(p,m,c,true)?MenuIntent{}:MenuIntent{MenuAction::error};}

@@ -61,7 +61,9 @@ bool view_create(View *out,const ui::UiFont *font,Browser *browser,Preview *prev
     v.colors={{.035f,.043f,.057f,1},{.075f,.090f,.115f,1},{.108f,.13f,.164f,1},
         {.16f,.22f,.28f,1},{.13f,.32f,.39f,1},{.88f,.92f,.96f,1},{.55f,.65f,.73f,1},
         {.29f,.80f,.84f,1},{.18f,.23f,.30f,1}};
-    v.world=ecs_create({node_budget,ui_component_count(),32});v.tree=ui_tree_create({node_budget,8,row_height*3});
+    v.world=ecs_create({node_budget,ui_component_count(),32});const size_t preedit=sizeof(v.picker.directory_text)>sizeof(v.packages.source_path)?
+        sizeof(v.picker.directory_text):sizeof(v.packages.source_path);
+    v.tree=ui_tree_create({node_budget,8,row_height*3,preedit>sizeof(v.query)?preedit:sizeof(v.query)});
     if(!v.world||!v.tree||ui_register_components(v.world,&v.ids)!=ECS_OK)return false;
     Node root{};root.width=percent(100);root.height=percent(100);root.flex_direction=FlexDirection::Column;
     root.padding=all(px(12));root.row_gap=px(8);
@@ -153,9 +155,13 @@ bool view_layout(View &v,ui::UiRect viewport){
     if(visibility->visible!=show){if(!set(v,v.image,v.ids.visibility,Visibility{show}))return false;relayout=true;}
     return !relayout||layout_once(v,viewport);
 }
-bool view_input(View &v,const ui::UiInput &in){
+bool view_input(View &v,const ui::UiInput &raw){
+    const bool composing=ui_tree_preedit_active(v.tree);
     UiTreeRoute route{};
-    if(ui_tree_interact(v.tree,in,&route)!=TREE_OK)return false;
+    if(ui_tree_interact(v.tree,raw,&route)!=TREE_OK)return false;
+    if(composing&&raw.left_pressed)return true;
+    auto in=raw;
+    if((composing||raw.preedit.updated)&&!raw.left_pressed)in.keys_pressed&=UI_SHIFT;
     if(v.picker.active)return path_picker::picker_input(v.picker,in,route);
     if(route.layout_required)return true;
     auto mode=v.mode;

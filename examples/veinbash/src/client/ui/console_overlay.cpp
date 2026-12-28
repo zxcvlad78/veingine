@@ -9,8 +9,7 @@
 #include "client/app/runtime.hpp"
 #include "client/render/render.hpp"
 #include "veingine/ui/tree.hpp"
-#include "veingine/ui/widgets.hpp"
-#include "veingine/ui/draw.hpp"
+#include <math.h>
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -24,9 +23,7 @@ struct ConsoleOverlay {
     ecs::EcsWorld *world{};
     ui::UiTree *tree{};
     ui::UiComponents ids{};
-    ui::UiContext *edit{}; // borrowed HUD context
     ui::UiTextHistory *edit_history{}; // local line editing only
-    ui::UiStyle style{},previous_style{};
     ecs::EcsEntity popup{},field{},*rows{};
     SDL_Scancode toggle{};
     ui::UiInput input{};
@@ -70,14 +67,19 @@ bool refresh_layout(ConsoleOverlay &o,int width,int height){
     if(ui::ui_tree_layout(o.tree,o.world,o.ids,{0,0,float(width),float(height)})!=ui::TREE_OK)return false;
     o.width=width;o.height=height;return true;
 }
+ui::TextField *line_field(ConsoleOverlay &o){
+    return static_cast<ui::TextField *>(ecs::ecs_get(o.world,o.field,o.ids.text_field));
+}
 bool reset_edit(ConsoleOverlay &o,bool end){
-    return ui::ui_text_focus(o.edit,ui::ui_id("console.input"),end)==ui::UI_OK;
+    auto *field=line_field(o);
+    if(!field||ui::ui_tree_focus(o.tree,o.field)!=ui::TREE_OK)return false;
+    if(end)field->edit={};
+    return true;
 }
 void finish_close(Client &c,ConsoleOverlay &o){
     SDL_StopTextInput(c.window.handle);
     o.suppress_toggle_text=false;
     o.input={};o.input.mouse={-1,-1};
-    ui::ui_text_focus(o.edit,0);ui::ui_set_style(o.edit,o.previous_style);
     c.dragging=c.minimap_drag=false;c.hud_input.valid=false;
     SDL_GetMouseState(&c.mx,&c.my);
     if(SDL_GetWindowFlags(c.window.handle)&SDL_WINDOW_MOUSE_FOCUS)SDL_HideCursor();else SDL_ShowCursor();
@@ -91,13 +93,12 @@ bool open(Client &c,ConsoleOverlay &o){
     if(ui::ui_tree_popup_open(o.tree,o.popup)!=ui::TREE_OK||
        ui::ui_tree_layout(o.tree,o.world,o.ids,{0,0,float(w),float(h)})!=ui::TREE_OK||
        ui::ui_tree_focus(o.tree,o.field)!=ui::TREE_OK||!reset_edit(o,true))return false;
-    if(ui::ui_get_style(o.edit,&o.previous_style)!=ui::UI_OK||ui::ui_set_style(o.edit,o.style)!=ui::UI_OK||!SDL_StartTextInput(c.window.handle)){close(c,o);return false;}
+    ui::UiTextInputArea area{};
+    if(!SDL_StartTextInput(c.window.handle)||!ui::ui_tree_text_input_area(o.tree,&area)||
+       !ui_apply_text_area(c.window.handle,area)){close(c,o);return false;}
     c.dragging=c.minimap_drag=false;c.hud_input.valid=false;
     c.mx=c.my=-1;SDL_ShowCursor();
     o.input={};o.input.mouse={-1,-1};o.suppress_toggle_text=o.toggle==SDL_SCANCODE_GRAVE;return true;
-}
-const ui::ComputedNode *field_rect(const ConsoleOverlay &o){
-    return static_cast<const ui::ComputedNode *>(ecs::ecs_get_const(o.world,o.field,o.ids.computed));
 }
 bool switch_debug(Client &c,ConsoleOverlay &o){
     if(!close(c,o)||!debug_panel_switch(o.debug,o.tree,{0,0,float(o.width),float(o.height)}))return false;
@@ -111,14 +112,10 @@ bool switch_debug(Client &c,ConsoleOverlay &o){
     }
     return true;
 }
-bool edit(Client &c,ConsoleOverlay &o,const ui::UiInput &in){
-    const auto *r=field_rect(o);
-    if(!r||!r->visible||ui::ui_begin(o.edit,{0,0,float(o.width),float(o.height)},in)!=ui::UI_OK)return false;
-    const auto result=ui::ui_text_input_update(o.edit,ui::ui_id("console.input"),r->rect,c.font.font,
-        console_model_line(o.model),console_model_line_capacity(o.model),o.edit_history);
-    if(ui::ui_end(o.edit)!=ui::UI_OK)return false;
-    if(result.changed)console_model_changed(o.model);
-    if(result.submitted){
+bool apply_line_edit(Client &c,ConsoleOverlay &o){
+    const auto *field=line_field(o);if(!field)return false;
+    if(field->changed)console_model_changed(o.model);
+    if(field->submitted){
         o.scroll=0;
         if(!console_model_submit(o.model))return false;
         ui::ui_text_history_reset(o.edit_history); // never undo a submitted command
@@ -130,11 +127,13 @@ bool edit(Client &c,ConsoleOverlay &o,const ui::UiInput &in){
     }
     return true;
 }
+
 bool route_event(Client &c,ConsoleOverlay &o,const SDL_Event &e,bool *consumed){
     const bool active=console_overlay_open(c);*consumed=active;
     int w{},h{};if(!SDL_GetWindowSize(c.window.handle,&w,&h)||w<=0||h<=0)return true;
     if(!refresh_layout(o,w,h))return false;
-    auto in=o.input;in.left_pressed=in.left_released=false;in.wheel_y=0;in.keys_pressed=0;in.text=nullptr;in.text_bytes=0;
+    const bool composing=ui::ui_tree_preedit_active(o.tree);
+    auto in=o.input;in.left_pressed=in.left_released=false;in.wheel_y=0;in.keys_pressed=0;in.text=nullptr;in.text_bytes=0;in.preedit={};in.cancel_preedit=false;
     if(e.type==SDL_EVENT_MOUSE_MOTION)in.mouse={e.motion.x,e.motion.y};
     else if(e.type==SDL_EVENT_MOUSE_BUTTON_DOWN||e.type==SDL_EVENT_MOUSE_BUTTON_UP){
         in.mouse={e.button.x,e.button.y};
@@ -155,7 +154,9 @@ bool route_event(Client &c,ConsoleOverlay &o,const SDL_Event &e,bool *consumed){
         if(!e.text.text)return true;
         if(o.suppress_toggle_text&&strcmp(e.text.text,"`")==0){o.suppress_toggle_text=false;return true;}
         o.suppress_toggle_text=false;
-        in.text=e.text.text;in.text_bytes=strlen(e.text.text);
+        ui_text_event(in,e);
+    }else if(e.type==SDL_EVENT_TEXT_EDITING){
+        o.suppress_toggle_text=false;ui_text_event(in,e);
     }else if(e.type==SDL_EVENT_WINDOW_FOCUS_LOST){
         if(active)return close(c,o);
         in.left_down=false;in.left_released=true;in.mouse={-1,-1};
@@ -177,19 +178,23 @@ bool route_event(Client &c,ConsoleOverlay &o,const SDL_Event &e,bool *consumed){
         }
         return true;
     }
-    // The modal retains one text field. Tab belongs to completion, not a second focus stack.
-    if(ui::ui_tree_focused(o.tree)!=o.field&&ui::ui_tree_focus(o.tree,o.field)!=ui::TREE_OK)return false;
-    if(!reset_edit(o,false))return false;
-    if(e.type==SDL_EVENT_KEY_DOWN){
+    // The retained TextField is the sole editor of ConsoleModel's buffer.
+    // Completion/history commands are only available outside composition.
+    if(ui::ui_tree_focused(o.tree)!=o.field&&!reset_edit(o,false))return false;
+    if(!composing&&e.type==SDL_EVENT_KEY_DOWN){
         bool changed=false;
         if(e.key.scancode==SDL_SCANCODE_TAB)changed=console_model_complete(o.model);
         else if(e.key.scancode==SDL_SCANCODE_UP||e.key.scancode==SDL_SCANCODE_DOWN)
             changed=console_model_history(o.model,e.key.scancode==SDL_SCANCODE_UP);
-        if(changed){ui::ui_text_history_reset(o.edit_history);return reset_edit(o,true);}
-        if(e.key.scancode==SDL_SCANCODE_TAB||e.key.scancode==SDL_SCANCODE_UP||e.key.scancode==SDL_SCANCODE_DOWN)return true;
+        if(changed){ui::ui_text_history_reset(o.edit_history);if(!reset_edit(o,true))return false;}
     }
-    if(route.keyboard_target!=o.field){in.keys_pressed=0;in.text=nullptr;in.text_bytes=0;}
-    return edit(c,o,in);
+    if(!apply_line_edit(c,o))return false;
+    if(console_overlay_open(c)){
+        ui::UiTextInputArea area{};
+        if(!ui_sync_text_input(c.window.handle,true,composing,ui::ui_tree_preedit_active(o.tree),in,
+            ui::ui_tree_text_input_area(o.tree,&area)?&area:nullptr))return false;
+    }
+    return true;
 }
 }
 bool console_overlay_create(Client &c){
@@ -210,11 +215,9 @@ bool console_overlay_create(Client &c){
         !console_model_register_local(o->model,"save_overwrite","Explicitly replace a local save; slot=name",client_overwrite_named,&c,&save_slot_schema)))return false;
     const uint32_t nodes=s.scrollback_rows+4+(s.debug.enabled?debug_panel_nodes:0);
     o->world=ecs::ecs_create({nodes,ui::ui_component_count(),8});
-    o->tree=ui::ui_tree_create({nodes,1,0});
-    // Same immediate editor/context, same HUD draw stream; style restored on close.
-    o->edit=c.hud;o->style={panel,panel,panel,panel,muted,ink,accent,float(s.field_padding),float(s.field_border),float(s.gap)};
+    o->tree=ui::ui_tree_create({nodes,1,0,console_model_line_capacity(o->model)});
     o->rows=static_cast<ecs::EcsEntity *>(calloc(s.scrollback_rows,sizeof(ecs::EcsEntity)));
-    if(!o->world||!o->tree||!o->edit||!o->rows||ui::ui_register_components(o->world,&o->ids)!=ecs::ECS_OK){status(c,"Console ECS allocation failed");return false;}
+    if(!o->world||!o->tree||!o->rows||ui::ui_register_components(o->world,&o->ids)!=ecs::ECS_OK){status(c,"Console ECS allocation failed");return false;}
     ui::Node root{};root.width=ui::percent(100);root.height=ui::percent(float(s.height_percent));root.position_type=ui::PositionType::Absolute;
     root.left=root.top=ui::px(0);root.flex_direction=ui::FlexDirection::Column;root.row_gap=ui::px(float(s.gap));root.padding=ui::all(ui::px(float(s.padding)));
     root.overflow_x=root.overflow_y=ui::Overflow::Clip;
@@ -227,8 +230,16 @@ bool console_overlay_create(Client &c){
     for(uint32_t i=0;i<s.scrollback_rows;++i)
         if(!node(*o,row,o->popup,int32_t(i+2),&o->rows[i])||!label(*o,c,o->rows[i],"",ink))return false;
     row.height=ui::px(float(s.input_height));
+    row.border=ui::all(ui::px(float(s.field_border)));
+    row.padding=ui::all(ui::px(float(s.field_padding>s.field_border?s.field_padding-s.field_border:0)));
+    const ui::TextFont line_font{&c.font.font,0};
     if(!node(*o,row,o->popup,int32_t(s.scrollback_rows+2),&o->field)||
-       !add(*o,o->field,o->ids.focus,ui::FocusTarget{})||!add(*o,o->field,o->ids.interaction,ui::Interaction{}))return false;
+       !add(*o,o->field,o->ids.text_field,ui::TextField{console_model_line(o->model),console_model_line_capacity(o->model),{},false,false,o->edit_history})||
+       ecs::ecs_set(o->world,o->field,o->ids.text_font,&line_font)!=ecs::ECS_OK||
+       !add(*o,o->field,o->ids.background,ui::BackgroundColor{panel})||
+       !add(*o,o->field,o->ids.border,ui::BorderColor{accent})||
+       !add(*o,o->field,o->ids.text_color,ui::TextColor{ink})||
+       !add(*o,o->field,o->ids.text_field_style,ui::TextFieldStyle{accent,ink,muted,fmaxf(1,float(s.field_border))}))return false;
     if(s.debug.enabled){
         o->debug=debug_panel_create(s.debug,o->world,o->ids,&c.font.font,panel,ink,accent);
         if(!o->debug||!console_model_register_local(o->model,"debug",s.debug.help,request_debug,o))return false;
@@ -258,7 +269,7 @@ void console_overlay_frame_record(Client &c,uint64_t start,uint64_t finish){if(c
 bool console_overlay_event(Client &c,const SDL_Event &e){
     auto *o=c.console;if(!o)return false;
     const bool active=console_overlay_open(c);
-    if(e.type==SDL_EVENT_KEY_DOWN&&e.key.scancode==o->toggle){
+    if(e.type==SDL_EVENT_KEY_DOWN&&e.key.scancode==o->toggle&&!ui::ui_tree_preedit_active(o->tree)){
         if(!e.key.repeat&&!(active?close(c,*o):open(c,*o))){status(c,"Console toggle failed");c.failed=true;}
         return true;
     }
@@ -283,7 +294,6 @@ bool console_overlay_prepare_draw(Client &c,ui::UiInput *out){
     if(!active&&!debug_panel_visible(o.debug))return true;
     if(!refresh_layout(o,c.w,c.h)||!debug_panel_refresh(o.debug,c,SDL_GetTicksNS()))return false;
     if(!active)return true;
-    if(!reset_edit(o,false))return false;
     out->mouse=o.input.mouse;out->left_down=o.input.left_down;
     const uint32_t count=console_model_rows(o.model);
     const uint32_t max_scroll=count>o.shown_rows?count-o.shown_rows:0;
@@ -302,11 +312,7 @@ bool console_overlay_draw(Client &c){
     auto &o=*c.console;
     const bool active=console_overlay_open(c);
     if(!active&&!debug_panel_visible(o.debug))return true;
-    if(ui::ui_tree_draw(o.tree,c.hud)!=ui::TREE_OK)return false;
-    if(!active)return true;
-    const auto *r=field_rect(o);if(!r||!r->visible)return false;
-    ui::ui_text_input(c.hud,ui::ui_id("console.input"),r->rect,c.font.font,console_model_line(o.model),console_model_line_capacity(o.model),o.edit_history);
-    return true;
+    return ui::ui_tree_draw(o.tree,c.hud)==ui::TREE_OK;
 }
 bool console_overlay_save_smoke(Client &c){
     if(!c.console||!c.match||!c.save_directory||!c.authority_fingerprint||console_overlay_open(c)||!draw(&c,nullptr))return false;
@@ -365,6 +371,29 @@ bool console_overlay_smoke(Client &c,const char *capture_path,bool debug_capture
            !key(SDL_SCANCODE_Z,SDL_Keymod(SDL_KMOD_CTRL|SDL_KMOD_SHIFT))||strcmp(console_model_line(o.model),"undo fixture")||
            !key(SDL_SCANCODE_Z,SDL_KMOD_CTRL)||*console_model_line(o.model)||console_model_rows(o.model)!=rows)return false;
         puts("Console: local text undo/redo, no command dispatch PASS");
+    }
+    {
+        const auto rows=console_model_rows(o.model);
+        auto preedit=[&](const char *value){
+            SDL_Event e{};e.type=SDL_EVENT_TEXT_EDITING;e.edit.text=value;e.edit.start=0;e.edit.length=1;
+            return client_input_event(c,e);
+        };
+        if(!text("echo text=")||!preedit("sample")||!ui::ui_tree_preedit_active(o.tree)||
+           strcmp(console_model_line(o.model),"echo text=")||!draw(&c,nullptr))return false;
+        if(capture_path){
+            char path[1024]{};const int n=snprintf(path,sizeof(path),"%s-ime.bmp",capture_path);
+            if(n<=0||size_t(n)>=sizeof(path)||!capture(c,path))return false;
+        }
+        const SDL_Scancode blocked[]{SDL_SCANCODE_RETURN,SDL_SCANCODE_TAB,SDL_SCANCODE_UP,SDL_SCANCODE_DOWN,o.toggle};
+        for(auto code:blocked)if(!key(code)||!console_overlay_open(c)||!ui::ui_tree_preedit_active(o.tree)||
+            console_model_rows(o.model)!=rows||strcmp(console_model_line(o.model),"echo text="))return false;
+        ui::UiTextInputArea area{};SDL_Rect native{};int cursor{};
+        if(!ui::ui_tree_text_input_area(o.tree,&area)||!SDL_GetTextInputArea(c.window.handle,&native,&cursor)||native.w<=0||cursor<0||cursor>native.w)return false;
+        if(!key(SDL_SCANCODE_ESCAPE)||ui::ui_tree_preedit_active(o.tree)||!console_overlay_open(c)||
+           !preedit("sample")||!text("sample")||ui::ui_tree_preedit_active(o.tree)||
+           console_model_rows(o.model)!=rows||strcmp(console_model_line(o.model),"echo text=sample")||
+           !key(SDL_SCANCODE_RETURN)||!output("sample"))return false;
+        puts("Console: retained IME preview/Enter/Tab/history/toggle guarded, explicit commit and submit PASS");
     }
     if(!text("ec")||!key(SDL_SCANCODE_TAB)||strcmp(console_model_line(o.model),"echo ")||
        !text("te")||!key(SDL_SCANCODE_TAB)||strcmp(console_model_line(o.model),"echo text=")||

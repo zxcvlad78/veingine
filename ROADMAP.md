@@ -345,7 +345,12 @@
   immediate/ECS retained focus cancellation, commit/history isolation,
   logical clipped candidate area, native SDL adapter + actual demo preview.
   Root CPU274/274 and GL46/46; game/Viewer consumer opt-in and native
-  OS IME, shaping/bidi/grapheme remain open.
+  OS IME, shaping/bidi/grapheme remain open (consumer opt-in completed V297).
+- [x] UI/SDL: one retained console TextField with shared commit/history,
+  focus-scoped Viewer/menu/quantity composition, native candidate area,
+  first outside-click cancellation and guarded raw shortcuts; actual
+  SDL/OpenGL consumer smoke, CPU274/274, GL52/52, UI ASan/UBSan13/13.
+  No native OS IME or complete physical-transfer/UX claim.
 - [ ] UI: improve retained layout, focus, editing, sliders, popup, drag/drop,
   keyboard/accessibility, shaping, themes and usability; editor features
   explicitly deferred until stable engine APIs.

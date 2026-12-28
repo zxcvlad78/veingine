@@ -99,7 +99,8 @@ the visual field and renders selection, underline and caret; committed
 buffer/history remain unchanged until normal `UiInput.text` commit.
 Keyboard edit/activation keys are consumed while composing and Escape
 first cancels; pointer press, explicit cancel, field/focus loss clear
-preview. No shaping, bidi, grapheme segmentation or candidate-list
+preview. A retained outside press while composing consumes the gesture
+(including release); repeat the click to activate another control. No shaping, bidi, grapheme segmentation or candidate-list
 renderer. Each preview run uses normal scalar font advances/kerning.
 Rebuild native C++ clients after the appended config/input fields.
 
@@ -112,7 +113,11 @@ initialization; actual candidate list remains native. Only opt in after
 all application input routes handle editing/commit, focus changes and
 native cancellation correctly. In particular, raw Escape, Tab, Enter or
 gameplay shortcuts must not bypass the composing editor's authority.
-Viewer and Veinbash integration remains separate from this core/demo slice.
+V297 uses the same bridge in Viewer path/search, Veinbash retained console,
+menu address/port/seed and quantity dialog. Native start/stop follows actual
+editable/window focus; host shortcuts must check preedit state before changing
+focus or executing an action. A preview is not a command, transfer or a valid
+committed numeric value. Native OS IME itself and full shaping are not tested.
 See [SDL_TextEditingEvent](https://wiki.libsdl.org/SDL3/SDL_TextEditingEvent),
 [SDL_SetTextInputArea](https://wiki.libsdl.org/SDL3/SDL_SetTextInputArea)
 and [SDL_ClearComposition](https://wiki.libsdl.org/SDL3/SDL_ClearComposition).

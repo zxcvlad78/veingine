@@ -3018,3 +3018,24 @@ River1411ticks/9 draws/48556 triangles, same previous primary RGB hash
 3 differing pixels vs known alternate (max78), no new image variant.
 Viewer/game consumer opt-in, native OS IME/Windows/macOS and owner GPU
 verification are open.
+
+
+## V297 shared SDL composition consumers (28 December 2026)
+
+Final exact Release Werror incremental41 targets, CPU274/274 (47.09s),
+software SDL/Mesa GL52/52 (187.98s), nested relocated SDK13/13 and standalone
+UI Debug ASan/UBSan13/13 (1.40s) plus actual client SDL/Mesa
+ASan/UBSan3/3 (console, quantity, seed; leak detection disabled). Earlier focused
+consumer test15/15, final mixed cancellation input coverage included.
+Actual 7 Viewer GL cases use SDL editing/commit and validate no operation
+changes during preedit. Console uses retained single field, Enter/Tab/history/
+toggle guarded, later explicit commit and submit verified. Actual menu seed
+preserves committed numeric draft under Enter/Escape, address/port and local
+connect/refusal; quantity dialog legacy fixture verifies no submission on
+Enter or first Confirm, committed text then Escape and ledger unchanged.
+Actual screenshots 1280×800 console and 960×540 quantity visually checked;
+no native OS IME or successful physical transfer UI end-to-end claim.
+River1411 ticks/9 draws/48556 triangles, 0/614400 RGB pixel differences
+against V296, 3 against known alternate (max78), RGB SHA
+564b119ef4e233ffea1458e32a418700033cf8a7fd8832c0b51f240351e00c3b.
+No owner GPU, native Windows/macOS or WAN runtime verification.

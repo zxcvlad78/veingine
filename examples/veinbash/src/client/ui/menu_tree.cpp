@@ -30,20 +30,23 @@ bool menu_tree_art(MenuTree &m,Client &c,ecs::EcsEntity e,HudFrame frame){
     const float n=float(a.tile_size-2*a.padding);
     return add(m,e,m.ids.image,ui::ImageNode{tex->id,hud_tile_uv(a,a.frame[frame]),{n,n},{1,1,1,1}});
 }
-bool menu_tree_create(MenuTree &m,Client &c,uint32_t capacity){
+bool menu_tree_create(MenuTree &m,Client &c,uint32_t capacity,size_t preedit_bytes){
     status(c,"Create retained menu ECS");
     if(m.world||m.tree||!capacity||!c.config)return false;
-    m.palette=&c.config->colors;
+    m.palette=&c.config->colors;m.window=c.window.handle;m.owns_text_input=preedit_bytes!=0;
     const auto flags=SDL_GetWindowFlags(c.window.handle);
     m.window_focused=(flags&SDL_WINDOW_INPUT_FOCUS)!=0;
     m.pointer_inside=(flags&SDL_WINDOW_MOUSE_FOCUS)!=0;
     m.input.mouse={-1,-1};m.input.pointer_available=false;
     m.world=ecs::ecs_create({capacity,ui::ui_component_count()+1,8});
-    m.tree=ui::ui_tree_create({capacity,1,0});
+    m.tree=ui::ui_tree_create({capacity,1,0,preedit_bytes});
     return m.world&&m.tree&&ui::ui_register_components(m.world,&m.ids)==ecs::ECS_OK&&
            ecs::ecs_register(m.world,{sizeof(MenuIntent),alignof(MenuIntent),ecs::ECS_SPARSE},&m.intent)==ecs::ECS_OK;
 }
-void menu_tree_destroy(MenuTree &m){ui::ui_tree_destroy(m.tree);ecs::ecs_destroy(m.world);m={};}
+void menu_tree_destroy(MenuTree &m){
+    if(m.owns_text_input&&SDL_TextInputActive(m.window))SDL_StopTextInput(m.window);
+    ui::ui_tree_destroy(m.tree);ecs::ecs_destroy(m.world);m={};
+}
 static bool menu_tree_frame(MenuTree &m,Client &c,ecs::EcsEntity target){
     const auto *tex=static_cast<const gfx::Texture *>(assets::asset_get(c.assets.server,c.assets.hud_atlas,c.assets.hud_texture_type));
     return tex&&add(m,target,m.ids.frame,hud_frame_style(tex->id,c.config->hud_art,float(c.config->menu.frame_border)));
@@ -94,11 +97,24 @@ bool menu_tree_text_field(MenuTree &m,Client &c,ui::Node n,ecs::EcsEntity parent
         add(m,*out,m.intent,action);
 }
 namespace {
+bool sync_text(MenuTree &m,bool composing,const ui::UiInput &in){
+    if(!m.owns_text_input)return true;
+    const auto focused=ui::ui_tree_focused(m.tree);
+    const bool field=focused.generation&&ecs::ecs_get_const(m.world,focused,m.ids.text_field);
+    const bool active=field&&m.window_focused;
+    ui::UiTextInputArea area{};
+    return ui_sync_text_input(m.window,active,composing,ui::ui_tree_preedit_active(m.tree),in,
+        active&&ui::ui_tree_text_input_area(m.tree,&area)?&area:nullptr);
+}
 // Cancellation is not a release: a synthetic release would update captured
 // sliders from the invalid mouse position and could click a covered button.
 ui::TreeStatus cancel_pointer(MenuTree &m){
-    m.input={};m.input.mouse={-1,-1};m.input.pointer_available=false;m.pointer_inside=false;
-    return ui::ui_tree_interact(m.tree,m.input);
+    const bool composing=ui::ui_tree_preedit_active(m.tree);
+    m.input={};m.input.mouse={-1,-1};m.input.pointer_available=false;m.input.cancel_preedit=true;m.pointer_inside=false;
+    const auto status=ui::ui_tree_interact(m.tree,m.input);
+    m.input.cancel_preedit=false;
+    if(status==ui::TREE_OK&&!sync_text(m,composing,m.input))return ui::TREE_INVALID;
+    return status;
 }
 }
 bool menu_tree_layout(MenuTree &m,Client &c){
@@ -123,7 +139,7 @@ bool menu_tree_layout(MenuTree &m,Client &c){
     m.width=c.w;m.height=c.h;m.pixel_width=c.pw;m.pixel_height=c.ph;m.presented=false;m.layout_dirty=false;
     // Same-size relayout (e.g. a changing numeric label) keeps the tree's
     // generation-checked capture and focus, and must not consume input twice.
-    if(!physical)return true;
+    if(!physical)return sync_text(m,false,{});
     const auto interacted=cancel_pointer(m);
     if(interacted!=ui::TREE_OK)snprintf(c.status,sizeof(c.status),"Menu layout input status %d",int(interacted));
     return interacted==ui::TREE_OK;
@@ -131,7 +147,9 @@ bool menu_tree_layout(MenuTree &m,Client &c){
 namespace {
 MenuIntent pointer(MenuTree &m,const ui::UiInput &in){
     if(!m.presented)return {};
+    const bool composing=ui::ui_tree_preedit_active(m.tree);
     if(ui::ui_tree_interact(m.tree,in)!=ui::TREE_OK)return {MenuAction::error};
+    if(!sync_text(m,composing,in))return {MenuAction::error};
     const auto focused=ui::ui_tree_focused(m.tree);
     ecs::EcsQuery q{};
     if(ecs::ecs_query_begin(m.world,{&m.intent,1},{},&q)!=ecs::ECS_OK)return {MenuAction::error};
@@ -161,15 +179,15 @@ MenuIntent pointer(MenuTree &m,const ui::UiInput &in){
 }
 MenuIntent menu_tree_event(MenuTree &m,const SDL_Event &ev){
     if(ev.type==SDL_EVENT_QUIT||ev.type==SDL_EVENT_WINDOW_CLOSE_REQUESTED)return {MenuAction::quit};
-    if(ev.type==SDL_EVENT_KEY_DOWN&&ev.key.scancode==SDL_SCANCODE_ESCAPE)return {MenuAction::back};
+    if(ev.type==SDL_EVENT_KEY_DOWN&&ev.key.scancode==SDL_SCANCODE_ESCAPE&&!ui::ui_tree_preedit_active(m.tree))return {MenuAction::back};
     if(ev.type==SDL_EVENT_WINDOW_FOCUS_LOST){
         m.window_focused=false;
         if(m.width>0&&cancel_pointer(m)!=ui::TREE_OK)return {MenuAction::error};
         return {};
     }
-    if(ev.type==SDL_EVENT_WINDOW_FOCUS_GAINED){m.window_focused=true;return {};}
+    if(ev.type==SDL_EVENT_WINDOW_FOCUS_GAINED){m.window_focused=true;return sync_text(m,false,{})?MenuIntent{}:MenuIntent{MenuAction::error};}
     if(ev.type==SDL_EVENT_WINDOW_MOUSE_ENTER){m.pointer_inside=true;return {};}
-    auto &in=m.input;in.left_pressed=in.left_released=false;in.keys_pressed=0;in.text=nullptr;in.text_bytes=0;in.clipboard=nullptr;in.wheel_y=0;
+    auto &in=m.input;in.left_pressed=in.left_released=false;in.keys_pressed=0;in.text=nullptr;in.text_bytes=0;in.preedit={};in.cancel_preedit=false;in.clipboard=nullptr;in.wheel_y=0;
     in.time_ns=SDL_GetTicksNS();
     if(ev.type==SDL_EVENT_WINDOW_MOUSE_LEAVE){
         m.pointer_inside=false;in.pointer_available=false;
@@ -187,17 +205,14 @@ MenuIntent menu_tree_event(MenuTree &m,const SDL_Event &ev){
         in.wheel_y=ev.wheel.direction==SDL_MOUSEWHEEL_FLIPPED?-ev.wheel.y:ev.wheel.y;
         if(in.left_down)return {}; // capture already suppresses the hint
     }else if(ev.type==SDL_EVENT_KEY_DOWN){
-        if(!ui_keyboard(in,ev.key,~uint32_t(ui::UI_ESCAPE)))return {};
+        if(!ui_keyboard(in,ev.key))return {};
         // The menu keeps focus through window deactivation for navigation,
         // but a stale event must never reach the OS clipboard.
         if(!m.window_focused)in.clipboard=nullptr;
-    }else if(ev.type==SDL_EVENT_TEXT_INPUT){
-        if(!ev.text.text)return {};
-        in.text=ev.text.text;in.text_bytes=strlen(ev.text.text);
-    }else return MenuIntent{};
+    }else if(!ui_text_event(in,ev))return MenuIntent{};
     in.pointer_available=m.window_focused&&m.pointer_inside;
     const auto chosen=pointer(m,in);
-    in.text=nullptr;in.text_bytes=0;in.clipboard=nullptr;return chosen;
+    in.text=nullptr;in.text_bytes=0;in.preedit={};in.clipboard=nullptr;return chosen;
 }
 bool menu_tree_render(MenuTree &m,Client &c){
     gfx::target_bind(nullptr);glDisable(GL_SCISSOR_TEST);glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);

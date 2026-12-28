@@ -607,17 +607,11 @@ int main(int argc, char **argv) {
             update(demo,(event.keys_pressed&UI_ENTER)?route.keyboard_target:EcsEntity{});
             if(route.layout_required&&!layout_demo(viewport))return false;
             const bool focused=ui_tree_focused(tree)==demo.name_field;
+            UiTextInputArea area{};
+            const bool has_area=focused&&ui_tree_text_input_area(tree,&area);
             if(!smoke){
-                const bool active=focused&&window_focused;
-                if(was_composing&&!ui_tree_preedit_active(tree)&&!event.preedit.updated&&!event.text_bytes&&SDL_TextInputActive(window.handle))
-                    if(!SDL_ClearComposition(window.handle))return false;
-                if(active!=SDL_TextInputActive(window.handle))
-                    if(!(active?SDL_StartTextInput(window.handle):SDL_StopTextInput(window.handle)))return false;
-            }
-            if(focused&&(!smoke||preedit_smoke)){
-                UiTextInputArea area{};
-                if(ui_tree_text_input_area(tree,&area)&&!ex::ui_apply_text_area(window.handle,area))return false;
-            }
+                if(!ex::ui_sync_text_input(window.handle,focused&&window_focused,was_composing,ui_tree_preedit_active(tree),event,has_area?&area:nullptr))return false;
+            }else if(preedit_smoke&&has_area&&!ex::ui_apply_text_area(window.handle,area))return false;
             return true;
         };
         auto deliver = [&](const SDL_Event &ev) {
