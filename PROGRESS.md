@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V309 — измерение SDL callback lock (код V308 без изменений) (28.12.2026). Ранее записанные
+Текущий проверенный срез: V310 — точный matched-rate PCM mixer (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -25,11 +25,50 @@
   измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний full verified build V308: Linux Release Werror CPU allowlist
-  286/286 (60.30s), actual SDL/Mesa GL56/56 (249.52s), relocated SDK14/14;
-  focused audio ASan/UBSan4/4 (0.87s), including SDL dummy playback.
+- Последний full verified build V310: Linux Release Werror CPU allowlist
+  287/287 (60.50s), actual SDL/Mesa GL56/56 (264.46s), relocated SDK14/14;
+  focused audio ASan/UBSan5/5 (0.77s), including SDL dummy playback.
   LSan disabled; no new native TSan, native Windows/macOS, owner GPU,
   .NET runtime or user binary revalidation.
+
+### 28 декабря — V310: точный native PCM clock
+
+- For the exact matching clip and mixer sample rate, the cursor starts
+  at zero, step is one and integer position is invariant. Select once
+  per voice, use exact integer wrap/retirement and direct finite normal
+  PCM (admitted samples bounded to [-1,1]); preserve original arithmetic for zero/subnormal samples and gain
+  ramp/accumulation/downmix/clip order. Inaudible matching-rate voices
+  without ramps advance in O(1), exact modulo/one-shot retirement.
+  Fractional clocks and pending gain ramps retain original recurrence.
+  No additional voice storage, ABI changes or approximations.
+- Independent actual mixer differential V309→V310: 400 cases, mono/stereo,
+  one-shot/loop, 1–1024-frame clips, 1/44100/48000/96000/INT_MAX rates,
+  ramps 0/17, signed zero/subnormal/finite extremes, mute/resume and
+  65,537-frame blocks, bit-exact PCM, lifecycle and mix/bus statistics
+  (digest ce693b74248562bb). Native focused5/5.
+- Native offline mixing, CPU2,4, three alternating paired processes per
+  workload, 50 x 256-frame measured blocks after 10 warmups and actual
+  resumed block; exact PCM hashes in all cases. Median p50/p95 in us:
+  1k short 2167.97/3115.76→572.93/2460.72; 1k long
+  1360.62/2484.20→512.02/807.38; 10k short dense
+  23571.55/56877.01→6420.25/11402.16; 10k long dense
+  13984.45/19735.08→5488.99/9876.34; 10k long mixed
+  8747.07/12209.60→2641.69/3562.44; 10k long silent
+  3407.66/5664.23→124.69/1027.60; 100k long silent
+  34491.94/53309.86→1611.03/2823.93. Fractional controls:
+  44.1k mixed 7558.37/17275.19→8014.12/12743.61 (+6.03% median);
+  96k short dense 30720.14/39213.65→30565.92/38786.69.
+  No generic fractional throughput claim.
+- Actual SDL dummy callback in overload, 10k active long clip:
+  submitted callbacks per run median 14→24, frames 14336→24576,
+  control lock wait p95 46.06→18.90 ms, missed control deadlines31→7.
+  10k short clip callbacks9→21, wait92.80→26.40ms, misses45→14.
+  Moving 10k/2500 long clip wait14.49→5.32ms but deadline misses2→4.
+  1k long callbacks37→42. Still not real-time at 10k active voices,
+  not a physical audio device latency measurement, not game FPS.
+- Full Werror CPU287/287 (60.50s), SDL/Mesa GL56/56 (264.46s),
+  relocated SDK14/14, Audio ASan/UBSan5/5 (0.77s); LSan disabled and
+  no new TSan/hardware device/owner GPU/native OS tests. River: 1411 ticks/9 draws/48556 triangles/payload904200B scratch1027776B; (960, 640) RGB SHA 564b119ef4e233ffea1458e32a418700033cf8a7fd8832c0b51f240351e00c3b; V308 3 / 614400 max 78.
 
 ### 28 декабря — V309: фактическое время блокировки SDL (evidence only)
 

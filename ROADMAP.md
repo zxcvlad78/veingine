@@ -294,6 +294,9 @@
   100–100k sources and actual100–10k voices, moving listener and short/long
   loop native workloads. Median hold p50 lower across measured scenes;
   real callback overload remains, no hardware latency claim.
+- [x] Audio: exact matched-rate sample clock and direct PCM mixing, O(1)
+  inaudible no-ramp advance, no extra voice storage, native differential
+  400 cases and paired 1k/10k/100k PCM and SDL dummy callback measurements.
 - [ ] Audio: real hardware/device queue latency, further efficient source
   selection and optional audio features only with actual reference tests.
 - [x] 2D extraction: exact finite planar projection, no unused Z work; measured

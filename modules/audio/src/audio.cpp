@@ -10,6 +10,7 @@
 
 #include <SDL3/SDL.h>
 #include <limits.h>
+#include <float.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -445,14 +446,39 @@ bool audio_is_playing(AudioMixer *m, AudioVoiceId id) {
     return playing;
 }
 
-// Preserve the exact resampling clock, looping, gain ramp and completion
-// semantics even outside the listener's range or with a muted gain stage.
-// Only the PCM read/interpolation/accumulation is conditional per voice.
-template<bool Audible>
+// The matched-rate cursor starts at zero and advances by exactly one.
+// Addition/wrapping of uint32 coordinates is exact in binary64; a muted
+// voice with no ramp can advance the integer clock without a sample loop.
+static void advance_silent_unit(AudioMixer *m,uint32_t slot,const AudioClip &c,size_t frames){
+    auto &v=m->voices[slot];
+    const auto cursor=uint32_t(v.position);
+    if(v.loop){
+        // Reduce first: even a maximal size_t frame count cannot overflow.
+        const uint64_t next=uint64_t(cursor)+frames%c.frames;
+        v.position=double(next>=c.frames?next-c.frames:next);
+    }else{
+        const auto until_end=c.frames-cursor;
+        if(frames>=until_end){v.position=c.frames;finish_voice(m,slot);}
+        else v.position=double(cursor+frames);
+    }
+}
+// Finite PCM at a zero fractional offset is its original sample. Preserve
+// the generic arithmetic for signed zero and subnormal samples (including
+// native FP flush-to-zero behavior).
+static float unit_sample(float x,const float *next,uint32_t channel){
+    return fabsf(x)<FLT_MIN?x+(next[channel]-x)*0.f:x;
+}
+// Preserve exact fractional clock, looping, gain ramp and completion for
+// all rates. Unit and audible choices are made once per actual voice.
+template<bool Audible,bool UnitStep>
 static void mix_voice(AudioMixer *m,uint32_t slot,const AudioClip *c,float gain,float *stereo,size_t frames){
     auto *v=m->voices+slot;
-    double position = v->position;
     uint32_t remaining=v->ramp_remaining;
+    if constexpr(!Audible&&UnitStep){
+        if(!remaining){advance_silent_unit(m,slot,*c,frames);return;}
+    }
+    double position = v->position;
+    uint32_t cursor=UnitStep?uint32_t(position):0;
     float left_gain=v->current_left,right_gain=v->current_right;
     const float left_step=remaining?(v->left-left_gain)/remaining:0;
     const float right_step=remaining?(v->right-right_gain)/remaining:0;
@@ -460,29 +486,41 @@ static void mix_voice(AudioMixer *m,uint32_t slot,const AudioClip *c,float gain,
     const bool point_stereo = v->spatial && c->channels == 2;
     for (size_t j = 0; j < frames; ++j) {
         if constexpr (Audible) {
-            const uint32_t a = static_cast<uint32_t>(position);
+            const uint32_t a=UnitStep?cursor:static_cast<uint32_t>(position);
             const uint32_t b = a + 1 < c->frames ? a + 1 : (v->loop ? 0 : a);
-            const float fraction = static_cast<float>(position - a);
             const float *x = c->samples + static_cast<size_t>(a) * c->channels;
             const float *y = c->samples + static_cast<size_t>(b) * c->channels;
-            float left = x[0] + (y[0] - x[0]) * fraction;
-            float right = x[right_channel] + (y[right_channel] - x[right_channel]) * fraction;
+            float left{},right{};
+            if constexpr(UnitStep){
+                left=unit_sample(x[0],y,0);right=unit_sample(x[right_channel],y,right_channel);
+            }else{
+                const float fraction=static_cast<float>(position-a);
+                left=x[0]+(y[0]-x[0])*fraction;
+                right=x[right_channel]+(y[right_channel]-x[right_channel])*fraction;
+            }
             if (point_stereo)
                 left = right = (left + right) * 0.5f;
             stereo[2*j]+=left*(left_gain*gain);stereo[2*j+1]+=right*(right_gain*gain);
         }
         if(remaining&&!--remaining){left_gain=v->left;right_gain=v->right;}
         else if(remaining){left_gain+=left_step;right_gain+=right_step;}
-        position += v->step;
-        if (position >= c->frames) {
-            if (!v->loop) {
-                finish_voice(m,slot);
-                break;
+        if constexpr(UnitStep){
+            if(++cursor==c->frames){
+                if(!v->loop){finish_voice(m,slot);break;}
+                cursor=0;
             }
-            position = fmod(position, c->frames);
+        }else{
+            position += v->step;
+            if (position >= c->frames) {
+                if (!v->loop) {
+                    finish_voice(m,slot);
+                    break;
+                }
+                position = fmod(position, c->frames);
+            }
         }
     }
-    v->position = position;
+    v->position = UnitStep?double(cursor):position;
     v->ramp_remaining=remaining;v->current_left=left_gain;v->current_right=right_gain;
 }
 
@@ -516,8 +554,14 @@ static void mix(AudioMixer *m, float *stereo, size_t frames) {
         const auto &bus=m->buses[v->bus];
         const float gain=bus.gain*bus.scale*m->master_gain;
         const bool silent=gain==0||(!v->ramp_remaining&&v->current_left==0&&v->current_right==0);
-        if(silent)mix_voice<false>(m,i,c,gain,stereo,frames);
-        else mix_voice<true>(m,i,c,gain,stereo,frames);
+        const bool unit=c->rate==m->config.sample_rate;
+        if(silent){
+            if(unit)mix_voice<false,true>(m,i,c,gain,stereo,frames);
+            else mix_voice<false,false>(m,i,c,gain,stereo,frames);
+        }else{
+            if(unit)mix_voice<true,true>(m,i,c,gain,stereo,frames);
+            else mix_voice<true,false>(m,i,c,gain,stereo,frames);
+        }
     });
     m->mix_stats.mixed_frames+=frames;
     for (size_t i = 0; i < frames * 2; ++i) {
