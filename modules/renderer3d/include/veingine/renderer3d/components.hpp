@@ -30,11 +30,6 @@ struct DirectionalLight {
     float color[3], ambient[3];
     EnvironmentLight environment{};
 };
-// Position is taken from the required scene GlobalTransform. Range and
-// source radius remain world units independent of the transform's scale.
-struct PointLight {
-    float intensity[3]{},range{},source_radius{};
-};
 inline constexpr uint32_t runtime_component_count=5;
 struct RenderComponents {
     scene::SceneComponents scene;

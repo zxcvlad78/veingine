@@ -2693,3 +2693,67 @@ payload unchanged. Fixed renderer scratch1,027,736→1,027,760 B (+24 B);
 V284 vs V285 native RGB960×640 frame 3/614,400 pixels differ,
 max channel difference78. Point-light content is not authored in this
 game scene yet. Owner supervised hardware tests remain open.
+
+## V286 — authored point-light schema and portable scene
+
+The reflection descriptor is optional and native sparse, five f32 fields,
+20 canonical bytes. The engine's exact source validator is shared by the
+schema and native renderer/packing. One declared position lives in the
+Transform schema. Actual native ECSDB data test:
+```sh
+ctest --test-dir build -N -R '^veingine_point_light_(authoring|authored_gl)_test$'
+ctest --test-dir build --output-on-failure -R '^veingine_point_light_(authoring|authored_gl)_test$'
+```
+
+Actual LuaJIT2.1.1737090214; native component IDs8 and9 in independent worlds,
+same portable signature and 84-byte entity snapshot including Transform,
+byte-exact cross-world re-encode. Required identity Transform/global/parent
+closure. Invalid Lua fields, types, nonfinite/negative values, invalid
+range/radius and missing required numeric data reject and reset draft.
+Native wrong descriptor binding rejected; decoded truncated payload at
+every offset and intentionally malformed canonical light range rejected
+without partial publication. Direct invalid native draft update preserves
+valid bytes. Staged invalid field edit rejects encode (written=0) and spawn
+(output entity unchanged), then repaired publication succeeds. Omission
+of optional source creates no fallback component.
+
+### Actual authored OpenGL scene
+
+Native example: Lua table from unbound catalog, canonical ECSDB bytes
+to bound runtime, native typed mesh and PBR resources from actual AssetServer,
+scene hierarchy + orthographic camera, exactly two-source explicit budget.
+Actual SDL/Mesa native RGB framebuffer128×128, sampled left/right pixels:
+
+| Scene | Left | Right | RGB frame SHA256 |
+|---|---:|---:|---|
+| Warm and cold | 123/34/6 | 8/63/123 | a0f8cf65d2d5472801a3e00d543342d6b800754ce1680bd586fa038e0c72f7fe |
+| Warm hidden | 3/3/3 | 8/63/123 | 95aadb8c40501e83241e6d5b0f275695d174b76b463d148fc15111d812cda253 |
+| Cold moved to left | 8/63/123 | 3/3/3 | 97e51bf5fabf0c8ebeedd29980eafe02dd3fc0f8a9d248ecb7de95c43e6581f2 |
+
+Actual brighter authored RGBA16F sample2.701172/.683105/.077759 before
+postprocessing. Three native PPM framebuffer captures inspected. This
+demonstrates portable light authoring and actual rendering, not game art,
+automatic light content, scene editor or physical GPU performance.
+
+### Native validation/extraction unchanged storage
+
+Three serialized AB/BA process pairs, 61 render-pass samples per process,
+100,000 actual sparse sources with exactly one visible, no mesh draws.
+Median process p50/p95 ms: V2852.899689/4.384630 vs V2862.701368/3.265365.
+Exact ECS16,404,740B / render scratch1,184B (four packed lights128B);
+same accepted and culled counts. Shared source validator does not create
+new authority or retained per-source memory; moderate timing variation,
+not a blanket speed or FPS claim.
+
+### Final regressions
+
+Root Release Werror incremental152 steps + final2 (integration fixture
+only), CPU268/268 (45.57s), actual SDL/Mesa GL41/41 (140.95s), inner
+relocated SDK12/12, procedural_style/module_boundaries pass. Independent
+renderer3d Debug ASan/UBSan CPU11/11 (14.38s), actual GL10/10 (2.82s);
+independent examples/renderer3d actual LuaJIT/GL sanitizer2/2 (0.23s).
+LSan disabled: no leak-free claim. Actual Veinbash river scene1411 ticks,
+9 meshes/draws, 48,556 triangles, scratch1,027,760B, resident payload904,144B;
+final native RGB960×640 frame exactly equals V285 (0/614,400 differing
+pixels), no authored point content changes. Owner GPU and native
+Windows/macOS validation remain separate.

@@ -14,16 +14,23 @@ using graphics::detail::render_fail;
 using graphics::detail::gl_begin;
 using graphics::detail::gl_ok;
 
-static bool point_record_valid(const float *values){
-    for(uint32_t i=0;i<point_light_floats;++i)if(!isfinite(values[i]))return false;
-    if(values[3]<=0||values[7]<FLT_MIN||values[7]>values[3])return false;
+static bool point_source_valid(float range,const float intensity[3],float source_radius){
+    if(!isfinite(range)||!isfinite(source_radius)||range<=0||source_radius<FLT_MIN||source_radius>range)return false;
     // Keep reciprocal and peak intensity representable. Zero intensity is valid.
-    const double inv=1.0/double(values[7]);
+    const double inv=1.0/double(source_radius);
     if(inv>FLT_MAX)return false;
-    for(unsigned i=4;i<7;++i){
-        if(values[i]<0||double(values[i])*inv>FLT_MAX||double(values[i])*inv*inv>FLT_MAX)return false;
+    for(unsigned i=0;i<3;++i){
+        const float value=intensity[i];
+        if(!isfinite(value)||value<0||double(value)*inv>FLT_MAX||double(value)*inv*inv>FLT_MAX)return false;
     }
     return true;
+}
+bool point_light_valid(const PointLight &light){
+    return point_source_valid(light.range,light.intensity,light.source_radius);
+}
+static bool point_record_valid(const float *values){
+    for(unsigned i=0;i<3;++i)if(!isfinite(values[i]))return false;
+    return point_source_valid(values[3],values+4,values[7]);
 }
 bool point_light_pack(float out[point_light_floats],const PointLightParams &light){
     const float values[]{light.position[0],light.position[1],light.position[2],light.range,

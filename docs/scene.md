@@ -66,6 +66,7 @@ See [AssetServer](assets.md) for native mesh/texture loading and tested hot relo
 - [Frustum culling diagnostics](#frustum-culling-diagnostics)
 - [Perspective and orthographic cameras](#perspective-and-orthographic-cameras)
 - [Optional bounded PBR point sources (V285)](#optional-bounded-pbr-point-sources-v285)
+- [Portable authored point lights (V286)](#portable-authored-point-lights-v286)
 - [Shared mesh LOD hysteresis](#shared-mesh-lod-hysteresis)
 - [3D particle ordering](#3d-particle-ordering)
 - [Optional cascaded directional shadow atlas](#optional-cascaded-directional-shadow-atlas)
@@ -970,7 +971,74 @@ their ordinary semantics. Legacy non-PBR materials do not receive point
 contributions. Actual OpenGL verifies directional shadow independence,
 source-over transparency, skinning, orthographic scene extraction and
 HDR values. No additional light sorting, clustered/tiled lists, per-light
-shadow atlas, portable ECSDB light schema or automatic Veinbash torch content
-is implied. Spatial light selection and authored schema remain follow-up.
+shadow atlas or automatic Veinbash torch content is implied. The V286
+portable ECSDB light schema is documented below; spatial light selection
+remains follow-up.
 See [V285 validation](validation.md#v285--bounded-ecs-pbr-point-sources) for
 measured extraction with a bounded visible list and real-frame checks.
+
+## Portable authored point lights (V286)
+
+The optional native point source is reflected by
+`renderer3d::point_light_schema()` in `renderer3d/point_light_schema.hpp`.
+It is a single immutable schema with key `point_light` and five f32
+properties in canonical order: `intensity.r`, `intensity.g`,
+`intensity.b`, `range`, `source_radius`. All values use the same
+linear-radiance/world-unit semantics as the native component. A portable
+source payload is 20 bytes (not a raw C++ object or native entity ID).
+The common native validator rejects nonfinite inputs, negative intensity,
+nonpositive range, non-normal/invalid source radius or unrepresentable
+incident peak. Exactly zero intensity is permitted; omitted range/radius
+is not a valid source. There is deliberately **no valid implicit default**.
+An omitted `point_light` component adds nothing to the entity.
+
+Position and hierarchy still belong to the independently authored
+`scene::transform_schema()` and actual ECS scene. For example, an
+authored Lua composition can be:
+
+```lua
+return {
+    transform = { ["position.x"] = -0.65, ["position.z"] = 0.55 },
+    point_light = {
+        ["intensity.r"] = 0.7,
+        ["intensity.g"] = 0.18,
+        ["intensity.b"] = 0.02,
+        range = 1.1,
+        source_radius = 0.2
+    }
+}
+```
+
+This is example-authored data, not a built-in torch definition. Omit
+Transform and normal identity Transform requirements are applied when
+publishing into a bound renderer world. On an unbound catalog, register
+the two immutable descriptors using `ecsdb::database_catalog`. A project
+that already registered the native scene and renderer uses
+`ecsdb::database_create` with bindings to the actual scene.local and
+RenderComponents.point_light IDs; never register a second light pool.
+The canonical ECSDB signature is independent of those native IDs.
+Use draft_read_lua, draft_encode, draft_decode and draft_spawn; native
+trusted code may use draft_set_native. Invalid complete invariants reject
+encoding/decoding/publishing without a partially created entity. Draft
+field editing can temporarily stage an invalid composition for repair,
+but that draft cannot be published or serialized. The schema itself does
+not authorize network mutation; the authoritative server still controls
+which entity/component changes are legal.
+
+One independent actual native example uses the unbound LuaJIT authoring
+catalog, portable bytes and the bound ECS consumer to load distinct
+warm and cold lights, with an explicit two-source budget. Typed
+AssetServer material/mesh resources and actual SDL/OpenGL rendering
+show the warm source disappearing under visibility and the cold source
+moving with Transform; a brighter authored source yields unclamped
+RGBA16F radiance above one. Run the existing renderer3d example fixture:
+
+```sh
+ctest --test-dir build -N -R '^veingine_point_light_(authoring|authored_gl)_test$'
+ctest --test-dir build --output-on-failure -R '^veingine_point_light_(authoring|authored_gl)_test$'
+./build/examples/renderer3d/veingine_point_light_authoring_test --gl --capture-prefix /tmp/point-fixture
+```
+
+The optional capture emits three actual PPM framebuffers. This is a
+controlled rendering/serialization fixture, not Veinbash art or an
+authoring UI. See [measurements](validation.md#v286--authored-point-light-schema-and-portable-scene).

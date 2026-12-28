@@ -2,6 +2,13 @@
 #include <stdint.h>
 
 namespace veingine::renderer3d {
+// Position is taken from the required scene GlobalTransform. Range and
+// source radius remain world units independent of the transform's scale.
+struct PointLight {
+    float intensity[3]{},range{},source_radius{};
+};
+// Pure native domain invariant, shared by authored schema and GPU records.
+bool point_light_valid(const PointLight &);
 // Position, range and source radius are world units. Intensity is linear RGB
 // radiant intensity in the engine's radiometric scale: incident light at
 // distance d is intensity / max(d, source_radius)^2, with a smooth range fade.

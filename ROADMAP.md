@@ -265,6 +265,10 @@
   scene Transform. Actual GL mixed directional/point, shadow independence,
   HDR, alpha/skin/orthographic, preview isolation and capacity rejection;
   one uniform upload, measured 100k sparse source extraction.
+- [x] 3D: portable authored PointLight through one owning schema and shared
+  native invariant; actual LuaJIT/ECSDB canonical cross-world data,
+  required Transform/optional light, invalid publication guard and
+  typed AssetServer native rendering including HDR and scene visibility.
 - [ ] 3D: further LOD/particles and advanced material/lighting features.
 - [ ] 2D/3D: advance batching, materials, lighting/shadows, culling, animated
   assets, transparent rendering, particles, LOD/streaming, profiling actual

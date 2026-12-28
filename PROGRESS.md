@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V285 — bounded ECS PBR point lights (28.12.2026). Ранее записанные
+Текущий проверенный срез: V286 — portable authored PointLight (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -25,12 +25,61 @@
   измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний full verified build V285: Linux Release Werror CPU267/267,
-  actual SDL/Mesa GL40/40 и inner relocated SDK12/12. Standalone
-  renderer3d Debug ASan/UBSan CPU11/11 и actual GL10/10; LSan disabled.
-  Official Bullet/Jolt/Box2D3 optional backends included in root configuration;
-  .NET native runtime cross-platform, owner GPU и stable binary не проверялись
-  заново здесь. Не утверждаем готовность всей игры или публичного WAN.
+- Последний full verified build V286: Linux Release Werror CPU268/268,
+  actual SDL/Mesa GL41/41 и inner relocated SDK12/12. Standalone
+  renderer3d Debug ASan/UBSan CPU11/11 и actual GL10/10; независимый
+  renderer3d example Lua/GL2/2; LSan disabled. Official Bullet/Jolt/Box2D3
+  optional backends included. Owner GPU, native Windows/macOS, .NET
+  runtime и стабильный бинарник не проверялись заново здесь.
+
+### 28 декабря — V286: portable authored PointLight
+
+- Native renderer3d optional sparse `point_light_schema()`, owning stable
+  schema of five f32 properties (`intensity.r/g/b`, `range`, `source_radius`),
+  no raw native handles, position only in shared scene Transform. Component
+  PointLight moved to point_light.hpp (layout unchanged, 20B on x86-64),
+  shared pure source invariant point_light_valid / point_source_valid used
+  for schema, pack and actual native renderer (no second validation authority).
+  Nonfinite/negative/invalid radius/range/peak reject. No valid implicit zero
+  default; zero intensity is explicitly allowed with valid radius/range.
+  Native registration retains required scene Transform; bind descriptor
+  to exact world-local ID rather than register duplicate storage.
+- Actual LuaJIT2.1.1737090214: same 20B component, complete canonical
+  entity84B, native IDs8/9 in two independent worlds, byte-exact
+  encode/decode/spawn/re-encode; Transform identity/global/parent closure.
+  Missing/invalid radius, range, negative, NaN, wrong type, unknown position,
+  subnormal values reject Lua; wrong native binding rejected, every
+  truncated wire length rejected. Mutated canonical binary range/radius
+  invariant rejects decoder; invalid direct native write preserves bytes;
+  staged field edit invalid rejects encode/spawn and output handle preserved,
+  repair succeeds without ghost rows. Omitted component doesn't create a light.
+- Actual 128×128 SDL/OpenGL example: unbound Lua authored catalog → canonical
+  ECSDB bytes → actual bound draft/spawn, typed AssetServer mesh/PBR, explicit
+  two-source budget, actual orthographic cameras/global transform. Warm/cold
+  frame left123/34/6 right8/63/123, hide warm left3/3/3 right unchanged,
+  move cold left8/63/123 right3/3/3. Actual brighter authored HDR
+  RGBA16F left2.701172/.683105/.077759, not clamped; optional native PPM
+  captures checked. This is a controlled fixture, not production
+  graphics/automatic Veinbash lighting or network authorization.
+- Same actual source extraction benchmark at 100k sparse points one
+  visible/no meshes, three serialized interleaved pairs61 frames each:
+  V285 p50/p95 2.899689/4.384630→2.701368/3.265365ms. ECS16,404,740B
+  and renderer scratch1,184B exact; native validation shared, no new
+  retained allocation. Modest difference, no universal speedup or
+  100k simultaneously shaded lights/FPS claim.
+- Final root Werror incremental152 + final2 steps (only integration
+  fixture expanded), CPU268/268 (45.57s), real SDL/Mesa GL41/41
+  (140.95s), nested relocated SDK12/12, procedural_style/module_boundaries
+  pass. Standalone renderer3d Debug ASan/UBSan CPU11/11 (14.38s)
+  and real GL10/10 (2.82s); independent examples/renderer3d Debug
+  ASan/UBSan actual Lua/GL2/2 (0.23s); LSan disabled. Native Veinbash
+  river1411ticks/9 draws/48556 triangles, scratch1027760B/payload904144B,
+  final 960×640 image0/614400 differing RGB pixels vs V285. No owner GPU
+  or native Windows/macOS claim; no stable binary changes.
+- [API contract](docs/scene.md#portable-authored-point-lights-v286) and
+  [validation](docs/validation.md#v286--authored-point-light-schema-and-portable-scene).
+  Next: optional tiled local light lists for bounded per-fragment work,
+  real GL texture-buffer capability preflight. Editor deferred.
 
 ### 28 декабря — V285: bounded ECS PBR point lights
 
