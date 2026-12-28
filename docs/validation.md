@@ -3342,3 +3342,36 @@ final incremental verified, CPU281/281 73.89s, GL56/56 292.02s,
 relocated SDK14/14, focused Release4/4 23.44s, Debug ASan/UBSan
 4/4 37.11s including actual console/debug/save menu. LSan disabled,
 no new TSan/native OS IME/owner hardware or user binary publication.
+
+
+## V306 — opt-in shared Jolt native jobs (2026-12-28)
+
+Pinned Jolt5.7.0, ABI16, actual JobPool exclusive admission, 1 native
+barrier, owned bounded ready refs, one existing helper task per participant.
+100 rounds of actual production adapter native graph at 1 and 2 helpers:
+6400 parents/children/batch per mode, helper-created independent children,
+native barrier/fanout and references drained. ECS test verifies invalid
+old ABI/capability/capacity, busy/reopened pool, no changes to pending load
+or transform on rejection; staged native failure and real Update pair/
+contact capacity failure fault without ECS publication, release pool.
+CCD, fixed joint/impulse, sensor begin/end, native volume/ray and reuse
+pass; serial and actual placed supported-body regressions preserved.
+Two real shared demos (floor/sensor) and all previous tests.
+
+Final one-barrier candidate, Release CPU2,4, 3 interleaved pairs per
+10k/100k sphere-floor180 ticks, warmup20, median of process percentiles:
+10k p50/p95 1.213/15.762→1.433/8.602ms; 100k 18.180/208.508→
+16.467/143.079ms. Actual settled positions verified by existing ECS demo;
+100k core22,800,900B in both modes; median RSS174280→176412KiB.
+Fully active CCD burst12 ticks, warmup5, 2 AB/BA pairs:
+10k p50/p95 35.144/114.645→24.157/26.079ms (serial p95 noisy);
+100k p50/p95 439.624/535.622→310.293/355.862ms; actual backend
+p50 307.081→182.921ms, 1,200,000 validated real stops per run,
+zero crossings, peak RSS149018→151078KiB. No per-body extra core memory,
+not a blanket speedup (small settling p50 +18.2%); no 60Hz/FPS claim.
+
+Final Linux Release Werror incremental81 tasks, CPU284/284 (63.18s),
+actual SDL/Mesa OpenGL56/56 (300.62s), relocated SDK14/14, standalone Debug
+instrumented native Jolt ASan/UBSan10/10 (15.83s), actual separately instrumented SDK TSan 1/1 (0.55s) +5/5 repeated runs (3.91s). LSan disabled;
+no leak-free/owner GPU/native Windows/macOS/WAN/.NET runtime or binary
+publication claim. River regression: 1411 ticks/9 draws/48556 triangles/payload904200B scratch1027776B; (960, 640) RGB SHA 564b119ef4e233ffea1458e32a418700033cf8a7fd8832c0b51f240351e00c3b; V305 0 / 614400 max 0.

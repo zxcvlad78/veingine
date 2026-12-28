@@ -3,7 +3,9 @@
 #include "veingine/physics/components.hpp"
 #include "veingine/physics/limits.hpp"
 #include "veingine/physics/sensor.hpp"
+#include "veingine/physics/result.hpp"
 namespace veingine::assets {struct AssetServer;struct MeshData;}
+namespace veingine::jobs {struct JobPool;}
 
 namespace veingine::physics {
 
@@ -56,6 +58,9 @@ struct PhysicsConfig {
     uint32_t max_query_hits{}; // bounded transactional overlap result scratch; zero disables
     SolverResources3D solver_resources{}; // required by physics_solver_resources capability
     LinearCastConfig3D linear_cast{};
+    // Optional borrowed pool, kept alive and externally synchronized
+    // throughout the world lifetime. Opt-in only on a supporting backend.
+    jobs::JobPool *job_pool{};
 };
 struct Pose3D {scene::Vec3 translation{};scene::Quaternion rotation{};};
 // Borrowed validated child descriptor during compound preparation/add only. Local pose
@@ -132,7 +137,10 @@ inline constexpr uint32_t physics_capabilities_v13=physics_capabilities_v12|phys
 // ABI15: separate native full-shape translation, not a swept sphere proxy.
 inline constexpr uint32_t physics_ccd_linear_cast=65536u;
 inline constexpr uint32_t physics_capabilities_v15=physics_capabilities_v13|physics_ccd_linear_cast;
-inline constexpr uint32_t physics_backend_abi=15;
+// ABI16: shared physical worker admission before native state changes.
+inline constexpr uint32_t physics_shared_jobs=131072u;
+inline constexpr uint32_t physics_capabilities_v16=physics_capabilities_v15|physics_shared_jobs;
+inline constexpr uint32_t physics_backend_abi=16;
 struct Backend3D {
     uint32_t version{},size{},capabilities{};
     void *(*create)(const PhysicsConfig &){};
@@ -201,6 +209,10 @@ struct Backend3D {
     bool (*add_prepared_compound)(void *,uint32_t slot,uint32_t token,const RigidBody3D &,const BodyState3D &,bool sensor){};
     void (*discard_prepared_compounds)(void *){};
     bool (*configure_linear_cast)(void *,uint32_t slot,bool enabled){};
+    // Admission may reject without mutating native bodies or ECS. End is
+    // called once after every successfully admitted step, including errors.
+    PhysicsStatus (*begin_step)(void *){};
+    void (*end_step)(void *){};
 };
 bool physics_backend_valid(const Backend3D &);
 

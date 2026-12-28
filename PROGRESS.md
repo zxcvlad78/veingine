@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V305 — retained ECS-история консоли (28.12.2026). Ранее записанные
+Текущий проверенный срез: V306 — Jolt через общий JobSystem (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -25,11 +25,52 @@
   измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний full verified build V305: Linux Release Werror CPU allowlist
-  281/281, actual SDL/Mesa GL56/56, nested relocated SDK14/14;
-  focused console/save/debug ASan/UBSan4/4 (37.11s). LSan disabled.
-  Native Windows/macOS, owner GPU, Jolt shared jobs, .NET runtime and user
+- Последний full verified build V306: Linux Release Werror CPU allowlist
+  284/284 (63.18s), actual SDL/Mesa GL56/56 (300.62s), relocated SDK14/14;
+  standalone Jolt+native SDK ASan/UBSan10/10 (15.83s), actual separately instrumented SDK TSan 1/1 (0.55s) +5/5 repeated runs (3.91s).
+  LSan disabled. Native Windows/macOS, owner GPU, .NET runtime and user
   binary not revalidated.
+
+### 28 декабря — V306: общий физический worker budget для Jolt
+
+- ABI16: optional borrowed JobPool + capability physics_shared_jobs,
+  paired begin/end admission prior to native mutation. No second thread
+  pool: one count=1 task per actual borrowed helper, max31 additional
+  workers from pinned SDK cMaxConcurrency, exact task/range capacity.
+  Jolt native SDK JobSystemWithBarrier adapter is the only required virtual
+  surface; one native job system (serial OR shared), one barrier (the
+  pinned PhysicsSystem uses exactly one), bounded SDK-size native ready
+  pointer queue with owned references. Native dependency fanout is allowed
+  from any participant; queue synchronized, Execute/Release outside lock,
+  native atomic once-only execution; FP scope restored on borrowed threads.
+  Join before native readback and release exclusive scope even on failures.
+  Default serial and Bullet unchanged. Unexpected native allocation/job
+  invariant or exception cannot safely unwind dependency graph: fail-stop,
+  never silently discard native work; native documented Update status
+  faults world and preserves last ECS/loads. Legacy ABI15 rejected.
+- Actual production native graph 100 rounds each with 1 and 2 helpers:
+  6400 parents/children/batch, guaranteed helper-created independent
+  children and verified native barriers; busy/undersized/reopened pool,
+  invalid load and staged failure prior to Update, genuine native solver
+  budget exhaustion after Update, all release pool and preserve ECS/load.
+  Shared ECS CCD, fixed joint/impulse, sensor begin/end, native ray/volume,
+  actual small floor/sensor demos and all serial regressions pass.
+- Linux Cloud CPU2,4, final one-barrier Release, 3 interleaved pairs
+  sphere-floor180 ticks (20 warmup): 10k p50/p95 1.213/15.762→
+  1.433/8.602ms (p50 +18.2%, p95 -45.4%); 100k 18.180/208.508→
+  16.467/143.079ms (-9.4%/-31.4%). Real all-body support checks pass,
+  core memory identical 22,800,900B at100k, median peak RSS174280→176412KiB.
+  Active CCD burst12 ticks (5 warmup), 2 AB/BA process pairs:
+  10k p50 35.144→24.157ms; 100k p50/p95 439.624/535.622→
+  310.293/355.862ms (-29.4%/-33.6%), native backend p50 307.081→
+  182.921ms (-40.4%); 1,200,000 real stops and zero crossings per run;
+  median peak RSS149018→151078KiB. Native physical tolerances, no bit-exact
+  whole-world or FPS claim; active 100k far from 60Hz. Small/idle scenarios
+  remain serial by default; opt-in is caller's explicit CPU budget.
+- Final Werror CPU284/284 (63.18s), actual GL56/56 (300.62s), relocated
+  SDK14/14, actual Debug ASan/UBSan10/10 (15.83s), actual separately instrumented SDK TSan 1/1 (0.55s) +5/5 repeated runs (3.91s).
+  LSan disabled; no owner GPU/native OS build/binary replacement.
+  River regression: 1411 ticks/9 draws/48556 triangles/payload904200B scratch1027776B; (960, 640) RGB SHA 564b119ef4e233ffea1458e32a418700033cf8a7fd8832c0b51f240351e00c3b; V305 0 / 614400 max 0.
 
 ### 28 декабря — V305: история консоли через ECS
 

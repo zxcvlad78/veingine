@@ -1,7 +1,7 @@
 #pragma once
 #include "veingine/physics/jolt.hpp"
 #include <Jolt/Jolt.h>
-#include <Jolt/Core/JobSystemSingleThreaded.h>
+#include <Jolt/Core/JobSystem.h>
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayerInterfaceMask.h>
@@ -37,6 +37,7 @@ inline scene::Quaternion engine_rotation(JPH::QuatArg q){return {q.GetX(),q.GetY
 struct JointState;
 struct MeshState;
 struct CompoundState;
+struct SharedJobs;
 struct Context {
     uint32_t capacity{};
     JPH::BodyID *slots{};
@@ -56,7 +57,8 @@ struct Context {
     // group bits or motion type. Narrowphase uses exact bilateral masks.
     JPH::BroadPhaseLayerInterfaceMask broad_layers{1};
     JPH::ObjectVsBroadPhaseLayerFilterMask broad_filter{broad_layers};
-    JPH::JobSystemSingleThreaded jobs{JPH::cMaxPhysicsJobs};
+    JPH::JobSystem *jobs{};
+    SharedJobs *shared_jobs{};
     JPH::TempAllocatorImplWithMallocFallback scratch;
     JPH::PhysicsSystem system{};
 };
@@ -107,6 +109,12 @@ bool prepare_mesh(void *,uint32_t,const Collider3D &,const assets::MeshData &);
 void discard_prepared_meshes(void *);
 bool add_mesh(void *,uint32_t,uint32_t,const RigidBody3D &,const Collider3D &,const BodyState3D &,const assets::MeshData &,bool);
 bool flush_bodies(Context &);
+bool create_jobs(Context &,jobs::JobPool *);
+void destroy_jobs(Context &);
+PhysicsStatus begin_step(void *);
+void end_step(void *);
+bool jobs_ready(const Context &);
+void join_jobs(Context &);
 bool create_joints(Context &,uint32_t);
 void destroy_joints(Context &);
 bool flush_joints(Context &);

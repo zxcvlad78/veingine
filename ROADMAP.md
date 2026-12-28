@@ -101,8 +101,12 @@
   pose edits and shape generation reuse. 100k lane capture p50 −27%, no
   retained per-body storage; mixed/compound gains, chain and dense tail
   tradeoffs measured, 100k shared active-world 60Hz remains open.
+- [x] Jolt: optional shared engine JobPool (ABI16), native dynamic
+  dependencies/barrier, exact pre-step admission and drain before ECS
+  publication; no second thread pool. Actual serial/shared 100k floor and
+  fully active CCD burst, native error and reuse controls, sanitizer tests.
 - [ ] Shared physical job budget across other backends and active-world
-  scale remain open; Jolt shared pool and stable60Hz are unproven.
+  scale remain open; stable 100k active physics at 60Hz is unproven.
 - [ ] Jolt: расширять заявленные capabilities только реальными операциями
   (additional CCD source geometry/rotational semantics, positive outward hull margin).
   Public solid contacts/actual normal impulses are explicitly unsupported by

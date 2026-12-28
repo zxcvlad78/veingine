@@ -95,7 +95,7 @@ bool body_matches(const Slot &s,const RigidBody3D &body,const Collider3D &collid
 }
 }
 bool physics_backend_valid(const Backend3D &b){
-    return b.version==physics_backend_abi&&b.size==sizeof(Backend3D)&&!(b.capabilities&~physics_capabilities_v15)&&
+    return b.version==physics_backend_abi&&b.size==sizeof(Backend3D)&&!(b.capabilities&~physics_capabilities_v16)&&
        b.create&&b.destroy&&b.add&&b.remove&&b.write&&b.read&&b.step&&
        bool(b.capabilities&physics_rays)==bool(b.raycast)&&bool(b.capabilities&physics_contacts)==bool(b.contacts)&&
        bool(b.capabilities&physics_loads)==bool(b.apply_load)&&
@@ -111,6 +111,7 @@ bool physics_backend_valid(const Backend3D &b){
        bool(b.capabilities&physics_sweeps)==bool(b.sweep)&&bool(b.capabilities&physics_ccd)==bool(b.configure_ccd)&&
        bool(b.capabilities&physics_ccd_linear_cast)==bool(b.configure_linear_cast)&&
        bool(b.capabilities&physics_volume_queries)==bool(b.query_overlap)&&
+       bool(b.capabilities&physics_shared_jobs)==bool(b.begin_step)&&bool(b.capabilities&physics_shared_jobs)==bool(b.end_step)&&
        (!(b.capabilities&physics_triangle_edges)||(b.capabilities&physics_triangle_mesh))&&
        (!(b.capabilities&physics_single_batch)||(b.capabilities&physics_constraints));
 }
@@ -126,6 +127,7 @@ PhysicsWorld *physics_create(ecs::EcsWorld *ecs,const scene::SceneComponents &s,
        !physics_backend_valid(backend)||config.max_bodies>ecs::ecs_config(ecs).max_entities||
        config.max_bodies>UINT32_MAX/4||config.max_contact_pairs>UINT32_MAX/4||config.max_overlap_pairs>UINT32_MAX/4||
        (config.max_overlap_pairs&&!(backend.capabilities&physics_sensors))||
+       (config.job_pool&&!(backend.capabilities&physics_shared_jobs))||
        (config.max_query_hits&&!(backend.capabilities&physics_volume_queries))||
        (config.ccd_allowed_penetration&&!(backend.capabilities&physics_ccd))||
        (config.linear_cast.threshold_fraction&&!(backend.capabilities&physics_ccd_linear_cast))||

@@ -4,6 +4,7 @@
 #include "veingine/physics/physics.hpp"
 #include "veingine/physics/bullet.hpp"
 #include "veingine/physics/jolt.hpp"
+#include "veingine/jobs/pool.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/query.hpp"
@@ -18,12 +19,13 @@
 
 
 namespace p=veingine::physics;namespace e=veingine::ecs;namespace s=veingine::scene;
-namespace sch=veingine::schedule;namespace loop=veingine::loop;namespace a=veingine::assets;namespace ex=veingine::examples;
+namespace j=veingine::jobs;namespace sch=veingine::schedule;namespace loop=veingine::loop;namespace a=veingine::assets;namespace ex=veingine::examples;
 namespace {
 struct SensorExpected {e::EcsEntity mover{};bool seen{};};
 struct Demo {
     e::EcsWorld *ecs{};
     p::PhysicsWorld *physics{};
+    j::JobPool jobs{};
     sch::Schedule *schedule{};
     s::Hierarchy *hierarchy{};
     uint64_t *samples{},*solver_samples{},*adapter_samples{},step_ns{};
@@ -38,6 +40,7 @@ struct Demo {
 };
 void cleanup(Demo &d){
     sch::schedule_destroy(d.schedule);p::physics_destroy(d.physics);s::hierarchy_destroy(d.hierarchy);
+    if(j::job_pool_close(&d.jobs).status!=j::job_ok)abort();
     ex::mesh_fixture_destroy(&d.meshes);free(d.grid_origins);free(d.sensor_expected);free(d.probe_targets);free(d.probe_samples);
     e::ecs_destroy(d.ecs);free(d.adapter_samples);free(d.solver_samples);free(d.samples);
 }
@@ -287,7 +290,7 @@ int main(int argc,char **argv){
     uint32_t bodies=64,ticks=180,release_mm=0,mesh_shapes=0,mesh_margin_mm=20,triangle_grid=0,compound_children=0,compound_gap_mm=0,sensor_stride=0,ccd_stride=0,ccd_threshold_mm=0,ccd_radius_mm=0,sweep_probes=0,volume_probes=0,volume_broad_repeats=0;bool track=false,profile=false,single_batch=false,compound_mesh=false;
     p::ConstraintKind3D joints=p::ConstraintKind3D::invalid;
     bool use_jolt=false,triangle_front_faces=false,linear_burst=false,linear_penetration_set=false;
-    uint32_t linear_stride=0,linear_threshold=0,linear_penetration=0;
+    uint32_t linear_stride=0,linear_threshold=0,linear_penetration=0,job_workers=0,job_capacity=0;
     uint32_t grid_reference_bodies=0,grid_first_body=0;
     p::SolverResources3D resources{};
 
@@ -315,6 +318,7 @@ int main(int argc,char **argv){
         else if(!strcmp(argv[i],"--volume-probes")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&volume_probes)||!volume_probes)return 2;}
         else if(!strcmp(argv[i],"--volume-broad-repeats")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],1000,&volume_broad_repeats)||!volume_broad_repeats)return 2;}
         else if(!strcmp(argv[i],"--jolt"))use_jolt=true;
+        else if(!strcmp(argv[i],"--jobs-workers")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],UINT32_MAX,&job_workers)||!job_workers)return 2;}
         else if(!strcmp(argv[i],"--solver-pairs")&&i+1<argc){
             if(!ex::bounded_decimal(argv[++i],UINT32_MAX,&resources.max_body_pairs)||!resources.max_body_pairs)return 2;
         }
@@ -345,6 +349,12 @@ int main(int argc,char **argv){
        ((linear_stride||linear_threshold||linear_penetration_set||linear_burst)&&
         (!use_jolt||!linear_threshold||!linear_penetration_set||(!linear_stride&&!linear_burst)||ccd_stride||ccd_threshold_mm||ccd_radius_mm||constrained||mesh_shapes||compound_children||sensor_stride))||
        (linear_burst&&(triangle_grid||sweep_probes||volume_probes||volume_broad_repeats||track)))return 2;
+    if(job_workers){
+#if defined(VEINGINE_PHYSICS_HAS_JOLT)
+        job_capacity=p::jolt_required_job_capacity(job_workers);
+#endif
+        if(!use_jolt||job_capacity!=job_workers){fprintf(stderr,"Shared jobs unsupported for selected backend or worker count\n");return 2;}
+    }
     if(use_jolt){
 #if !defined(VEINGINE_PHYSICS_HAS_JOLT)
         fprintf(stderr,"Jolt backend was not configured\n");return 2;
@@ -414,6 +424,11 @@ int main(int argc,char **argv){
             if(backend.prepare_compound){profiled_prepare_compound=backend.prepare_compound;backend.prepare_compound=measured_prepare_compound;}
         }
         cfg.solver_resources=resources;cfg.linear_cast=authored_linear;
+        if(job_workers){
+            failure="open shared job pool";
+            if(j::job_pool_open(&d.jobs,{job_workers,job_capacity,1,1,0,job_capacity}).status!=j::job_ok)break;
+            cfg.job_pool=&d.jobs;failure="create bounded physics world";
+        }
         d.physics=p::physics_create(d.ecs,scene,ids,cfg,backend);if(!d.physics)break;
         failure="spawn static floor";
         const p::RigidBody3D ground{p::Motion3D::static_body,0,.7f,0,0,0,1,1};
@@ -606,6 +621,7 @@ int main(int argc,char **argv){
             double(actual->matrix.values[13]),stats.core_allocated_bytes,
             double(samples[veingine::examples::percentile_index(count,50)])/1000,
             double(samples[veingine::examples::percentile_index(count,95)])/1000);
+        if(job_workers)printf("Shared jobs: additional_workers=%u participants=%u task_and_range_capacity=%u\n",job_workers,job_workers+1,job_capacity);
         if(profile){
             auto *solver=d.solver_samples+warmup,*adapter=d.adapter_samples+warmup;
             qsort(solver,count,sizeof(uint64_t),veingine::examples::compare_samples<uint64_t>);

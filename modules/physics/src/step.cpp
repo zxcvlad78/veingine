@@ -150,7 +150,13 @@ PhysicsResult physics_step(PhysicsWorld *w){
     if(!w)return {PhysicsStatus::invalid,{}};
     if(w->busy)return {PhysicsStatus::busy,{}};
     if(w->faulted)return {PhysicsStatus::faulted,{}};
-    w->busy=true;const auto result=step_internal(w);
+    w->busy=true;
+    if(w->config.job_pool){
+        const auto admitted=w->backend.begin_step(w->context);
+        if(admitted!=PhysicsStatus::ok){w->busy=false;return {admitted,{}};}
+    }
+    const auto result=step_internal(w);
+    if(w->config.job_pool)w->backend.end_step(w->context);
     if(w->backend.discard_prepared_compounds)w->backend.discard_prepared_compounds(w->context);
     if(w->backend.discard_prepared_meshes)w->backend.discard_prepared_meshes(w->context);
     w->busy=false;return result;

@@ -3,11 +3,11 @@
 Jolt is an additional optional native 3D solver, not a replacement for Bullet
 or Box2D. Engine-facing implementation uses the same procedural ECS
 `PhysicsWorld`, components, validation, fixed step and slot/entity lifecycle.
-No Jolt types appear in public headers. Native interface ABI 15 includes
+No Jolt types appear in public headers. Native interface ABI 16 includes
 explicit solver resource capacities and optional mesh preparation/discard
 callbacks, an explicit static triangle surface policy and optional transactional
 compound preparation/install/discard and a separate native linear-cast
-quality policy. ABI 14 and older backend tables
+quality policy and optional shared JobPool admission. ABI 15 and older backend tables
 are rejected rather than misinterpreted. The C ABI for language scripts is
 unchanged.
 
@@ -97,9 +97,9 @@ world unregisters types and restores diagnostics; no ownership of an
 external live Jolt factory is taken. Do not mix unsynchronized external
 SDK-global state changes with this adapter.
 
-The initial adapter is single-threaded, with one conservative broadphase
-layer and exact bilateral layer masks. Future worker-pool integration
-requires measurement and an explicit shared CPU budget.
+The default adapter remains single-threaded, with one conservative
+broadphase layer and exact bilateral layer masks. Shared native jobs are
+explicitly opt-in; they do not enable a second Jolt worker pool.
 
 Native readback captures the body origin, rotation, linear and angular
 velocity under one SDK read lock, not two independent BodyInterface
@@ -113,6 +113,54 @@ faulted ECS physics world, with no partial ECS output or load replay.
 Other assertions are not suppressed. Ordinary library memory allocation
 failures are not promised to be recoverable.
 
+## Shared JobPool opt-in
+
+Create or reuse an owner-managed `jobs::JobPool` with asynchronous scopes
+enabled. Set `cfg.job_pool = &pool` before `physics_create`. The caller
+must keep the pool alive throughout the world lifetime and externally
+synchronize its open/close. `jolt_required_job_capacity(worker_count)`
+returns the number of actually borrowed helpers (both required async task
+and range capacity), capped by the pinned SDK at 31 additional workers
+plus the caller. A pool with zero workers or insufficient task/range
+capacity is rejected. Two worlds sharing a pool can alternate steps but
+cannot reserve it simultaneously. A failed admission does not touch ECS
+or native body state. Default null selects the original serial native
+job system; Bullet rejects non-null.
+
+The backend implements Jolt's required native virtual JobSystemWithBarrier
+interface, not a second engine abstraction. One native job system per
+context (serial OR shared), one native barrier (pinned PhysicsSystem creates
+one per exclusive Update), SDK fixed free list and bounded owned ready
+references; no additional threads or per-body adapter memory. Each helper
+is one existing async range; dynamically enqueued native jobs from any
+participant are executed outside the queue lock, with the native atomic
+once-only job protocol and the same FP guard as native workers. Helpers
+drain references and join before ECS readback; the owner releases the scope
+on every admitted path. The native documented Update error faults the world
+without ECS/load publication. Unexpected job graph allocation/ownership or
+callback exception is fail-stop because abandoning native dependencies
+cannot safely unwind native locks/barriers. This is not a general job graph
+or a recoverable external-SDK allocation guarantee.
+
+Example (existing actual ECS demo, use cool CPU and prescribed job limits):
+
+```sh
+./out/physics-demo/veingine_physics_demo --jolt --jobs-workers 1 \
+    --bodies 10000 --ticks 180 --solver-pairs 80000 \
+    --solver-contacts 80000 --solver-scratch-kib 131072 --profile-solver
+```
+
+Measured on Cloud Linux CPU2,4, 1 helper+caller, real sphere-floor180
+ticks (3 interleaved pairs, 20 warmup): 10k p50 +18.2%, p95 -45.4%;
+100k p50 18.180→16.467ms, p95 208.508→143.079ms, same engine core bytes,
+peak RSS174280→176412KiB (medians). Active native CCD100k ×12 ticks,
+5 warmup, two AB/BA pairs: p50 439.624→310.293ms, p95
+535.622→355.862ms, native solver p50 307.081→182.921ms; all1,200,000
+stops each run. Shared reduces active-tail/solver cost but not all idle
+costs; native active100k remains much slower than 60Hz. No bit-exact
+whole-world or game-FPS claim. Real native graph, preflight/reuse and
+fault controls exercised, actual SDK ASan/UBSan10/10; actual separately instrumented SDK TSan 1/1 (0.55s) +5/5 repeated runs (3.91s).
+
 ## Capability matrix
 
 | Capability | Jolt | Bullet |
@@ -122,6 +170,7 @@ failures are not promised to be recoverable.
 | Bilateral 32-bit collision masks and native closest ray | implemented | implemented |
 | Forces, torque, linear/angular impulses | implemented | implemented |
 | Solver resource configuration | explicit Jolt budget | existing Bullet policy |
+| Optional shared engine JobPool | implemented | not supported |
 | Public contact manifold/events | not yet implemented | implemented |
 | Actual non-response sensors, raw overlaps and lifecycle | primitives, hulls, compounds and static front-face meshes | implemented |
 | Point and fixed constraints | primitives, hulls, compounds and static front-face meshes | implemented |

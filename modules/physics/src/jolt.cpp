@@ -153,7 +153,7 @@ void destroy(void *opaque){
     delete[] c->pending_dynamic;delete[] c->pending_bodies;
     auto *slots=c->slots;
     free(c->sensor_slots);
-    delete c;delete[] slots;
+    destroy_jobs(*c);delete c;delete[] slots;
     release_runtime();
 }
 void *create(const PhysicsConfig &cfg){
@@ -177,6 +177,7 @@ void *create(const PhysicsConfig &cfg){
         slots=new JPH::BodyID[cfg.max_bodies];
         c=new Context{.capacity=cfg.max_bodies,.slots=slots,.front_face_triangles=cfg.mesh_colliders.max_triangles!=0,.limits=cfg.limits,
             .scratch=JPH::TempAllocatorImplWithMallocFallback(r.scratch_bytes)};
+        if(!create_jobs(*c,cfg.job_pool)){delete c;delete[] slots;release_runtime();return nullptr;}
         c->system.Init(cfg.max_bodies,0,r.max_body_pairs,r.max_contact_constraints,
             c->broad_layers,c->broad_filter,c->pair_filter);
         auto settings=c->system.GetPhysicsSettings();
@@ -191,10 +192,11 @@ void *create(const PhysicsConfig &cfg){
         c->system.SetGravity(vec(cfg.gravity));
         if(c->front_face_triangles)c->system.SetSimCollideBodyVsBody(collide_mesh);
         if(!create_meshes(*c,cfg.mesh_colliders)||!create_compounds(*c,cfg.compounds)||!create_joints(*c,cfg.max_constraints)){
-            destroy_joints(*c);destroy_compounds(*c);destroy_meshes(*c);delete c;delete[] slots;release_runtime();return nullptr;
+            destroy_joints(*c);destroy_compounds(*c);destroy_meshes(*c);destroy_jobs(*c);delete c;delete[] slots;release_runtime();return nullptr;
         }
         return c;
     }catch(...){
+        if(c)destroy_jobs(*c);
         delete c;delete[] slots;release_runtime();return nullptr;
     }
 }
@@ -291,17 +293,23 @@ bool read(void *opaque,uint32_t slot,BodyState3D *out){
 }
 bool step(void *opaque,float seconds){
     auto &c=*static_cast<Context *>(opaque);
-    if(!flush_bodies(c)||!flush_joints(c))return false;
+    if(!jobs_ready(c)||!flush_bodies(c)||!flush_joints(c))return false;
     bool ok=false;
 #if defined(JPH_ENABLE_ASSERTS)
     native_update_active=true;
 #endif
     try{
-        const auto error=c.system.Update(seconds,1,&c.scratch,&c.jobs);
+        const auto error=c.system.Update(seconds,1,&c.scratch,c.jobs);
         ok=error==JPH::EPhysicsUpdateError::None;
         if(ok)c.has_stepped=true;
         if(!ok)JPH::Trace("Jolt Update failed: status flags 0x%x",uint32_t(error));
-    }catch(...){ok=false;}
+    }catch(...){
+        // A shared native dependency graph cannot be abandoned while peers
+        // may still reference the native Update stack and solver locks.
+        if(c.shared_jobs)threading::require_sync(ECANCELED,"Jolt shared native Update exception");
+        ok=false;
+    }
+    join_jobs(c);
 #if defined(JPH_ENABLE_ASSERTS)
     native_update_active=false;
 #endif
@@ -349,7 +357,7 @@ Backend3D jolt_backend(){
     using namespace jolt_detail;
     Backend3D backend{};
     backend.version=physics_backend_abi;backend.size=sizeof(Backend3D);
-    backend.capabilities=physics_rays|physics_loads|physics_solver_resources|physics_sweeps|physics_volume_queries|physics_sensors|physics_constraints|physics_convex_mesh_zero_margin|physics_triangle_front_faces|physics_compound|physics_ccd_linear_cast;
+    backend.capabilities=physics_rays|physics_loads|physics_solver_resources|physics_sweeps|physics_volume_queries|physics_sensors|physics_constraints|physics_convex_mesh_zero_margin|physics_triangle_front_faces|physics_compound|physics_ccd_linear_cast|physics_shared_jobs;
     backend.create=create;backend.destroy=destroy;backend.add=add;backend.remove=remove;
     backend.write=write;backend.read=read;backend.step=step;backend.raycast=raycast;backend.apply_load=apply_load;
     backend.sweep=sweep;backend.query_overlap=query_overlap;backend.overlaps=overlaps;
@@ -358,6 +366,7 @@ Backend3D jolt_backend(){
     backend.add_compound=add_compound;backend.prepare_compound=prepare_compound;
     backend.add_prepared_compound=add_prepared_compound;backend.discard_prepared_compounds=discard_prepared_compounds;
     backend.configure_linear_cast=configure_linear_cast;
+    backend.begin_step=begin_step;backend.end_step=end_step;
     return backend;
 }
 } // namespace veingine::physics
