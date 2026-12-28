@@ -89,9 +89,6 @@ bool minimap_asset(ClientAssets &a){
 const VisualConfig *visuals(const ClientAssets &a) {
     return static_cast<const VisualConfig *>(assets::asset_get(a.server,a.visuals,a.visual_type));
 }
-bool optional_texture(ClientAssets &a,assets::AssetTypeId type,const char *path,assets::AssetHandle *out,uint64_t variant=0) {
-    return !*path || request_ready(a.server,type,path,out,variant);
-}
 bool create_materials(ClientAssets &a) {
     const auto *v=visuals(a);if(!v)return false;
     a.material_count=v->material_count;
@@ -138,17 +135,27 @@ bool create_materials(ClientAssets &a) {
                 free(pixels);
                 if(!loaded){ok=false;break;}
             }
-            if(!request_ready(a.server,a.array_srgb_type,src.albedo,&m.layer_albedo)||
-               !request_ready(a.server,a.array_linear_type,src.orm,&m.layer_orm)||
-               !request_ready(a.server,a.array_linear_type,src.normal,&m.layer_normal)){ok=false;break;}
         }
+        // Every texture row is independent, its path belongs to the local
+        // authored-value copy. Keep the original retained handle mapping;
+        // the material is encoded only after every required row is ready.
+        const auto &layers=value.layered;
+        StartupAssetRequest textures[]{
+            {a.array_srgb_type,layers.enabled?layers.albedo:nullptr},
+            {a.array_linear_type,layers.enabled?layers.orm:nullptr},
+            {a.array_linear_type,layers.enabled?layers.normal:nullptr},
+            {a.srgb_type,*value.albedo?value.albedo:nullptr,graphics::texture_alpha_cutoff_variant(value.alpha_cutoff)},
+            {a.texture_type,*value.orm?value.orm:nullptr},
+            {a.texture_type,*value.normal?value.normal:nullptr},
+            {a.srgb_type,*value.emissive_map?value.emissive_map:nullptr},
+            {a.texture_type,*value.team_mask?value.team_mask:nullptr}
+        };
+        if(!request_ready_group(a.server,textures,sizeof(textures)/sizeof(*textures))){ok=false;break;}
+        m.layer_albedo=textures[0].handle;m.layer_orm=textures[1].handle;m.layer_normal=textures[2].handle;
+        m.albedo=textures[3].handle;m.orm=textures[4].handle;m.normal=textures[5].handle;
+        m.emissive_map=textures[6].handle;m.team_mask=textures[7].handle;
         char key[256]{};const int n=snprintf(key,sizeof(key),"generated/material/%s",value.id);
         ok=n>0&&size_t(n)<sizeof(key)&&
-            optional_texture(a,a.srgb_type,value.albedo,&m.albedo,graphics::texture_alpha_cutoff_variant(value.alpha_cutoff))&&
-            optional_texture(a,a.texture_type,value.orm,&m.orm)&&
-            optional_texture(a,a.texture_type,value.normal,&m.normal)&&
-            optional_texture(a,a.srgb_type,value.emissive_map,&m.emissive_map)&&
-            optional_texture(a,a.texture_type,value.team_mask,&m.team_mask)&&
             renderer3d::pbr_material_asset_encode(encoded,size,m)&&
             assets::asset_request_memory(a.server,a.material_type,key,0,encoded,size,&a.materials[i])==assets::ASSET_OK&&
             asset_ready(a.server,a.materials[i]);
@@ -827,14 +834,18 @@ bool client_assets_preload(ClientAssets *out,const char *scenario,const char *ma
     const auto *cfg = client_config(a);
     if (!cfg)
         return false;
-    for(uint32_t i=0;i<CURSOR_COUNT;++i){
-        cfg=client_config(a);if(!cfg)return false;
-        strcpy(path,cfg->cursor_art.paths[i]);
-        if(!request_ready(a.server,a.hud_texture_type,path,&a.cursors[i]))return false;
-        cfg=client_config(a);
-        const auto *tex=static_cast<const graphics::Texture *>(assets::asset_get(a.server,a.cursors[i],a.hud_texture_type));
-        if(!cfg||!tex||tex->width<=int(cfg->cursor_art.hot_x)||tex->height<=int(cfg->cursor_art.hot_y))return false;
+    const auto art=cfg->cursor_art;
+    StartupAssetRequest cursors[CURSOR_COUNT]{};
+    for(uint32_t i=0;i<CURSOR_COUNT;++i)cursors[i]={a.hud_texture_type,art.paths[i]};
+    if(!request_ready_group(a.server,cursors,CURSOR_COUNT))return false;
+    for(const auto &row:cursors){
+        const auto *tex=static_cast<const graphics::Texture *>(assets::asset_get(a.server,row.handle,a.hud_texture_type));
+        if(!tex||tex->width<=int(art.hot_x)||tex->height<=int(art.hot_y)){
+            for(const auto &owned:cursors)assets::asset_release(a.server,owned.handle);
+            return false;
+        }
     }
+    for(uint32_t i=0;i<CURSOR_COUNT;++i)a.cursors[i]=cursors[i].handle;
     return terrain_asset(a)&&water_asset(a)&&minimap_asset(a)&&create_mesh_lods(a);
 }
 bool client_bind_regions(ClientAssets &a,const World &world){

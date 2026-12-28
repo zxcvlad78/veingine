@@ -280,6 +280,10 @@
   sleep, second condition rollback, exact real disk loads and first
   rendered match, measured 24 concurrent streaming controls; no generic
   throughput claim or per-asset storage. Independent batching remains open.
+- [x] AssetServer: immutable pending/worker capacity and bounded grouped
+  startup admission using existing native queue, exact rollback/refs,
+  actual material/cursor/audio consumers, real disk and first-frame tests;
+  separate PCM staging budget policy, no claims for full startup speed.
 - [ ] AssetServer: custom types/leases, безопасная загрузка и единая
   schema/codec, async/hot reload diagnostics, зависимые asset references,
   portable mounts, packaged mod pipeline and version compatibility.

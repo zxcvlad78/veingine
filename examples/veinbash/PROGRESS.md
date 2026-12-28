@@ -5,6 +5,24 @@
 [история](../../docs/history.md). Текущий журнал изменений ядра:
 [корневой PROGRESS.md](../../PROGRESS.md).
 
+## 28 декабря — V312
+
+- Независимая загрузка текстур PBR, курсоров и записанных PCM-ассетов
+  через один bounded startup group, native queue capacity, откат новых
+  refs при любой ошибке; зависимый материал только после готовых текстур.
+  PCM ограничен фактическим числом worker-потоков, без роста пика для
+  production one worker; при двух worker остаётся измеряемый tradeoff.
+- 1000 реальных client.lua variants, one worker/cap8 median59.015→
+  31.645ms, exact resident bytes and digest. Actual authored audio,
+  one worker/cap8 37.197→40.405ms, peak4323540B unchanged.
+  Two workers/cap8 49.951→37.155ms, staging peak4323540→8643438B.
+- Actual first rendered frame ECS menu Start, same seed0/generation2,
+  nine paired Cloud runs1110.255→1173.598ms (+5.7%, 4/9).
+  Не заявляется ускорение всего запуска; 9 кадров совпадают с двумя
+  существующими RGB-вариантами baseline. GPU пользователя не проверялся.
+- Werror CPU289/289 (60.84s), GL56/56 (271.92s), ASan/UBSan4/4
+  (2.56s), actual native AssetServer group TSan1/1 +5 repeated passes. Бинарник не заменён; общий UI/UX открыт.
+
 ## 28 декабря — V311
 
 - Убрано принудительное SDL_Delay(1) в ожидании каждого готового

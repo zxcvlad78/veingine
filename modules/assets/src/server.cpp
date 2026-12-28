@@ -773,6 +773,8 @@ bool asset_matches_file_key(const AssetServer *s,AssetHandle h,AssetTypeId type,
     return matches_key(s,h,type,key,size,variant,true);
 }
 uint64_t asset_ready_revision(const AssetServer *s) { return s ? s->ready_revision : 0; }
+uint32_t asset_pending_capacity(const AssetServer *s){return s?s->config.max_pending:0;}
+uint32_t asset_worker_count(const AssetServer *s){return s?s->config.worker_count:0;}
 AssetStats asset_stats(const AssetServer *s) {
     if (!s)
         return {};

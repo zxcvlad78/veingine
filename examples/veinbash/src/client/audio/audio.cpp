@@ -377,8 +377,19 @@ bool client_audio_load(ClientAudio **out,assets::AssetServer *server,const char 
         ok=audio::audio_set_bus_gain(a->mixer,i,g.gain)&&
            (g.budget<=0||audio::audio_set_bus_peak_budget(a->mixer,i,g.budget,g.release_seconds));
     }
-    for(uint32_t i=0;ok&&i<a->clip_count;++i)
-        ok=request_ready(server,a->clip_type,paths[i].path,&a->clips[i].handle);
+    if(ok){
+        auto *requests=static_cast<StartupAssetRequest *>(calloc(a->clip_count,sizeof(StartupAssetRequest)));
+        ok=requests!=nullptr;
+        if(ok){
+            for(uint32_t i=0;i<a->clip_count;++i)requests[i]={a->clip_type,paths[i].path};
+            // PCM decode retains the full source plus expanded samples until
+            // owner finalization copies them into the mixer. Do not speculatively
+            // stage more clips than actual decoders; one worker stays serial.
+            ok=request_ready_group(server,requests,a->clip_count,startup_timeout_ms,assets::asset_worker_count(server));
+            if(ok)for(uint32_t i=0;i<a->clip_count;++i)a->clips[i].handle=requests[i].handle;
+        }
+        free(requests);
+    }
     free(paths);
     return ok;
 }

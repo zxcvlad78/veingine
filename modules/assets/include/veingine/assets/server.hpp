@@ -118,6 +118,12 @@ bool asset_matches_key(const AssetServer *,AssetHandle,AssetTypeId,const char *,
 // For portable file references, require the disk/packed identity as well.
 // A memory entry with identical type/key/variant is a distinct asset.
 bool asset_matches_file_key(const AssetServer *,AssetHandle,AssetTypeId,const char *,size_t,uint64_t variant);
+// Configured maximum number of outstanding decode jobs. Immutable, zero
+// for null. A caller can bound grouped admission without duplicating limits.
+uint32_t asset_pending_capacity(const AssetServer *);
+// Configured worker count, immutable and zero for null. A startup caller
+// can choose a smaller outstanding window for heavy decoded staging.
+uint32_t asset_worker_count(const AssetServer *);
 // Owner or read-only phase, like get/info. Does not lock worker queues.
 AssetStats asset_stats(const AssetServer *);
 // Changes on publication or final release of a ready asset. Zero denotes

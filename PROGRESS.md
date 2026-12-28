@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V311 — native AssetServer completion wait (28.12.2026). Ранее записанные
+Текущий проверенный срез: V312 — bounded grouped startup assets (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -25,11 +25,73 @@
   измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний full verified build V311: Linux Release Werror CPU allowlist
-  288/288 (287 in 73.19s + font fixture 0.04s), actual SDL/Mesa GL56/56 (363.89s), relocated SDK14/14;
-  standalone AssetServer ASan/UBSan21/21 (1.54s), focused native TSan4/4 (0.77s), five repeated native wait tests (0.50s).
-  LSan disabled; no native Windows/macOS, owner GPU, .NET runtime or user
-  binary revalidation.
+- Последний full verified build V312: Linux Release Werror CPU allowlist
+  289/289 (60.84s), actual SDL/Mesa GL56/56 (271.92s), relocated SDK14/14;
+  focused native startup/audio/AssetServer ASan/UBSan4/4 (2.56s),
+  actual native AssetServer group TSan1/1 +5 repeated passes. LSan disabled; no native Windows/macOS,
+  owner GPU, .NET runtime or user binary revalidation.
+
+### 28 декабря — V312: ограниченная групповая загрузка
+
+- Core AssetServer exposes immutable configured pending capacity and worker
+  count; no new queues, worker threads or resident metadata. Veinbash
+  owner-only startup helper accepts stable caller-owned rows (null path
+  explicitly omits optional resource) and requires all handle fields zero,
+  no unrelated pending work. Admit chunks bounded by configured pending
+  capacity and optional smaller caller limit, with one original 5s deadline
+  per chunk. Reuse actual request/pump/native completion wait; finalize
+  remains owner-only. Exact cache-hit/duplicate/type/variant refs retained
+  once per row. On failure release every newly acquired reference in
+  reverse order, including earlier chunks; reset outputs, preserve existing
+  leases, no retry of ambiguous limits or extending deadline. Canceled
+  workers drain under deadline or regular quiesce teardown. Admission
+  BUSY is unavailable, not falsely reported as a wait timeout.
+- Actual independent PBR texture rows (optional/layered channels), cursor
+  textures and authored audio clip manifest use this helper; material
+  encoded after its required handles are ready, cursor dimensions checked
+  before publishing, audio clip rows copied only after success. All data
+  stays authored, no second loader or persistent per-asset storage.
+  PCM expands to full samples in staging and mixer finalize; explicitly
+  restrict outstanding PCM group width to configured worker count. One
+  worker serial by design, two workers can overlap. Transient request
+  row array only, existing owned clip paths reused.
+- New native test proves two workers begin actual disk decode before either
+  completes and owner-only finalizes; 28 indexed decode/missing/throwing
+  failures across chunks; exact preexisting cache refs, duplicate keys,
+  type/variant identity, capacity1/2/3, explicit admission bounds, budget
+  and resident limit rollback, unrelated pending/foreign owner, timeout
+  and quiesced rejection. Existing startup and actual recorded-audio
+  tests pass. No broad dependency graph or automatic hot reload claim.
+- Paired real disk raw typed loads (pre-diagnostic B success path unchanged),
+  CPU2,4, five pairs per 20 workload conditions; exact bytes/digests and
+  resident requests in all. 1000 client.lua variants, native capacity8:
+  one worker59.015→31.645ms (-46.4%), two40.692→25.308ms (-37.8%);
+  one-worker peak10695634 unchanged; two-worker peak10695634→10706268B.
+  64 licensed font variants two workers/cap8:42.456→27.883ms (-34.3%),
+  transient peak49385320→50145040B, same resident48625600B. Mixed
+  cap1 controls and one-worker 16-font/cap8 +42.7%, scheduling noise
+  and tradeoffs, no generic throughput claim.
+- Actual recorded audio source through client_audio_load, seven pairs:
+  production one worker/cap8 37.197→40.405ms (+8.6%, same peak4323540B);
+  two workers/cap8 49.951→37.155ms (-25.6%) peak4323540→8643438B.
+  Exact stats49 ready,66 requests,16 hits,50 publications,3443B
+  resident. Aggressive earlier PCM group cap8 (one worker) peak10083505B,
+  only modest speedup; rejected to limit staging. No generated audio.
+- Actual SDL/Mesa first rendered same map (seed0/generation2) after
+  ECS menu Start and captured frame, nine paired warm runs, process-to-
+  marker median1110.255→1173.598ms (+5.7%, 4/9 pair wins).
+  No proven whole startup speedup; rendering dominates and timings
+  vary. All 9 candidate frames match one of the two actual baseline
+  RGB variants (960x640, variants differ22/614400 pixels max73).
+  These are Cloud measurements, not user hardware or game FPS.
+- Exact final diagnostic-B repeat: 7 pairs first frame 948.904→971.652ms (2/7 wins), baseline A/A 965.807/969.215ms. No full-startup speed claim.
+  disk, 1 worker(s), cap8: 45.972→27.922ms; peak 10695634→10695634B, exact payload/identity counters.
+  disk, 2 worker(s), cap8: 37.708→18.604ms; peak 10695634→10695634B, exact payload/identity counters.
+  audio, 1 worker(s), cap8: 46.152→40.477ms; peak 4323540→4323540B, exact payload/identity counters.
+  audio, 2 worker(s), cap8: 44.927→33.607ms; peak 4323540→8643438B, exact payload/identity counters.
+- Full Werror CPU289/289 (60.84s), actual SDL/Mesa GL56/56 (271.92s),
+  relocated SDK14/14, focused ASan/UBSan4/4 (2.56s), actual native AssetServer group TSan1/1 +5 repeated passes.
+  LSan disabled. River: 1411 ticks/9 draws/48556 triangles/payload904200B scratch1027776B; (960, 640) RGB SHA f2fa819a8273550f22545ba604777a796b57dad9d8ac3fd16858ff9a2a573db3; V311 0 / 614400 max 0.
 
 ### 28 декабря — V311: завершение загрузки без polling sleep
 
