@@ -208,6 +208,9 @@
 - [x] AssetServer: compact resident ownership, disjoint free/live metadata,
   ready revision/status in existing hot slot; exact cold diagnostics,
   no format/API changes, actual 100k memory and lookup measurements.
+- [x] AssetServer: compact arena allocation header, exact native alignment
+  and budget fallback/one-byte-less tests, actual 100k payload measurement
+  and authored game scene pixel-equivalent native reference.
 - [ ] AssetServer: custom types/leases, безопасная загрузка и единая
   schema/codec, async/hot reload diagnostics, зависимые asset references,
   portable mounts, packaged mod pipeline and version compatibility.

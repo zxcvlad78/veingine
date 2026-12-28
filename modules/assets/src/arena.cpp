@@ -4,7 +4,7 @@
 namespace veingine::assets {
 struct ArenaBlock {
     ArenaBlock *next;
-    size_t size, capacity, used;
+    size_t capacity, used; // allocated bytes = sizeof(ArenaBlock) + capacity
 };
 namespace detail {
 
@@ -39,7 +39,7 @@ void arena_clear_blocks(AssetServer *server,ArenaBlock *&head) {
     while (head) {
         auto *b = head;
         head = b->next;
-        budget_free(server, b, b->size);
+        budget_free(server, b, sizeof(ArenaBlock) + b->capacity);
     }
 }
 void arena_clear(AssetArena *a) {
@@ -112,7 +112,7 @@ void *asset_allocate(AssetArena *a, size_t size, size_t alignment) {
     }
     if (!block)
         return nullptr;
-    *block = {a->head, total, capacity, 0};
+    *block = {a->head, capacity, 0};
     a->head = block;
     return from_block(block, size, alignment);
 }

@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V279 — compact AssetServer resident metadata (28.12.2026). Ранее записанные
+Текущий проверенный срез: V280 — compact native AssetServer arena blocks (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -31,6 +31,46 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 28 декабря — V280: компактный заголовок блока AssetServer
+
+- Удалено лишнее поле total size из ArenaBlock: фактически выделенный
+  размер всегда sizeof(header)+capacity, проверен на overflow при
+  allocation. Shared release loop вычисляет ровно тот же budget, без
+  дублирования. Native x86-64 header32→24B; actual header alignment
+  используется в старом расчёте padding, growth/fallback/over-alignment
+  и ownership unchanged. Public API/format неизменны.
+- Реальный отдельный regression: alignment 1/2/4/8/16/32/64/128/
+  256/1024/4096, корректные native pointer и payload, каждое значение
+  на exact budget (проверен eager reserve fallback), one byte less
+  отклоняется корректно, mixed multi-block reload, stable data/reclaim.
+  16B alignment single case остался58B (padding компенсирует saving),
+  остальные измеренные single cases −8B. No universal savings claim
+  for every possible multi-allocation layout.
+- Actual 10k tiny resources payload+keys 508,890→428,890B; 100k
+  5,188,890→4,388,890B (−800,000B, −15.42%), metadata9,869,776B
+  unchanged. Combined V279+V280 same 100k native fixture:
+  metadata+payload 17,458,666→14,258,666B (−3.2MB, −18.33%).
+  Seven alternating pairs: 100k lookup p50 19.830→18.856ns,
+  release22.027→18.823ms, load86.486→86.815ms; 10k lookup
+  13.420→13.598ns. No general speed guarantee; exact native checksums
+  and zero residual payload in all runs.
+- Actual authored Veinbash river map, exact fingerprint
+  cc8e76659112ed9c, real ordered unit reaches deck1411 ticks,
+  9 submitted/9 draws/48,556 triangles, scratch1,027,736B unchanged.
+  Payload905,928→904,144B (−1,784B, 0.20% in small scene);
+  actual 960×640 SDL/Mesa game frame 0/614,400 differing RGB pixels,
+  screenshot inspected. No intentional art changes, no owner GPU.
+- Root Werror230 steps CPU263/263 (43.82s), actual SDL/Mesa GL23/23
+  (129.09s) plus explicit baseline/final river smoke1/1 each,
+  SDK12/12. Standalone18/18 Release, ASan/UBSan18/18 (.54s, leak
+  detection disabled), separate TSan4/4 (.21s). Stable owner binaries
+  untouched, no owner build/native Windows/macOS/WAN claims.
+- [Allocator ownership and measurements](docs/assets.md#compact-native-arena-blocks).
+  Next: benchmark omission of empty sparse ECS excluded predicates
+  under exact version/scope constraints and actual actor collector
+  usage if beneficial. Representative 100k game simulation checks,
+  continue core roadmap before editor.
 
 ### 28 декабря — V279: компактные metadata/resident AssetServer
 

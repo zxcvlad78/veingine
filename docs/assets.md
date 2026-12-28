@@ -10,6 +10,7 @@ registered with its own decode/finalize/destroy functions.
 
 - [Request, lookup and lifetime](#request-lookup-and-lifetime)
 - [Threading and memory](#threading-and-memory)
+  - [Compact native arena blocks](#compact-native-arena-blocks)
   - [Compact resident metadata](#compact-resident-metadata)
 - [Custom types](#custom-types)
 - [Mesh and file catalog](#mesh-and-file-catalog)
@@ -699,3 +700,39 @@ metadata) had tag-only ready lookup 21.985 ns but info 27.135 ns. The final
 9.479 → 9.825 ns; small typed/info improved or remained near prior timing.
 Upper-tail measurements vary. No hardware cache-counter, all-workload
 speedup or game FPS claim.
+
+## Compact native arena blocks
+
+A native arena block always reserves exactly its header size plus its
+capacity. The old independent total-size field duplicated that arithmetic.
+The same shared release loop now derives the allocation byte count from
+the validated immutable capacity. Linux x86-64 native block header
+32 → 24 B, allocation/growth policy, source bytes, resident payload
+contents and public API unchanged. Alignment padding uses the actual
+header size, and still conservatively reserves for over-aligned data;
+no pointer adjustment or relocation of published data.
+
+Native regression checks single allocations with alignments 1, 2, 4,
+8, 16, 32, 64, 128, 256, 1024, 4096; each with a measured exact hard
+budget and one byte less, eager-reserve rejection/exact fallback, actual
+pointer alignment and data, repeated mixed-alignment multi-block reload
+and complete release. The measured 16-byte aligned single allocation
+stays at 58 requested bytes including key: the 8 B header saving is
+consumed by alignment padding. Other tested single allocations save 8 B.
+No blanket assertion that every possible block layout saves 8 B.
+
+Actual 10k tiny native resources retained payload+keys 508,890 → 428,890
+B; 100k 5,188,890 → 4,388,890 B (800,000 B saved, 15.42%), metadata unchanged
+at 9,869,776 B for 100k. Combined with the preceding metadata optimization,
+the same 100k fixture has 3,200,000 B less requested metadata+payload
+(17,458,666 → 14,258,666 B, 18.33%). Seven interleaved process pairs:
+100k typed ready lookup p50 19.830 → 18.856 ns, release 22.027 → 18.823 ms,
+load 86.486 → 86.815 ms; small lookup 13.420 → 13.598 ns. Timings are
+variable; no general speed/FPS claim. Exact digests and complete reclaim.
+
+Actual Veinbash authored river smoke with the same session fingerprint,
+bridge route 1411 ticks, 9 meshes/9 draw calls/48,556 triangles and
+render scratch 1,027,736 B: resident asset payload 905,928 → 904,144 B
+(1,784 B, about 0.20% in this small scene). Actual 960×640 SDL/Mesa
+frame every RGB pixel identical. This is native software-rendered
+validation, not owner GPU performance or a game art change.
