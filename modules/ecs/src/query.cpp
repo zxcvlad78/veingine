@@ -93,7 +93,11 @@ EcsStatus ecs_query_begin(EcsWorld *w, EcsTypes required, EcsTypes excluded, Ecs
     }
     for(uint32_t i=0;i<excluded.count;++i){
         const auto id=excluded.ids[i];
-        if(w->components[id].desc.storage!=ECS_SPARSE)continue;
+        const auto &component=w->components[id];
+        // An empty sparse pool cannot acquire a member without invalidating
+        // this versioned cursor. Keep the declared list for checked access
+        // and table filtering; only omit the inactive membership predicate.
+        if(component.desc.storage!=ECS_SPARSE||!component.sparse.dense.count)continue;
         if(q.sparse_excluded_count<query_inline_sparse_terms)
             q.sparse_excluded_ids[q.sparse_excluded_count]=id;
         if(q.sparse_excluded_count<=query_inline_sparse_terms)++q.sparse_excluded_count;

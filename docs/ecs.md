@@ -166,6 +166,19 @@ must remain live. A query allocates no heap memory:
   either side fall back to its original exact list scan. No extra world
   storage, allocation or component-count limit, no new module dependency;
   the x86-64 native cursor grows from 72 to 88 bytes (rebuild C++ users).
+  V281 omits an excluded sparse predicate from the resolved cursor cache
+  only when its dense membership count is zero at admission. A new member
+  necessarily changes the world structure version, so the existing cursor
+  reports ECS_STALE rather than silently including it. Reserved index pages
+  and formerly populated but now empty pools are treated identically. The
+  original declared excluded type list remains intact for access checks and
+  table matching, even when every exclusion is empty; a checked reader must
+  still declare all of them. More than two nonempty excluded pools retain
+  the exact previous fallback scan. No change to sparse-driver selection,
+  singleton mixed-table batch shape or optional columns. Archetype-driven
+  queries with only empty sparse exclusions can return entire matched runs
+  without any per-row sparse membership tests. The native cursor remains
+  88 bytes, no new world storage or allocation.
   Query admission, cursor version and checked access validation remain
   unchanged. Matching entities are singleton table
   batches. Excluded sparse-only filtering on archetype iteration returns

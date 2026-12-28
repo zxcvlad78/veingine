@@ -64,7 +64,7 @@ bool collect(Actors *a) {
     const bool addressed=w.identities!=nullptr;if(addressed&&!world_identity_enabled(w))return false;
     const ecs::EcsComponent ids[]{w.scene.local,w.movement,w.motion};
     ecs::EcsQuery query{};
-    if (ecs::ecs_query_begin(w.ecs, {ids, 3}, {}, &query) != ecs::ECS_OK) return false;
+    if (ecs::ecs_query_begin(w.ecs, {ids, 3}, {&w.corpse,1}, &query) != ecs::ECS_OK) return false;
     ecs::EcsBatch batch{};
     ecs::EcsStatus status{};
     while ((status = ecs::ecs_query_next(&query, &batch)) == ecs::ECS_OK) {
@@ -82,7 +82,7 @@ bool collect(Actors *a) {
         if (!transforms || !orders || ps != sizeof(scene::Transform) ||
             os != sizeof(MoveOrder)) return false;
         for (uint32_t i = 0; i < batch.count; ++i) {
-            if((health&&health[i].hp<=0)||world_corpse(w,batch.entities[i]))continue;
+            if(health&&health[i].hp<=0)continue;
             if(a->count==a->config.max_actors)return false;
             const float radius=float(double(motion[i].radius)*fmaxf(transforms[i].scale.x,transforms[i].scale.z));
             const auto &p = transforms[i].translation;

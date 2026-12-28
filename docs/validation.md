@@ -2312,3 +2312,56 @@ small/large bounds and overflow. Release Werror/TLS core 84/84,
 standalone 25/25; core ASan/UBSan 84/84, standalone 25/25 with actual
 instrumented Box2D3 SDK (LSan disabled); legacy Box2D2.4/Bullet/Jolt
 Werror/TLS 106/106 + standalone 22/22. No owner GPU or cross-platform claim.
+
+
+## V281 — empty sparse exclusions and actor collection
+
+Query admission omits membership work for a version-pinned empty excluded
+pool; the declaration remains checked. Actor collection uses a genuine
+Corpse sparse exclusion rather than repeated per-actor presence lookup.
+Existing optional Health policy, order, owner and arbitration identity are
+unchanged. Real consumer test covers a positive-HP retained corpse with
+Motion/MoveOrder still present, a dead actor, a live healthless actor,
+populated and emptied corpse pools, exact stationary bodies and living moves.
+
+Seven serial interleaved pairs in the standalone ECS 100k row fixture:
+
+| Excluded empty sparse types | Baseline p50/p95 (ms) | Candidate p50/p95 (ms) |
+|---:|---:|---:|
+| 0 | 0.031 / 0.037 | 0.031 / 0.037 |
+| 1 | 0.436 / 0.529 | 0.031 / 0.037 |
+| 6 | 0.913 / 1.118 | 0.033 / 0.056 |
+
+Same 100,000 native values, digest 4999950000, world 3,616,552 bytes and
+same native cursor size. Five additional paired 13-shape native queries on
+100k rows with populated sparse pools found exact rows/digests, median
+variations approximately −7% to +4%. The existing 72/70 term fixture
+0.581→0.564 ms, one populated exclusion 0.624→0.649 ms, and both sparse
+fallbacks 5.469→5.460 ms. No claim that populated queries universally improve. Fresh/reserved/emptied pools, populated exclusion
+outside the inline prefix, >2 actual fallback, mixed sparse driver table
+columns, undeclared empty exclusion and structural staleness verified.
+
+Actual expanded 100k MatchRuntime paired on 2 allowed CPUs, 2 requested
+participants (1 worker + caller), 7 counterbalanced process pairs per map;
+20 idle, 20 stable fog, 20 active ticks. Median of process timings (ms):
+
+| Mode/phase | Baseline p50 / p95 | Candidate p50 / p95 |
+|---|---:|---:|
+| Simple idle | 3.883 / 4.348 | 3.364 / 4.091 |
+| Simple stable fog | 2.399 / 2.671 | 1.997 / 2.306 |
+| Simple active | 32.860 / 47.437 | 32.520 / 43.259 |
+| Dense idle | 4.816 / 5.357 | 4.031 / 4.312 |
+| Dense stable fog | 3.169 / 3.936 | 2.650 / 2.905 |
+| Dense active | 48.252 / 147.574 | 49.014 / 152.635 |
+
+Group issue median simple 134.407→127.060 ms; dense 236.943→177.744
+ms. First active simple 87.476→90.558 ms, dense 175.437→170.227 ms.
+Exact invariants in all 28 real processes: simple moved 1,986,024; dense
+1,905,792, gather/combat 20 ticks, HP 81, stock 0+3+0=3. Simple fog
+f3a44f497f6312e8 movement 8445c45a9c9a042c, dense fog b87acbab1d0aadb6
+movement 8bcbb2879a4797a7. All tracked ECS/actor/spatial/terrain/route/stock/
+fog bytes identical. Full active dense median and tail slightly regress;
+no stable 20Hz dense simulation, general FPS, production 100k content or
+hardware cache-miss claim. Reproduction from a root build with Veinbash
+example: `taskset -c 0,1 ./examples/veinbash/veinbash_match_runtime_test
+/path/to/veinbash/assets --scale 100000 2` (or `--dense-scale`).

@@ -942,8 +942,42 @@ static void swept_circle_differential(){
     check(hits>1000&&hits<99000,"swept circle oracle covers both outcomes");
     printf("Swept circle differential: 100000 exact comparisons, %u overlaps\n",hits);
 }
+static void retained_corpse_query(){
+    v::Content content{};scenario(&content,16,12,1,false);
+    v::World w{};check(v::world_create(&w,&content,{{32,32,32},1024*1024}),"retained body world");
+    auto *actors=v::actors_create(&w,{8,4,1024*1024,64});check(actors,"retained body actor runtime");
+    e::EcsEntity owner{},units[4]{};
+    check(v::world_add_player(&w,0,&owner)==e::ECS_OK,"retained body test owner");
+    const v::ActorSpawn spawns[]{{owner,0,-5.5f,-3.5f},{owner,0,-3.5f,-3.5f},
+                               {owner,0,-1.5f,-3.5f},{owner,0,.5f,-3.5f}};
+    check(v::actors_spawn(actors,spawns,4,units)==v::ACTORS_OK,"retained body test spawn");
+    check(v::actors_tick(actors,.2f)&&v::actors_stats(actors).actors==4,"empty corpse pool admits actual living actors");
+    // A mod dependency or retirement OOM may retain native Motion/MoveOrder.
+    // Mark an intentionally positive-HP retained body, plus a dead actor and
+    // a live healthless actor: collection must be equivalent to its prior
+    // presence and optional-health policy, even when sparse exclusion splits
+    // archetype rows into contiguous chunks.
+    const v::Corpse retained{1,true};const v::Health dead{0};
+    check(e::ecs_add(w.ecs,units[1],w.corpse,&retained)==e::ECS_OK&&
+          e::ecs_has(w.ecs,units[1],w.motion)&&e::ecs_has(w.ecs,units[1],w.movement)&&
+          e::ecs_set(w.ecs,units[3],w.health,&dead)==e::ECS_OK&&
+          e::ecs_remove(w.ecs,units[2],w.health)==e::ECS_OK,"retain corpse and optional health cases");
+    const auto body_pos=pos(w,units[1]),dead_pos=pos(w,units[3]);
+    const auto body_order=order(w,units[1]),dead_order=order(w,units[3]);
+    check(v::actors_move(actors,owner,&units[0],1,-5.5f,-1.5f)==v::ACTORS_OK&&
+          v::actors_move(actors,owner,&units[2],1,-1.5f,-1.5f)==v::ACTORS_OK&&
+          v::actors_tick(actors,.2f)&&v::actors_stats(actors).actors==2&&
+          v::actors_stats(actors).moved==2,"only healthy and healthless living actor rows move");
+    check(same_pos(pos(w,units[1]),body_pos)&&same_pos(pos(w,units[3]),dead_pos)&&
+          order(w,units[1]).state==body_order.state&&order(w,units[3]).state==dead_order.state,
+          "retained positive-health corpse and dead actor remain inert");
+    check(e::ecs_remove(w.ecs,units[1],w.corpse)==e::ECS_OK&&v::actors_tick(actors,.2f)&&
+          v::actors_stats(actors).actors==3,"last removed corpse becomes eligible again in a new query");
+    v::actors_destroy(actors);v::world_destroy(&w);v::content_destroy(&content);
+    puts("Actor collection: empty/populated/emptied corpse pool, healthless live actor and retained body PASS");
+}
 int main(int argc,char **argv){
-    if(argc==1){swept_circle_differential();weighted_segment_differential();swept_graph_cost();partial_uniform_los();partial_uniform_segment_los();shared_clearance_cache();exact_corridor(nextafterf(.5f,0),true);exact_corridor(.5f,true);exact_corridor(nextafterf(.5f,INFINITY),false);straight_targets();access_near_side();actual_body_scale();equal_cost_corner();logic();elevated();stationary_detour();retained_detour_repair();detour_incoming_edge_repair();physical_detour_radius();blocked_player_click();formation_through_gap();return 0;}
+    if(argc==1){retained_corpse_query();swept_circle_differential();weighted_segment_differential();swept_graph_cost();partial_uniform_los();partial_uniform_segment_los();shared_clearance_cache();exact_corridor(nextafterf(.5f,0),true);exact_corridor(.5f,true);exact_corridor(nextafterf(.5f,INFINITY),false);straight_targets();access_near_side();actual_body_scale();equal_cost_corner();logic();elevated();stationary_detour();retained_detour_repair();detour_incoming_edge_repair();physical_detour_radius();blocked_player_click();formation_through_gap();return 0;}
     check(argc==3 && (!strcmp(argv[1],"--scale")||!strcmp(argv[1],"--formation-scale")||!strcmp(argv[1],"--addressed-formation-scale")),"usage: movement_test [--scale|--formation-scale|--addressed-formation-scale count]");
     char *end{}; unsigned long n=strtoul(argv[2],&end,10); check(*argv[2]&&!*end&&n<=UINT32_MAX,"unit count");
     scale(uint32_t(n),strcmp(argv[1],"--scale")!=0,!strcmp(argv[1],"--addressed-formation-scale"));

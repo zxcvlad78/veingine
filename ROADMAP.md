@@ -134,6 +134,10 @@
   independently of total query terms; arbitrary sparse-count fallback.
   Exact mixed query order/columns, actual 100k broad 72/70 term fixture,
   +16B/cursor only and no additional world storage.
+- [x] ECS: omit empty sparse exclusion predicates within a versioned query;
+  checked declarations remain intact. Actual 100k rows and Veinbash actor
+  collector exclude corpses without per-item component reads; native
+  movement/fog/stock equivalence and measured workload.
 - [x] ECS: exact retained dependency admission for exchange/remove-many/
   reserve-exchange traverses actual archetype and active sparse pools,
   shared generation-qualified sparse lookup. Actual 100k native handles

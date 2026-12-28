@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V280 — compact native AssetServer arena blocks (28.12.2026). Ранее записанные
+Текущий проверенный срез: V281 — empty sparse ECS exclusions and actor collection (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -31,6 +31,55 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 28 декабря — V281: ECS — исключения пустых sparse-пулов и сбор акторов
+
+- При query_begin ранее даже пустой excluded sparse pool включал
+  фильтр по каждому archetype row. Теперь cached native predicates
+  пропускают только действительно пустые sparse-пулы. Declared excluded
+  lists целиком остаются в checked access/table match; structural version
+  invalidates cursor on add/remove. >2 actual predicates fallback unchanged.
+  No extra per-cursor/world bytes; native cursor88B. Sparse-driver mixed
+  singleton table shape, optional columns и storage order preserved.
+- Actual 100k native rows, 7 alternating pairs of20 scans:
+  no excludes .031/.037→.031/.037ms p50/p95,
+  one empty .436/.529→.031/.037,
+  six empty .913/1.118→.033/.056; native rows/digest4999950000
+  and world3616552B exact. Fresh/reserved/emptied sparse pool,
+  populated predicate outside inline prefix, 3 actual fallback, scope
+  denied even empty, stale add, singleton optional columns covered.
+  Additional 5 paired 13-shape 100k populated queries all exact; p50
+  variations ~−7% to +4%, one populated exclusion .624→.649ms,
+  72/70 .581→.564, both fallback5.469→5.460. No universal speed claim.
+- Реальный consumer: actor detail::collect использует declared Corpse
+  sparse exclusion вместо вызова world_corpse на каждом actor row.
+  Optional Health и прежнее hp<=0, unaddressed/addressed identity,
+  canonical actor row order unchanged. Actual movement regression
+  with empty/populated/emptied Corpse pool, positive-HP retained corpse
+  retaining Motion/MoveOrder, unhealthy actor, healthless live actor;
+  exact stationary retained/dead bodies; 2 living moved.
+- Actual 100k MatchRuntime 2 participants, pinned CPUs0,1,7 alternating
+  process pairs per map, 20 idle/20 fog-stable/20 active ticks:
+  simple idle p50/p95 3.883/4.348→3.364/4.091ms,
+  stable fog2.399/2.671→1.997/2.306, active32.860/47.437→32.520/43.259;
+  dense idle4.816/5.357→4.031/4.312, stable fog3.169/3.936→2.650/2.905,
+  active48.252/147.574→49.014/152.635. Group issue simple134.407→127.060,
+  dense236.943→177.744ms, first active simple87.476→90.558,
+  dense175.437→170.227. Exact movement/fog/stock/health/moved and
+  tracked bytes all28 runs. Dense active median and p95 slightly regress;
+  no general game FPS or stable20Hz claim.
+- Root Werror371 steps CPU264/264 (47.76s), actual SDL/Mesa GL23/23
+  (141.52s), SDK inner12/12. Standalone ECS Werror4/4,
+  Debug checked ASan/UBSan4/4 (3.19s); native game sanitizer143 steps
+  movement and MatchRuntime2/2 (1.22s) + both actual100k modes exact,
+  leak detector disabled. Real Veinbash river fingerprint unchanged:
+  1411 ticks, 9 meshes/9 draws/48556 triangles, scratch1,027,736B,
+  payload904,144B. Actual960×640 frame3/614400 differing RGB pixels,
+  visually inspected, no intentional art edit or owner GPU/build.
+- [Measured workload](docs/validation.md#v281--empty-sparse-exclusions-and-actor-collection).
+  Next: measure command-side repeated formation membership against real
+  selected/unselected grid points and reuse existing phase scratch only
+  if exact and beneficial. Stable owner binaries untouched.
 
 ### 28 декабря — V280: компактный заголовок блока AssetServer
 
