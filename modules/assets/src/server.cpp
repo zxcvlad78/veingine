@@ -341,6 +341,8 @@ static AssetStatus destroy_server(AssetServer *s) {
                 detail::arena_clear_blocks(s,s->meta[i].resident);
                 if(!s->meta[i].borrowed)detail::budget_free(s, s->meta[i].key, s->meta[i].length + 1);
             }
+    if (s->completion_ready)
+        detail::sync_or_abort(threading::condition_destroy(&s->completion));
     if (s->cond_ready)
         detail::sync_or_abort(threading::condition_destroy(&s->available));
     if (s->mutex_ready)
@@ -436,6 +438,11 @@ AssetServer *asset_server_create(const AssetConfig &cfg) {
         return nullptr;
     }
     s->cond_ready = true;
+    if(threading::condition_init_monotonic(&s->completion)){
+        destroy_server(s);
+        return nullptr;
+    }
+    s->completion_ready=true;
     for (uint32_t i = 0; i < cfg.worker_count; ++i) {
         if (threading::thread_start(&s->workers[i],detail::worker,s)) {
             destroy_server(s);
@@ -689,6 +696,21 @@ uint32_t asset_watch_poll(AssetServer *s,uint32_t max_checks){
         }
     }
     return queued;
+}
+AssetStatus asset_wait_completion(AssetServer *s,uint32_t milliseconds){
+    if(!s||milliseconds==UINT32_MAX)return ASSET_INVALID;
+    if(!detail::owner(s)||s->stopping)return ASSET_BUSY;
+    if(!s->pending)return ASSET_BUSY;
+    detail::sync_or_abort(threading::mutex_lock(&s->mutex));
+    if(!s->completed.count&&milliseconds){
+        s->completion_waiting=true;
+        const int error=threading::condition_wait_for(&s->completion,&s->mutex,milliseconds);
+        s->completion_waiting=false;
+        if(error!=ETIMEDOUT)detail::sync_or_abort(error);
+    }
+    const auto status=s->completed.count?ASSET_OK:ASSET_BUSY;
+    detail::sync_or_abort(threading::mutex_unlock(&s->mutex));
+    return status;
 }
 uint32_t asset_pump(AssetServer *s, uint32_t max_results) {
     if (!detail::owner(s) || s->stopping)

@@ -130,6 +130,8 @@ void *worker(void *opaque) {
         }
         sync_or_abort(threading::mutex_lock(&s->mutex));
         queue_push(s->completed, s->config.max_pending, index);
+        if(s->completion_waiting)
+            sync_or_abort(threading::condition_signal(&s->completion));
         sync_or_abort(threading::mutex_unlock(&s->mutex));
     }
 }

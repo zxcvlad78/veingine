@@ -66,11 +66,15 @@ struct AssetServer {
     uint32_t started;
     threading::Mutex mutex;
     threading::Condition available;
-    bool mutex_ready, cond_ready, stopping, callback;
+    bool mutex_ready, cond_ready, stopping, callback, completion_waiting;
     mutable size_t payload_bytes, payload_peak; // logically const atomic stats reads
     size_t metadata_bytes;
     uint32_t entries, pending, ready, failed;
     uint64_t requests, hits, publications, failures, ready_revision, destroy_exceptions;
+    // Native condition storage is cold; the waiter flag shares the existing
+    // queue lifecycle flags so a nonwaiting worker need not touch this block.
+    threading::Condition completion;
+    bool completion_ready;
 };
 namespace detail {
 inline constexpr uint32_t none = UINT32_MAX;

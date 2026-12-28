@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V310 — точный matched-rate PCM mixer (28.12.2026). Ранее записанные
+Текущий проверенный срез: V311 — native AssetServer completion wait (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -25,11 +25,55 @@
   измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний full verified build V310: Linux Release Werror CPU allowlist
-  287/287 (60.50s), actual SDL/Mesa GL56/56 (264.46s), relocated SDK14/14;
-  focused audio ASan/UBSan5/5 (0.77s), including SDL dummy playback.
-  LSan disabled; no new native TSan, native Windows/macOS, owner GPU,
-  .NET runtime or user binary revalidation.
+- Последний full verified build V311: Linux Release Werror CPU allowlist
+  288/288 (287 in 73.19s + font fixture 0.04s), actual SDL/Mesa GL56/56 (363.89s), relocated SDK14/14;
+  standalone AssetServer ASan/UBSan21/21 (1.54s), focused native TSan4/4 (0.77s), five repeated native wait tests (0.50s).
+  LSan disabled; no native Windows/macOS, owner GPU, .NET runtime or user
+  binary revalidation.
+
+### 28 декабря — V311: завершение загрузки без polling sleep
+
+- Actual audit: Veinbash synchronous startup used SDL_Delay(1) even if
+  the worker had completed. Add asset_wait_completion(server, ms):
+  owner-only, completed queue predicate under existing mutex, timed
+  monotonic native wait, no publish/callback/ownership change.
+  Zero probes; UINT32_MAX invalid; timeout/spurious/idle/foreign owner
+  BUSY; caller owns overall deadline and pumps then checks exact result.
+  New worker completion signals only if owner waits. No per-asset bytes;
+  native AssetServer432→488B on Linux x64, old hot field offsets unchanged,
+  waiter flag shares lifecycle padding. Native timed conditions use
+  CLOCK_MONOTONIC on Linux, relative waits on Windows/macOS code paths
+  (not native-tested there). Startup retains its original 5s deadline,
+  rejection/cancellation and pending cleanup contract, no artificial sleep.
+- Standalone Werror21/21 including actual timeout, idle/zero, foreign
+  owner, ready-before/after-wait, no early publication, failed reload
+  preserves old revision/value, 256 completion races, partial create
+  rollback including both condition variables.
+- Actual authored disk file through startup request_ready with real
+  workers, five AB/BA paired processes on CPU2,4, exact digests:
+  100 sequential requests median119.494→5.840ms (~20.5×);
+  1000 1232.841→38.286ms (~32.2×). Real first rendered match/capture
+  after ECS menu Start on same map seed0 generation2, seven paired
+  warm-cache runs, Linux SDL/Mesa: process-to-marker median1266.934→
+  1180.776ms (-6.8%, 5/7 paired improvements). 960×640; all 7 candidate
+  RGB frames equal an actual baseline frame. Two baseline variants differ
+  22/614400 pixels, max73; no new candidate variant. This is measured
+  Cloud startup, not owner hardware FPS or general load speed.
+- Actual interleaved request/pump stream 10k/100k typed raw/finalize assets,
+  1/2 workers, windows64/256/4096, five pairs per condition. Exact digests
+  for all 24 workloads; median elapsed changes mixed (-43.5% to +63.6%,
+  latter 10k/two-worker typed window4096). Earlier layouts moved hot fields
+  or showed noisy tails; final layout preserves old offsets and a cold
+  condition. Eleven repeated pairs of the worst 10k/two-worker typed
+  condition: 17.438→17.531ms (+0.5%, exact digest) versus same-binary
+  V310 A/A medians14.912/12.233ms; 100k narrow-window typed
+  261.810→174.917ms, but same-binary A/A178.574/297.598ms.
+  This confirms substantial scheduling noise, not a general throughput gain.
+  No claim of general async throughput improvement; serial
+  startup only proven. Independent resource group batching remains open.
+- Full Werror CPU288/288 (287 in 73.19s + font fixture 0.04s), actual SDL/Mesa GL56/56 (363.89s),
+  relocated SDK14/14, standalone AssetServer ASan/UBSan21/21 (1.54s),
+  focused native TSan4/4 (0.77s), five repeated native wait tests (0.50s). LSan disabled. River: 1411 ticks/9 draws/48556 triangles/payload904200B scratch1027776B; (960, 640) RGB SHA f2fa819a8273550f22545ba604777a796b57dad9d8ac3fd16858ff9a2a573db3; V310 3 / 614400 max 78.
 
 ### 28 декабря — V310: точный native PCM clock
 

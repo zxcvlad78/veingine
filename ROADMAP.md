@@ -276,6 +276,10 @@
   unchanged; exact handle/pin/retry lifecycle, hash index by watch capacity,
   actual 512-file comparison, 4096-variant index stress and real GL shader
   revisions. Host-driven cadence; OS file events/dependency graph separate.
+- [x] AssetServer: native bounded owner completion wait, no startup polling
+  sleep, second condition rollback, exact real disk loads and first
+  rendered match, measured 24 concurrent streaming controls; no generic
+  throughput claim or per-asset storage. Independent batching remains open.
 - [ ] AssetServer: custom types/leases, безопасная загрузка и единая
   schema/codec, async/hot reload diagnostics, зависимые asset references,
   portable mounts, packaged mod pipeline and version compatibility.

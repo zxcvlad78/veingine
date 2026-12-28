@@ -103,6 +103,12 @@ AssetStatus asset_reload_memory(AssetServer *, AssetHandle, const void *bytes, s
 // worker or disk. Finalize/destroy duration is loader-dependent; callbacks
 // must be nonreentrant and execute on owner thread.
 uint32_t asset_pump(AssetServer *, uint32_t max_results);
+// Owner-only bounded readiness wait, without publishing or invoking a
+// callback. ASSET_OK means at least one completed work item is available;
+// ASSET_BUSY means no completion (including timeout/spurious wake/idle).
+// Zero probes without waiting. UINT32_MAX is invalid. The caller pumps and
+// rechecks asset state and its own overall deadline; normal frames need not wait.
+AssetStatus asset_wait_completion(AssetServer *,uint32_t milliseconds);
 // O(1), no heap allocation, string lookup or locks. Borrowed until next mutation.
 const void *asset_get(const AssetServer *, AssetHandle, AssetTypeId expected);
 AssetStatus asset_info(const AssetServer *, AssetHandle, AssetInfo *);

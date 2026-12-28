@@ -35,6 +35,13 @@ inline int condition_wait(Condition *c,Mutex *m){return c&&m?pthread_cond_wait(c
 inline int condition_signal(Condition *c){return c?pthread_cond_signal(c):EINVAL;}
 inline int condition_broadcast(Condition *c){return c?pthread_cond_broadcast(c):EINVAL;}
 #endif
+// Timed conditions use the native monotonic clock where it is required by
+// the backend. The wait is a single relative wait: callers own the predicate
+// and overall deadline, and must handle spurious wakeups. UINT32_MAX is
+// reserved for infinite native Windows waits and is not accepted here.
+// Returns ETIMEDOUT on expiration; the mutex is reacquired before return.
+int condition_init_monotonic(Condition *);
+int condition_wait_for(Condition *,Mutex *,uint32_t milliseconds);
 // Use after an invariant-protected operation when its failure leaves no
 // safe synchronization or ownership state to continue with. Recoverable
 // errors must instead be propagated before committing dependent work.

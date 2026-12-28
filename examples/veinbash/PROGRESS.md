@@ -5,6 +5,22 @@
 [история](../../docs/history.md). Текущий журнал изменений ядра:
 [корневой PROGRESS.md](../../PROGRESS.md).
 
+## 28 декабря — V311
+
+- Убрано принудительное SDL_Delay(1) в ожидании каждого готового
+  ресурса при старте. Используется native AssetServer completion wait
+  с тем же общим timeout, ошибками, отменой, сохранением retained leases.
+- Реальные 1000 последовательных загрузок client.lua: median1232.841→
+  38.286ms (32.2×); реальный ECS menu Start до первого отрисованного
+  кадра/capture той же карты seed0 generation2, seven paired Cloud
+  SDL/Mesa runs:1266.934→1180.776ms (-6.8%, 5/7). Все 7 кадров
+  совпали с существующим baseline RGB вариантом; GPU пользователя и
+  FPS не перепроверялись.
+- Werror CPU288/288 (287 in 73.19s + font fixture 0.04s), GL56/56 (363.89s),
+  AssetServer ASan/UBSan21/21 (1.54s), focused native TSan4/4 (0.77s), five repeated native wait tests (0.50s).
+  Бинарник не заменён. Независимые загрузки пока остаются последовательными;
+  реальная группировка и общий UI/UX ещё открыты.
+
 ## 28 декабря — V305
 
 - Retained ECS VirtualList/Scrollbar истории консоли вместо ручного

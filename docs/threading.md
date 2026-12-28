@@ -83,3 +83,17 @@ Test covers actual simultaneous workers, predicate waits, exact increments,
 readiness/completion, fast-exit/reused handles, invalid/duplicate/self join.
 Linux real runtime and Windows x64 MinGW cross compile are verified; native
 Windows/macOS runtime still pending GitHub CI, not inferred from linking.
+
+
+## Monotonic timed condition waits
+
+condition_init_monotonic initializes a native condition for
+condition_wait_for(condition, mutex, milliseconds). The caller holds the
+mutex and owns the predicate and overall deadline; this function performs
+one relative wait, may wake spuriously and returns ETIMEDOUT on native
+expiration. UINT32_MAX is reserved, not an accepted finite duration.
+Linux uses CLOCK_MONOTONIC with pthread condition attributes; Windows
+uses native relative condition wait and macOS the native relative pthread
+wait (those native platforms have not been runtime-tested here).
+AssetServer uses a distinct completion condition and only signals it
+when an owner is actually waiting.

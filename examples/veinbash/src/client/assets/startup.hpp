@@ -10,6 +10,11 @@ inline constexpr uint32_t startup_pending=8;
 inline constexpr size_t startup_path_bytes=1024;
 inline constexpr uint64_t startup_timeout_ms=5000;
 
+inline void wait_startup_completion(assets::AssetServer *server,uint64_t start){
+    const auto elapsed=SDL_GetTicks()-start;
+    if(elapsed<startup_timeout_ms)
+        assets::asset_wait_completion(server,uint32_t(startup_timeout_ms-elapsed));
+}
 // Blocking, bounded startup only, before borrowed world data is published.
 // BUSY means the bounded wait expired, not that admission should be retried.
 inline assets::AssetStatus wait_asset(assets::AssetServer *server,assets::AssetHandle handle,uint64_t start){
@@ -20,7 +25,7 @@ inline assets::AssetStatus wait_asset(assets::AssetServer *server,assets::AssetH
         if(status!=assets::ASSET_OK)return status;
         if(!info.pending)return info.state==assets::ASSET_READY?assets::ASSET_OK:
             info.error.status==assets::ASSET_OK?assets::ASSET_INVALID:info.error.status;
-        if(!published)SDL_Delay(1);
+        if(!published)wait_startup_completion(server,start);
     }while(SDL_GetTicks()-start<startup_timeout_ms);
     return assets::ASSET_BUSY;
 }
@@ -48,7 +53,7 @@ inline bool request_ready(assets::AssetServer *server,assets::AssetTypeId type,c
     // A canceled worker may still be unwinding. Do not extend the deadline;
     // server destruction owns any remaining asynchronous cleanup.
     while(assets::asset_stats(server).pending&&SDL_GetTicks()-start<startup_timeout_ms)
-        if(!assets::asset_pump(server,startup_pending))SDL_Delay(1);
+        if(!assets::asset_pump(server,startup_pending))wait_startup_completion(server,start);
     return false;
 }
 } // namespace veingine::examples::veinbash
