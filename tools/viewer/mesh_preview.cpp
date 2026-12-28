@@ -108,7 +108,7 @@ bool mesh_preview_create(MeshPreview *m,assets::AssetServer *server,assets::Asse
     if(assets::asset_register(server,r::mesh_file_asset_loader(&m->settings),&m->mesh_type)!=assets::ASSET_OK||
        assets::asset_register(server,r::skin_palette_asset_loader(),&m->palette_type)!=assets::ASSET_OK||
        assets::asset_register(server,r::pbr_material_asset_loader(),&m->material_type)!=assets::ASSET_OK)return false;
-    m->world=e::ecs_create({1,8,8});m->hierarchy=scene::hierarchy_create(1);
+    m->world=e::ecs_create({1,scene::scene_component_count+r::runtime_component_count,8});m->hierarchy=scene::hierarchy_create(1);
     scene::SceneComponents scene_ids{};
     if(!m->world||!m->hierarchy||scene::scene_register(m->world,&scene_ids)!=e::ECS_OK||r::render_register(m->world,scene_ids,&m->ids)!=e::ECS_OK||
        e::ecs_spawn(m->world,{&m->ids.mesh,1},&m->subject)!=e::ECS_OK)return false;

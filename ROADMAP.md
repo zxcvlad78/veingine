@@ -260,6 +260,11 @@
 - [x] Viewer: asynchronous typed VMAT PBR/terrain inspection through shared
   ECS MeshRenderer and native material binding; explicit configurable kind
   mappings, actual SDL input/orbit, cancel/failure/recovery and remount.
+- [x] 3D: configurable bounded unshadowed PBR point sources, single native
+  sparse ECS extraction, conservative range/frustum culling and required
+  scene Transform. Actual GL mixed directional/point, shadow independence,
+  HDR, alpha/skin/orthographic, preview isolation and capacity rejection;
+  one uniform upload, measured 100k sparse source extraction.
 - [ ] 3D: further LOD/particles and advanced material/lighting features.
 - [ ] 2D/3D: advance batching, materials, lighting/shadows, culling, animated
   assets, transparent rendering, particles, LOD/streaming, profiling actual

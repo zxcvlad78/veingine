@@ -16,7 +16,7 @@ using namespace veingine::renderer3d;
     } while (0)
 int main() {
     namespace ecs=veingine::ecs;namespace scene=veingine::scene;
-    auto *small=ecs::ecs_create({2,7,4});scene::SceneComponents scene_ids{};
+    auto *small=ecs::ecs_create({2,scene::scene_component_count+runtime_component_count-1,4});scene::SceneComponents scene_ids{};
     CHECK(small&&scene::scene_register(small,&scene_ids)==ecs::ECS_OK);
     const auto before=ecs::ecs_stats(small);RenderComponents unchanged{};unchanged.skin=77;
     CHECK(render_register(small,scene_ids,&unchanged)==ecs::ECS_LIMIT&&unchanged.skin==77&&

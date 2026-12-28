@@ -1,12 +1,14 @@
 #include "veingine/renderer3d/material.hpp"
 #include "bend_shader.hpp"
 #include "lit_pass.hpp"
+#include "point_light_pass.hpp"
 #include "veingine/graphics/detail/gl.hpp"
 #include "veingine/graphics/shader.hpp"
 #include "veingine/scene/transform.hpp"
 #include <float.h>
 #include <math.h>
 #include <string.h>
+#include <stdlib.h>
 namespace veingine::renderer3d {
 using graphics::RenderError;
 using graphics::shader_destroy;
@@ -19,7 +21,7 @@ using graphics::detail::render_fail;
 
 
 
-bool lit_program_create(LitProgram *out, RenderError *error) {
+bool lit_program_create(LitProgram *out, RenderError *error,uint32_t point_capacity) {
     if (!out || out->id)
         return render_fail(error, "invalid lit program");
     const char *vs = R"(#version 330 core
@@ -92,6 +94,10 @@ uniform vec4 normal_motion; // two repeat scales, layer mix, environment specula
 uniform vec4 normal_phase; // wrapped UV phases for each layer
 uniform vec4 tint;
 uniform vec3 light_direction,light_color,ambient;
+#ifdef VNG_POINT_CAPACITY
+uniform int point_count;
+uniform vec4 point_data[2*VNG_POINT_CAPACITY];
+#endif
 uniform float shadow_bias;
 uniform bool shadow_receiver_plane;
 uniform vec2 shadow_receiver_params[4]; // normalized world bias, bounded correction
@@ -384,6 +390,21 @@ void layered_surface(vec3 geometric_N,out vec3 albedo_value,out vec3 orm_value,o
                           coherent_noise(world_position.xz*layer_macro.x));
     normal_value=map_normal(geometric_N,coord,safe_normal(tangent_normal));
 }
+vec3 pbr_direct(vec3 base,vec3 N,vec3 v,vec3 l,float metallic,float rough,float NoL,float NoV){
+    vec3 h=safe_normal(v+l);
+    float NoH=max(dot(N,h),0.0),VoH=clamp(dot(v,h),0.0,1.0);
+    float a=rough*rough,a2=a*a;
+    float denom=NoH*NoH*(a2-1.0)+1.0;
+    float D=a2/(PI*denom*denom);
+    float ggxV=NoL*sqrt(NoV*NoV*(1.0-a2)+a2);
+    float ggxL=NoV*sqrt(NoL*NoL*(1.0-a2)+a2);
+    float Vis=0.5/max(ggxV+ggxL,1e-7);
+    vec3 F0=mix(vec3(0.04),base,metallic);
+    float f=1.0-VoH,f2=f*f;
+    vec3 F=F0+(1.0-F0)*f2*f2*f;
+    vec3 diffuse=(1.0-F)*(1.0-metallic)*base/PI;
+    return diffuse+D*Vis*F;
+}
 vec3 pbr_light(vec3 base,vec3 N,vec3 orm,vec3 world_dx,vec3 world_dy){
     vec3 v=dot(ortho_to_eye,ortho_to_eye)>0.0?ortho_to_eye:safe_normal(eye-world_position),l=light_direction;
     float NoL=max(dot(N,l),0.0),NoV=max(dot(N,v),0.0);
@@ -395,20 +416,28 @@ vec3 pbr_light(vec3 base,vec3 N,vec3 orm,vec3 world_dx,vec3 world_dy){
     if((pbr_maps&8u)!=0u) base*=mix(vec3(1),instance_appearance?appearance_team:pbr_team,texture(team_mask,uv).a*team_strength);
     vec3 direct=vec3(0);
     if(NoL>0.0&&NoV>0.0){
-        vec3 h=safe_normal(v+l);
-        float NoH=max(dot(N,h),0.0),VoH=clamp(dot(v,h),0.0,1.0);
-        float a=rough*rough,a2=a*a;
-        float denom=NoH*NoH*(a2-1.0)+1.0;
-        float D=a2/(PI*denom*denom);
-        float ggxV=NoL*sqrt(NoV*NoV*(1.0-a2)+a2);
-        float ggxL=NoV*sqrt(NoL*NoL*(1.0-a2)+a2);
-        float Vis=0.5/max(ggxV+ggxL,1e-7);
-        vec3 F0=mix(vec3(0.04),base,metallic);
-        float f=1.0-VoH,f2=f*f;
-        vec3 F=F0+(1.0-F0)*f2*f2*f;
-        vec3 diffuse=(1.0-F)*(1.0-metallic)*base/PI;
-        direct=(diffuse+D*Vis*F)*light_color*NoL*visibility(world_dx,world_dy);
+        direct=pbr_direct(base,N,v,l,metallic,rough,NoL,NoV)*light_color*NoL*visibility(world_dx,world_dy);
     }
+#ifdef VNG_POINT_CAPACITY
+    if(NoV>0.0) for(int i=0;i<point_count;++i){
+        vec4 position_range=point_data[2*i],intensity_radius=point_data[2*i+1];
+        vec3 delta=position_range.xyz-world_position;
+        // Scale the norm before squaring to avoid overflow in length(delta).
+        float scale=max(max(abs(delta.x),abs(delta.y)),abs(delta.z));
+        if(!(scale>0.0&&scale<position_range.w))continue;
+        vec3 scaled=delta/scale;
+        float scaled_length=length(scaled),distance=scale*scaled_length;
+        if(!(distance>0.0&&distance<position_range.w))continue;
+        vec3 local_l=scaled/scaled_length;
+        float local_NoL=max(dot(N,local_l),0.0);
+        if(local_NoL<=0.0)continue;
+        float ratio=distance/position_range.w,ratio2=ratio*ratio;
+        float fade=1.0-ratio2*ratio2;
+        float inverse_distance=1.0/max(distance,intensity_radius.w);
+        vec3 local_intensity=(intensity_radius.rgb*inverse_distance)*inverse_distance;
+        direct+=pbr_direct(base,N,v,local_l,metallic,rough,local_NoL,NoV)*local_intensity*local_NoL*(fade*fade);
+    }
+#endif
     // Ambient is a caller-provided approximation of indirect diffuse light;
     // AO affects only this contribution, not direct light or emission.
     vec3 indirect=ambient;
@@ -482,8 +511,36 @@ void main(){
     fragment=vec4(pbr_encode?encode_srgb(color):color,pbr_alpha_cutoff>0.0?1.0:base.a);
 })";
     LitProgram p{};
-    if (!shader_link_source(vs, fs, &p.id, error))
-        return false;
+    p.point_capacity=point_capacity;
+    char *point_source=nullptr;
+    if(point_capacity){
+        if(!gl_begin(error))return false;
+        GLint limit{};
+        glGetIntegerv(GL_MAX_FRAGMENT_UNIFORM_COMPONENTS,&limit);
+        if(!gl_ok(error,"point lighting uniform limit"))return false;
+        if(limit<=0||point_capacity>uint32_t(limit)/point_light_floats)
+            return render_fail(error,"point lighting capacity exceeds fragment uniform limit");
+        // GLSL requires the version directive to precede a generated define.
+        constexpr char version[]="#version 330 core\n";
+        constexpr size_t prefix=sizeof(version)-1;
+        if(strncmp(fs,version,prefix)!=0)return render_fail(error,"invalid lit shader version");
+        char define[64];
+        const int chars=snprintf(define,sizeof(define),"#define VNG_POINT_CAPACITY %u\n",point_capacity);
+        if(chars<=0||size_t(chars)>=sizeof(define))return render_fail(error,"invalid point lighting define");
+        const size_t size=strlen(fs)+size_t(chars)+1;
+        point_source=static_cast<char *>(malloc(size));
+        if(!point_source)return render_fail(error,"point lighting shader allocation failed");
+        memcpy(point_source,fs,prefix);
+        memcpy(point_source+prefix,define,size_t(chars));
+        memcpy(point_source+prefix+size_t(chars),fs+prefix,strlen(fs+prefix)+1);
+    }
+    const bool linked=shader_link_source(vs,point_source?point_source:fs,&p.id,error);
+    free(point_source);
+    if(!linked)return false;
+    if(point_capacity){
+        p.point_count=glGetUniformLocation(p.id,"point_count");
+        p.point_data=glGetUniformLocation(p.id,"point_data[0]");
+    }
     p.view = glGetUniformLocation(p.id, "view_projection");
     p.model = glGetUniformLocation(p.id, "model");
     p.frame_mix = glGetUniformLocation(p.id, "frame_mix");
@@ -555,7 +612,7 @@ void main(){
     p.skin_enabled = glGetUniformLocation(p.id, "skin_enabled");
     p.skin_palette = glGetUniformLocation(p.id, "skin_palette");
     const bool uniforms_ok = gl_ok(error, "lit program uniforms");
-    if (!uniforms_ok || p.view < 0 || p.model < 0 || p.frame_mix < 0 || p.instanced < 0 || p.texture < 0 ||
+    if (!uniforms_ok || (point_capacity&&(p.point_count<0||p.point_data<0)) || p.view < 0 || p.model < 0 || p.frame_mix < 0 || p.instanced < 0 || p.texture < 0 ||
         p.textured < 0 || p.tint < 0 || p.instance_appearance < 0 || p.light_direction < 0 || p.light_color < 0 || p.ambient < 0 ||
         p.shadow_map < 0 || p.has_shadow < 0 || p.light_matrix < 0 || p.shadow_bias < 0 || p.shadow_receiver_plane<0 || p.shadow_receiver_params<0 ||
         p.pbr_enabled < 0 || p.pbr_encode < 0 || p.eye < 0 || p.ortho_to_eye < 0 || p.pbr_scalar < 0 || p.pbr_emissive < 0 ||
@@ -689,7 +746,7 @@ bool pbr_layer_textures_valid(const Material3D &m) {
 bool detail::lit_draw_scoped(AlphaBlendState *alpha_pass,const LitProgram &p, const Mesh3D &mesh, const Material3D &material,
               const DirectionalLightParams &light, const DirectionalShadow *shadow, const float view[16],
               const float model[16], float frame_mix, bool instanced, RenderError *e,
-              const float camera_position[3], const SkinPalette *palette,double visual_seconds,const PbrWind *wind,const LitDrawRange *range,bool orthographic) {
+              const float camera_position[3], const SkinPalette *palette,double visual_seconds,const PbrWind *wind,const LitDrawRange *range,bool orthographic,const PointLightSpan *direct_points) {
     if (!p.id || !mesh.vao || !mesh.layout_valid ||
         (material.albedo && (!material.albedo->id || !mesh.textured)) || !finite_array(view, 16) ||
         !finite_array(model, 16) || !finite_array(material.tint, 4) || !finite_array(light.direction, 3) ||
@@ -810,6 +867,9 @@ bool detail::lit_draw_scoped(AlphaBlendState *alpha_pass,const LitProgram &p, co
     const float length = hypotf(hypotf(light.direction[0], light.direction[1]), light.direction[2]);
     if (length <= 0 || !isfinite(length))
         return render_fail(e, "invalid direction");
+    // Direct draws bind only after all mesh/material/view checks succeed.
+    // ECS pass uploads once before its already-collected batches instead.
+    if(direct_points&&!detail::lit_points_bind(p,*direct_points,e))return false;
     if (!gl_begin(e))
         return false;
     glUseProgram(p.id);
@@ -962,10 +1022,10 @@ bool detail::lit_draw_scoped(AlphaBlendState *alpha_pass,const LitProgram &p, co
 bool lit_draw(const LitProgram &p,const Mesh3D &mesh,const Material3D &material,
               const DirectionalLightParams &light,const DirectionalShadow *shadow,const float view[16],
               const float model[16],float frame_mix,bool instanced,RenderError *e,const float camera_position[3],
-              const SkinPalette *palette,double visual_seconds,const PbrWind *wind,const LitDrawRange *range,bool orthographic){
+              const SkinPalette *palette,double visual_seconds,const PbrWind *wind,const LitDrawRange *range,bool orthographic,PointLightSpan points){
     detail::AlphaBlendState alpha{};
     const bool success=detail::lit_draw_scoped(&alpha,p,mesh,material,light,shadow,view,model,frame_mix,instanced,e,
-                                             camera_position,palette,visual_seconds,wind,range,orthographic);
+                                             camera_position,palette,visual_seconds,wind,range,orthographic,&points);
     const bool restored=detail::alpha_blend_end(alpha,success?e:nullptr);
     return success&&restored;
 }

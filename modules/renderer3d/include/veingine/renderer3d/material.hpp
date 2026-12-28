@@ -6,6 +6,7 @@
 #include "veingine/renderer3d/mesh.hpp"
 #include "veingine/renderer3d/camera.hpp"
 #include "veingine/renderer3d/skin.hpp"
+#include "veingine/renderer3d/point_light.hpp"
 
 namespace veingine::renderer3d {
 // Explicit material modes. The legacy directional path is retained for existing
@@ -106,6 +107,8 @@ struct LitProgram {
     int cascade_count{},cascade_matrices{},cascade_far{},cascade_eye{},cascade_forward{},cascade_near{},cascade_blend{};
     int shadow_receiver_plane{},shadow_receiver_params{};
     int ortho_to_eye{};
+    uint32_t point_capacity{};
+    int point_count{},point_data{};
 };
 struct Material3D {
     const graphics::Texture *albedo;
@@ -168,7 +171,9 @@ struct DirectionalShadow {
     const ShadowCascades *cascades{}; // optional borrowed camera-slice metadata
     ShadowReceiverPlane receiver_plane{}; // optional, legacy normalized bias otherwise
 };
-bool lit_program_create(LitProgram *, graphics::RenderError *);
+// Zero capacity preserves the original shader without a local-light branch.
+// The caller chooses a budget; creation fails if the driver cannot link it.
+bool lit_program_create(LitProgram *, graphics::RenderError *,uint32_t point_capacity=0);
 void lit_program_destroy(LitProgram *);
 // The caller owns render target/state, mesh, textures, and program.
 // view_projection and model are column-major. Non-instanced model is nonsingular affine.
@@ -202,5 +207,5 @@ bool lit_draw(const LitProgram &, const Mesh3D &, const Material3D &, const Dire
               float frame_mix, bool instanced, graphics::RenderError *,
               const float camera_position[3] = nullptr, const SkinPalette *palette = nullptr,
               double visual_seconds = 0,const PbrWind *wind=nullptr,const LitDrawRange *range=nullptr,
-              bool orthographic=false);
+              bool orthographic=false,PointLightSpan points={});
 } // namespace veingine::renderer3d

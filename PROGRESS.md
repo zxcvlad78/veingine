@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V284 — bounded multiline retained text and tooltips (28.12.2026). Ранее записанные
+Текущий проверенный срез: V285 — bounded ECS PBR point lights (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -25,12 +25,76 @@
   измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний full verified build V226: Werror SDL/Mesa main suite
-  266/266 + separate SDK/audio3/3 (269/269) with PkgConfig disabled,
-  actual graphics and local TLS multiplayer included; targeted ASan/UBSan19/19.
-  Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
-  pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
-  текущий бинарник не затронуты.
+- Последний full verified build V285: Linux Release Werror CPU267/267,
+  actual SDL/Mesa GL40/40 и inner relocated SDK12/12. Standalone
+  renderer3d Debug ASan/UBSan CPU11/11 и actual GL10/10; LSan disabled.
+  Official Bullet/Jolt/Box2D3 optional backends included in root configuration;
+  .NET native runtime cross-platform, owner GPU и stable binary не проверялись
+  заново здесь. Не утверждаем готовность всей игры или публичного WAN.
+
+### 28 декабря — V285: bounded ECS PBR point lights
+
+- Реальный baseline SDL/Mesa GL3.3/llvmpipe64×64: no-light RGB0/0/0
+  digest6927fac75e74a325; directional68/39/20 digest77fd67cdecb4c92d.
+  Новый optional native shader budget (нулевой по умолчанию), driver uniform
+  limit + actual link, 2 vec4/light. PointLight sparse ECS runtime component
+  с required Transform; позиция из GlobalTransform, world range/radius,
+  linear RGB intensity. Unshadowed softened inverse-square range fade,
+  shared GGX/Smith/Schlick, directional shadows only sun. Общая валидация
+  finite/negative/range/radius/peak, dedicated point_light.cpp/hpp; snapshot
+  списка один раз на world pass, без per-frame heap, per-object light upload
+  или второго состояния камеры/сущности. Explicit capacity overflow
+  (GPU или scratch) rejects before any mesh draw; previews explicitly reset
+  zero, direct validates before upload. Legacy no-light shader omits branch
+  and skips extraction. No portable schema, spot/point shadows, clustered
+  selection, actual Veinbash torches or owner GPU acceptance yet.
+- Actual SDL/Mesa GL: default and positive-capacity empty program black
+  and directional frame byte digests exact; near red154/0/0, far31/0/0,
+  outside black, two colored lights154/0/116. Actual shadow-depth target
+  blocked directional green while red-only frame exact; alpha .5 red77
+  vs154, depth/blend state restored; RGBA16F actual HDR value2.414062.
+  Animated skinned mesh point frame exact rigid translated reference
+  9b80eb378f25bafd (0 differing bytes). ECS orthographic, visible/cull,
+  outside-origin overlapping sphere, actual parent move/visibility,
+  hidden-invalid behavior, visible invalid and both budgets fail before
+  draws, despawn/reset/preview no stale lights; data test invalid radii,
+  intensity, NaN and overflow preserves packed output.
+- Culling refinement preserves exact native frames/counters and moves valid
+  off-frustum rejection before ancestor visibility lookup. Five serialized
+  AB/BA process pairs, 61 render_pass samples, actual sparse PointLight+scene
+  world, one visible source, no meshes (extraction + uniform bind only).
+  At 100k actual sources p50/p95 6.160862/7.036893→2.698521/2.970481ms;
+  10k .604651/.644036→.261369/.303087ms; 100 .006533/.006633→.003287/.003346.
+  ECS16,404,740B and renderer scratch1,184B exact vs trial (4 packed lights
+  128B); no retained extra allocation. Shader disabled ~.0007ms independent
+  of source count. This is query/collection cost, not 100k simultaneously
+  shaded lights or complete game FPS.
+- Initial root GPU regression обнаружил семь Viewer smoke failures: скопированная
+  ёмкость ECS8 не оставляла места пятому renderer component. Viewer теперь
+  использует scene_component_count + runtime_component_count, test limit
+  вычисляется из тех же деклараций, no hidden extra reservation.
+- Final actual three additional 100k extraction runs 2.785395/3.250786ms
+  median p50/p95; one run p95 6.287533ms, so tail not universally bounded.
+  Real one full-screen RGBA16F plane with draw+glFinish, cloud software GL
+  256×256 medians p50/p95 ms: capacity0 1.012/1.606; enabled0
+  1.072/2.118, one1.423/2.186, four2.369/3.806, 16 6.273/9.576,
+  32 11.252/17.838. Shader fragment cost grows with visible local lights;
+  budget not chosen for owner GPU, clustered selection still open.
+- Final root cold Werror1088 + final42 шагов, CPU267/267 (44.77s),
+  actual GL40/40 (148.61s, all seven repaired Viewer tests pass),
+  SDK inner12/12 (new public header present in relocated install).
+  Standalone Debug ASan/UBSan11/11 CPU (14.53s) +10/10 real SDL/Mesa GL
+  (5.52s), LSan disabled. CPU preset includes point_light_data test; actual
+  procedural_style/module_boundaries pass. Native game river1411ticks,
+  9 draws/48556 triangles/payload904144B unchanged; render scratch
+  1027736→1027760B (+24B fixed descriptor/stats, not per entity); actual
+  960×640 image compared to V284: 3/614400 RGB pixels differ, art unchanged.
+  No owner GPU, native Windows/macOS or game FPS claim.
+- [API contract](docs/scene.md#optional-bounded-pbr-point-sources-v285) and
+  [measurements](docs/validation.md#v285--bounded-ecs-pbr-point-sources).
+  Next: portable authored PointLight via shared ECSDB schema + example,
+  then further measured renderer/core work. Editor deferred.
+
 
 ### 28 декабря — V284: bounded multiline retained text и tooltip
 

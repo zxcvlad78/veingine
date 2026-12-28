@@ -2572,3 +2572,124 @@ standalone actual SDL/Mesa GL7/7 (5.86s). Actual Veinbash river scene
 1411ticks,9 draws,48,556 triangles,904,144 B asset payload/1,027,736 B
 render scratch; 3/614,400 differing RGB pixels vs V283. Owner GPU,
 native Windows/macOS and production FPS not verified here.
+
+## V285 — bounded ECS PBR point sources
+
+Actual Release SDL/OpenGL 3.3 context (Mesa llvmpipe, LLVM19.1.7);
+reported fragment uniform components16,384, UBO block65,536 bytes and
+90 UBO bindings. Program uses ordinary uniforms, not a UBO or guessed
+hardware budget; explicit maximum is checked and actual link can reject.
+Default capacity zero generates no point loop. Reproduce in a real
+display/context (owner GPU only with consent):
+```sh
+ctest --test-dir build -N -R '^veingine_point_light(_data)?_test$'
+ctest --test-dir build --output-on-failure -R '^veingine_point_light(_data)?_test$'
+```
+
+Actual 64x64 direct PBR plane; same native target and centered light
+range, roughness and material; exact native RGBA frame hashes from
+FNV-1a test. Color output below is linear RGBA8 unless stated otherwise.
+
+| Case | Center RGB | Actual RGBA digest |
+|:---|---:|:---|
+| No lights, legacy or enabled zero | 0,0,0 | 6927fac75e74a325 |
+| Directional, legacy or enabled zero | 68,39,20 | 77fd67cdecb4c92d |
+| Near red point only | 154,0,0 | fbb106c73106c765 |
+| Red + blue points | 154,0,116 | 3145c67f414a14ed |
+| Red + green directional | 154,39,0 | 81bd21373fdcdb4d |
+| Red + shadowed green directional | 154,0,0 | fbb106c73106c765 |
+| Shadowed directional only | 0,0,0 | 6927fac75e74a325 |
+| Half-alpha red point | 77,0,0 | adf34c2072409cf5 |
+| Far red point | 31,0,0 | ffb81729bba2344d |
+| Outside range/reset | 0,0,0 | 6927fac75e74a325 |
+
+The first two match the actual V284 native baseline. Directional shadow
+uses a real filled depth target; does not shadow the point contribution.
+RGBA16F bright point center2.414062, finite and >1 before post. Skin palette
+from typed native AssetServer VRIG with translated second joint and actual
+GL skinned mesh gives identical frame9b80eb378f25bafd to independent rigid
+translation (zero byte differences). A direct failure with an invalid
+material does not bind point uniforms; actual source-over alpha restores
+original blend/depth state. Native CPU pack validates finite values, radii,
+ranges, negative/overflow and non-mutating rejection.
+
+Actual ECS renderer: two lights + offscreen third, hidden source, sphere
+overlap with offscreen center, capacity overflow before mesh draw (both
+program and scratch limits), parent moves out/back/hidden, hidden invalid
+source excluded, visible invalid fails, despawn, explicit preview no points,
+disabled shader and zero point frames. Parent movement back returns
+full frame digest b30e2e7d2bc83d55; disabling or despawning all sources
+returns black 6927fac75e74a325. No fake geometry/emissive substitution.
+
+### Extraction scale
+
+Native Release actual ECS sparse PointLight with actual hierarchy global
+matrices, exactly one light visible and all others outside camera; no mesh
+draws (measure collection + one uniform bind, no fragment shading, setup
+and hierarchy update outside timed loop). Five serial baseline/refined
+AB/BA pairs; 61 interleaved enabled and disabled pass samples per process.
+Medians of process p50/p95, milliseconds:
+
+| Source count | Initial trial | Refined |
+|---:|---:|---:|
+| 100 | .006533 / .006633 | .003287 / .003346 |
+| 10,000 | .604651 / .644036 | .261369 / .303087 |
+| 100,000 | 6.160862 / 7.036893 | 2.698521 / 2.970481 |
+
+At 100k exact requested ECS16,404,740B and scratch1,184B in both
+implementations; the latter includes 128B for four packed records.
+Valid offscreen range rejection avoids redundant scene visibility
+queries; same exact accepted/culled counts. Baseline program without
+point feature skips sparse collection (around .0007ms in this test).
+All visible points are still limited by configured uniform and packed
+storage capacity; full-scale visible lighting needs a different spatial
+selection strategy. No claims about owner GPU, graphics quality, actual
+100k simultaneous lit meshes or production FPS.
+
+
+Initial full GL review caught Viewer's fixed ECS component capacity of eight:
+seven genuine Viewer smoke paths failed registration with the added native
+component. Replaced that capacity by the sum of the owning module declaration
+counts; visibility failure fixture now derives one-less budget. The native
+point fixture itself uses the exact declared scene+render budget.
+
+Three final-source additional 100k runs had median p50/p95
+2.785395/3.250786ms (one p95 reached6.287533ms); requested storage unchanged.
+No universal latency promise.
+
+### Fragment shading cost with an explicit visible-light budget
+
+Actual native SDL/Mesa GL, one full-viewport plane, RGBA16F, fixed camera,
+directional + ambient base and 32-capacity program. 31 serialized
+alternating draws per mode, three processes; clear, draw, glFinish timed,
+so these include software driver work and transfer/synchronization cost.
+Medians of process p50/p95, milliseconds:
+
+| Visible points / shader | 64×64 | 256×256 |
+|:---|---:|---:|
+| Off (legacy shader) | .217196 / .318326 | 1.011974 / 1.606316 |
+| Enabled 0 | .214962 / .283771 | 1.071686 / 2.117954 |
+| 1 | .255568 / .335889 | 1.422964 / 2.185621 |
+| 4 | .369872 / .580476 | 2.369075 / 3.806195 |
+| 16 | .880086 / 1.044706 | 6.273329 / 9.575927 |
+| 32 | 1.526887 / 1.859580 | 11.251653 / 17.837741 |
+
+Center float HDR color finite, monotonically increasing, both zero-point
+programs identical. The full-screen cost grows with visible light count;
+this does not establish a safe owner-GPU budget or a performance claim
+for a full game scene. Clustered/tiled/spatial light selection is separate.
+
+### Final regression and native scene
+
+Root Linux Release Werror cold1088 plus final42 incremental steps; final
+CPU267/267 (44.77s) including procedural style/module boundaries and
+nested relocated SDK12/12 with point_light.hpp installed. Actual SDL/Mesa
+GL40/40 (148.61s), including all seven repaired Viewer smoke paths.
+Standalone renderer3d Debug ASan/UBSan CPU11/11 (14.53s), actual GL10/10
+(5.52s); LSan disabled, driver not instrumented. No leak-free claim.
+The root actual Veinbash river scene reached its flooded deck in1411
+ticks; 9 submitted meshes/draws, 48,556 triangles and 904,144 B asset
+payload unchanged. Fixed renderer scratch1,027,736→1,027,760 B (+24 B);
+V284 vs V285 native RGB960×640 frame 3/614,400 pixels differ,
+max channel difference78. Point-light content is not authored in this
+game scene yet. Owner supervised hardware tests remain open.

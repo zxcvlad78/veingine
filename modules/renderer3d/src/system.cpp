@@ -3,6 +3,7 @@
 #include "render_resources.hpp"
 #include "depth_order.hpp"
 #include "lit_pass.hpp"
+#include "point_light_pass.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/query.hpp"
 #include "veingine/graphics/asset.hpp"
@@ -27,7 +28,8 @@ struct MeshKey {
     const SkinRenderer *skin;
 };
 struct RenderScratch {
-    uint32_t max, max_skinned;
+    uint32_t max, max_skinned,max_point_lights;
+    float *points;
     const assets::AssetServer *assets;
     assets::AssetTypeId mesh_type, texture_type, material_type;
     MeshKey *meshes;
@@ -43,19 +45,22 @@ ecs::EcsStatus render_register(ecs::EcsWorld *w, const scene::SceneComponents &s
         {sizeof(Camera3D),alignof(Camera3D),ecs::ECS_ARCHETYPE},
         {sizeof(MeshRenderer),alignof(MeshRenderer),ecs::ECS_ARCHETYPE},
         {sizeof(DirectionalLight),alignof(DirectionalLight),ecs::ECS_ARCHETYPE},
-        {sizeof(SkinRenderer),alignof(SkinRenderer),ecs::ECS_ARCHETYPE}};
+        {sizeof(SkinRenderer),alignof(SkinRenderer),ecs::ECS_ARCHETYPE},
+        {sizeof(PointLight),alignof(PointLight),ecs::ECS_SPARSE}};
+    static_assert(sizeof(descs)/sizeof(*descs)==runtime_component_count);
     const scene::Transform identity{};
     const ecs::EcsBundleRequirement reqs[]{{0,scene.local,false,&identity},
                                           {1,scene.local,false,&identity},
-                                          {2,scene.local,false,&identity}};
+                                          {2,scene.local,false,&identity},
+                                          {4,scene.local,false,&identity}};
     ecs::EcsComponent registered[sizeof(descs)/sizeof(*descs)]{};
     const auto status=ecs::ecs_register_bundle(w,descs,sizeof(descs)/sizeof(*descs),reqs,sizeof(reqs)/sizeof(*reqs),registered);
-    if(status==ecs::ECS_OK)*out={scene,registered[0],registered[1],registered[2],registered[3]};
+    if(status==ecs::ECS_OK)*out={scene,registered[0],registered[1],registered[2],registered[3],registered[4]};
     return status;
 }
 RenderScratch *render_create(uint32_t max, const assets::AssetServer *server, assets::AssetTypeId mesh_type,
                              assets::AssetTypeId texture_type, assets::AssetTypeId material_type,
-                             uint32_t max_skinned,uint32_t material_cache_entries) {
+                             uint32_t max_skinned,uint32_t material_cache_entries,uint32_t max_point_lights) {
     if (!max || max_skinned > max || !server ||
         !assets::asset_type_matches(server, mesh_type, mesh_asset_type_tag()) ||
         !assets::asset_type_matches(server, texture_type, graphics::texture_asset_type_tag()) ||
@@ -72,6 +77,7 @@ RenderScratch *render_create(uint32_t max, const assets::AssetServer *server, as
         return nullptr;
     r->max = max;
     r->max_skinned = max_skinned;
+    r->max_point_lights=max_point_lights;
     r->assets = server;
     r->mesh_type = mesh_type;
     r->texture_type = texture_type;
@@ -81,13 +87,20 @@ RenderScratch *render_create(uint32_t max, const assets::AssetServer *server, as
     const size_t batch_bytes = rigid_bytes > skin_bytes ? rigid_bytes : skin_bytes;
     r->stats.allocated_bytes = sizeof(RenderScratch) +
                                size_t(max) * (sizeof(MeshKey) + sizeof(Instance3D)) + batch_bytes;
+    constexpr size_t point_bytes=point_light_floats*sizeof(float);
+    if(size_t(max_point_lights)>(SIZE_MAX-r->stats.allocated_bytes)/point_bytes){
+        render_destroy(r);return nullptr;
+    }
+    const size_t points_bytes=size_t(max_point_lights)*point_bytes;
+    r->stats.allocated_bytes+=points_bytes;
     if(!detail::material_storage_create(&r->materials,material_cache_entries,max,&r->stats.allocated_bytes)){
         render_destroy(r);return nullptr;
     }
     r->meshes = static_cast<MeshKey *>(malloc(size_t(max) * sizeof(MeshKey)));
     r->mesh_instances = static_cast<Instance3D *>(malloc(size_t(max) * sizeof(Instance3D)));
     r->batch = malloc(batch_bytes);
-    if (!r->meshes || !r->mesh_instances || !r->batch) {
+    if(points_bytes)r->points=static_cast<float *>(malloc(points_bytes));
+    if (!r->meshes || !r->mesh_instances || !r->batch || (points_bytes&&!r->points)) {
         render_destroy(r);
         return nullptr;
     }
@@ -99,6 +112,7 @@ void render_destroy(RenderScratch *r) {
     free(r->meshes);
     free(r->mesh_instances);
     free(r->batch);
+    free(r->points);
     detail::material_storage_destroy(&r->materials);
     free(r);
 }
@@ -107,7 +121,7 @@ namespace detail {
 bool render_components_valid(const ecs::EcsWorld *w, const RenderComponents &ids) {
     const ecs::EcsComponent components[]{
         ids.scene.local, ids.scene.global, ids.scene.parent, ids.scene.visibility,
-        ids.camera,      ids.mesh,         ids.light,        ids.skin};
+        ids.camera,      ids.mesh,         ids.light,        ids.skin,ids.point_light};
     for (size_t i = 0; i < sizeof(components) / sizeof(components[0]); ++i)
         for (size_t j = 0; j < i; ++j)
             if (components[i] == components[j])
@@ -120,7 +134,8 @@ bool render_components_valid(const ecs::EcsWorld *w, const RenderComponents &ids
            ecs::ecs_component_matches(
                w, ids.light, {sizeof(DirectionalLight), alignof(DirectionalLight), ecs::ECS_ARCHETYPE}) &&
            ecs::ecs_component_matches(w, ids.skin,
-                                      {sizeof(SkinRenderer), alignof(SkinRenderer), ecs::ECS_ARCHETYPE});
+                                      {sizeof(SkinRenderer), alignof(SkinRenderer), ecs::ECS_ARCHETYPE}) &&
+           ecs::ecs_component_matches(w,ids.point_light,{sizeof(PointLight),alignof(PointLight),ecs::ECS_SPARSE});
 }
 bool mesh_geometry_valid(const MeshRenderer &m, const Mesh3D &mesh, const scene::Matrix4 &mat) {
     if (!mesh.vao || !mesh.layout_valid || m.frame_a >= mesh.frames || m.frame_b >= mesh.frames ||
@@ -363,7 +378,8 @@ void sort_transparent_keys(RenderScratch *r,uint32_t begin){
 bool draw_collected(RenderScratch *r,uint32_t opaque_count,uint32_t transparent_begin,detail::MaterialCache &material_cache,
                     const Matrix4 &vp, const View3D &view, const DirectionalLightParams &lighting,
                     const LitProgram &program, const DirectionalShadow *shadow,
-                    graphics::RenderError *error, double visual_seconds,const PbrWind *wind) {
+                    graphics::RenderError *error, double visual_seconds,const PbrWind *wind,PointLightSpan points) {
+    if(!detail::lit_points_bind(program,points,error))return false;
     const bool sorted = algorithm::group_sort(
         r->meshes, opaque_count, [](const MeshKey &a, const MeshKey &b) { return compare(a, b); });
     const uint32_t transparent_count=r->max-transparent_begin;
@@ -489,6 +505,11 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
     if (ecs::ecs_query_begin(w, {&ids.mesh, 1}, {}, &query) != ecs::ECS_OK)
         return graphics::detail::render_fail(error, "mesh query");
     r->stats = {0, 0, 0, 0, r->stats.allocated_bytes};
+    if(program.point_capacity){
+        const uint32_t capacity=r->max_point_lights<program.point_capacity?r->max_point_lights:program.point_capacity;
+        if(!detail::collect_point_lights(w,ids,frustum,r->points,capacity,&r->stats.point_lights,
+                                         &r->stats.point_lights_culled,error))return false;
+    }
     MeshCollection collection{};collection.frustum=&frustum;collection.vp=&vp;collection.depth_row=view.orthographic_height>0?2u:3u;collection.error=error;collection.transparent_begin=r->max;
     detail::material_cache_begin(collection.resources.materials,r->materials);
     ecs::EcsBatch rows{};
@@ -518,7 +539,7 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
     }
     if (status != ecs::ECS_END)
         return graphics::detail::render_fail(error, "stale mesh query");
-    return draw_collected(r,collection.opaque_count,collection.transparent_begin,collection.resources.materials,vp,view,lighting,program,shadow,error,visual_seconds,wind);
+    return draw_collected(r,collection.opaque_count,collection.transparent_begin,collection.resources.materials,vp,view,lighting,program,shadow,error,visual_seconds,wind,{r->points,r->stats.point_lights});
 }
 bool render_draw_entities(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids,
                           const RenderItem *items, uint32_t item_count, const View3D &view,
@@ -544,7 +565,7 @@ bool render_draw_entities(RenderScratch *r, ecs::EcsWorld *w, const RenderCompon
         if (!collect_mesh(r,*mesh,transform->matrix,item.mesh_override.generation?item.mesh_override:mesh->mesh,
                           skin,collection)) return false;
     }
-    return draw_collected(r,collection.opaque_count,collection.transparent_begin,collection.resources.materials,vp,view,lighting,program,nullptr,error,visual_seconds,nullptr);
+    return draw_collected(r,collection.opaque_count,collection.transparent_begin,collection.resources.materials,vp,view,lighting,program,nullptr,error,visual_seconds,nullptr,{});
 }
 
 } // namespace veingine::renderer3d

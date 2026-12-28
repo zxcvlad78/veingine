@@ -23,7 +23,8 @@ Uses the same SceneComponents supplied by caller. Register once:
   Camera2D component: zoom and logical viewport center, position/rotation from Transform. View2D is the low-level projection math descriptor.
 - MeshRenderer: mesh/albedo AssetHandle, material tint, optional local bounds,
   animation frame pair/mix; Camera3D derives eye/-Z forward/+Y up from Transform; View3D is its derived math descriptor.
-  DirectionalLight uses +Z direction, color and ambient.
+  DirectionalLight uses +Z direction, color and ambient. Optional sparse PointLight uses
+  the same GlobalTransform position, world range and linear intensity.
 - scene::Visibility: optional shared sparse false on the entity or any ancestor excludes from rendering. Despawn or
   remove a render component immediately excludes from next frame.
 
@@ -64,6 +65,7 @@ See [AssetServer](assets.md) for native mesh/texture loading and tested hot relo
 - [Repeated render keys](#repeated-render-keys)
 - [Frustum culling diagnostics](#frustum-culling-diagnostics)
 - [Perspective and orthographic cameras](#perspective-and-orthographic-cameras)
+- [Optional bounded PBR point sources (V285)](#optional-bounded-pbr-point-sources-v285)
 - [Shared mesh LOD hysteresis](#shared-mesh-lod-hysteresis)
 - [3D particle ordering](#3d-particle-ordering)
 - [Optional cascaded directional shadow atlas](#optional-cascaded-directional-shadow-atlas)
@@ -908,3 +910,67 @@ offscreen 27.09 to 1.43 ms with zero draw; 80% zero alpha 60.75 to
 CPU classification alone costs more. All four final readback digests
 are identical to ordinary draw. These are isolated software-GL tests,
 not owner hardware FPS or the 100k RTS simulation target.
+
+## Optional bounded PBR point sources (V285)
+
+Native runtime `renderer3d::PointLight` is a sparse ECS component with
+RGB radiant intensity (linear engine units), range and source radius (world
+units). `render_register` assigns its world-local ID and requires the same
+scene Transform as cameras and meshes; the light's position comes only from
+GlobalTransform after hierarchy_update. Changing the parent transforms the
+source; inherited visibility suppresses it. Transform scale does not multiply
+the world-unit range/source radius. Explicit component values must be valid
+before submitting the visible source; zero-initialized range/radius is not
+a light. The engine does not prescribe a torch type or game-specific defaults.
+
+The caller supplies an explicit GPU budget in
+`lit_program_create(&program, &error, max_point_lights)` and separately
+reserves packed records with the last argument to `render_create`.
+Zero program capacity (the legacy default) generates the legacy fragment
+shader without the point-loop feature and skips sparse extraction entirely.
+For positive capacity the shader is generated once, checked against actual
+GL_MAX_FRAGMENT_UNIFORM_COMPONENTS and driver link/uniform locations. The two
+vec4s per light carry position/range and intensity/source radius. No per-frame
+shader compilation, heap allocation, per-object light upload or light position
+component duplication. The renderer extracts once from the actual sparse pool;
+spheres outside the view frustum are conservatively culled before ancestor
+visibility lookups for valid sources. Hidden invalid sources remain excluded;
+a visible malformed source fails the pass. On either shader or scratch
+capacity overflow the whole world draw rejects before submitting mesh draws;
+no silent clipping or arbitrary light selection. Point counters describe the
+current attempted pass; on success they count uploaded and culled lights.
+
+Low-level `PointLightParams`, `point_light_pack` and `PointLightSpan` in
+`renderer3d/point_light.hpp` provide the same data/validation for explicit
+custom draws. Supply count*8 readable floats; the renderer never retains the
+pointer. Finite position, nonnegative intensity, positive normal source radius
+<= positive range, finite reciprocal and peak incident light are checked.
+Failure in pack leaves its output unchanged. Direct draw validates material,
+mesh and its local light span before binding; a successful draw with an empty
+span resets point uniforms. The normal world pass uploads the list once;
+`render_draw_entities` (portraits/explicit item previews) explicitly uses zero
+local lights. These are GL owner-thread APIs.
+
+For distance `d` between fragment and source, inside `0 < d < R`:
+`I * (1-(d/R)^4)^2 / max(d, source_radius)^2`.
+Outside or exactly at the range the contribution is zero. Exactly coincident
+fragment/source has no defined light direction and contributes zero.
+The GPU computes a scaled norm to avoid squaring extreme position differences.
+This is softened inverse-square radiance in the engine's linear scale,
+not a new light unit tied to game balance. **Intensity is not display RGB**;
+HDR values >1 are legal, and the caller chooses exposure and a target with
+adequate range. The input check bounds incident-light math, not every possible
+extreme accumulated HDR/material value.
+
+Each source reuses the shared GGX/Smith/Schlick direct BRDF and adds its
+own normal-facing contribution before fog/tone mapping. PBR point sources
+are unshadowed; only directional light uses the existing directional
+visibility/PCF/CSM. AO, indirect hemisphere, emissive, rim and fog retain
+their ordinary semantics. Legacy non-PBR materials do not receive point
+contributions. Actual OpenGL verifies directional shadow independence,
+source-over transparency, skinning, orthographic scene extraction and
+HDR values. No additional light sorting, clustered/tiled lists, per-light
+shadow atlas, portable ECSDB light schema or automatic Veinbash torch content
+is implied. Spatial light selection and authored schema remain follow-up.
+See [V285 validation](validation.md#v285--bounded-ecs-pbr-point-sources) for
+measured extraction with a bounded visible list and real-frame checks.
