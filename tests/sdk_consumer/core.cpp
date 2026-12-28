@@ -6,6 +6,7 @@
 #include "veingine/assets/raw_bytes.hpp"
 #include "veingine/assets/shader_source.hpp"
 #include "veingine/assets/server.hpp"
+#include "veingine/assets/watch.hpp"
 #include "veingine/loop/clock.hpp"
 #include "veingine/script/vm.hpp"
 #include <stdio.h>
@@ -72,6 +73,8 @@ int main(){
     const auto *shader_source=static_cast<const a::ShaderSource *>(a::asset_get(assets,shader,shader_type));
     check(shader_source&&shader_source->size==sizeof(shader_text)-1&&
           !memcmp(shader_source->bytes,shader_text,shader_source->size),"installed typed shader source");
+    check(a::asset_watch(assets,handle)==a::ASSET_INVALID&&a::asset_watch_poll(assets,8)==0&&
+          !a::asset_watch_stats(assets).watched,"installed optional disk watch API");
     const void *pinned=nullptr;
     check(a::asset_pin_ready(assets,handle,type,&pinned)==a::ASSET_OK&&pinned==payload&&
           a::asset_server_destroy(assets)==a::ASSET_BUSY&&

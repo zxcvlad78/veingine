@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V297 — shared SDL text composition in Viewer and Veinbash (28.12.2026). Ранее записанные
+Текущий проверенный срез: V298 — bounded disk AssetServer source checks (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -25,12 +25,49 @@
   измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний full verified build V297: Linux Release Werror CPU allowlist
-  274/274, actual SDL/Mesa GL52/52, nested relocated SDK13/13;
-  checked UI Debug ASan/UBSan13/13 and client SDL/Mesa ASan/UBSan3/3
-  (LSan disabled).
-  Optional Bullet/Jolt/Box2D3 included in Release. Native Windows/macOS,
-  owner GPU, native OS IME, .NET runtime and user binary not revalidated.
+- Последний full verified build V298: Linux Release Werror CPU allowlist
+  275/275, actual SDL/Mesa GL52/52, nested relocated SDK13/13;
+  standalone AssetServer Release20/20, ASan/UBSan20/20, focused TSan1/1, actual shader GL ASan/UBSan1/1.
+  LSan disabled. Optional Bullet/Jolt/Box2D3 included in Release. Native
+  Windows/macOS, owner GPU, .NET runtime and user binary not revalidated.
+
+### 28 декабря — V298: bounded disk AssetServer source checks
+
+- V297 explicit reload of 512 actual disk files (4096 B each) repeated
+  decoder and owner publication on every unchanged call. New optional
+  `AssetConfig.max_watches`, `assets/watch.hpp`: host-driven bounded
+  round-robin probes through existing worker queue, no extra threads or
+  owner-thread file IO. Native identity+size+mtime+ctime observation from
+  the same confined regular descriptor; unchanged source skips all bytes,
+  decode, finalize, destructor and publication. Explicit reload remains
+  forceful. Comparison baseline comes only from successful publication;
+  late attach first refreshes, attach during pending captures initial load.
+- Dense watch index sized by watch count, shared key-table capacity/hole
+  removal, no `Slot/Metadata/Work` layout change (40/48/72 B), +16 B per
+  server opt-out. Opt-in 100k configured slots with8 watches/16 jobs adds
+  1848 B instead of rejected direct index401776 B. At512 watches/64 pending,
+  metadata54888→100512 B; payload2111378 B unchanged. Same-binary pinned
+  CPUs2,4 AB/BA8 runs/mode x15 rounds of512 files: median run p50
+  2.7395→1.662ms (−39.3%), run p95 3.6005→2.047ms (−43.1%). Per run
+  7680 decodes/pubs and 31,457,280 decoded bytes→0. Actual wrapped native
+  read count remains unchanged on metadata hit; not a disk bandwidth or
+  full game FPS claim. Changed files still decode normally.
+- Exact handle release/removal, pending revival, immutable pin, queue,
+  foreign/callback, quiesce, missing/malformed/finalize-retry, successful
+  publication with destroy-callback diagnostic, stale/capacity, packed
+  and memory exclusion;4096 actual variants and65536 index mutations.
+  Startup fault injection all10/14 allocation failures plus mutex,
+  condition,3 worker failures each, retry verified. Actual shader GL
+  watched red→green→blue→packed red, invalid source/compiler/linker
+  preserves previous executable; unchanged source does not relink.
+- Final standalone Release20/20 (0.48s), ASan/UBSan20/20 (0.78s),
+  focused TSan1/1 (0.30s), actual shader GL ASan/UBSan1/1 (0.29s); LSan disabled.
+  Root Werror259 incremental (initial578), CPU275/275 (45.93s),
+  GL52/52 (179.06s), relocated SDK13/13. Actual Veinbash river1411 ticks/
+  9 draws/48556 triangles, 0/614400 pixels; max 0; vs V297,
+  RGB SHA 564b119ef4e233ffea1458e32a418700033cf8a7fd8832c0b51f240351e00c3b. No native OS file events, automatic dependency
+  graph/rebind, public game hot-reload UI or owner GPU/Windows/macOS claim.
+  Host chooses cadence; pins never revoked. Recompile C++ config consumers.
 
 ### 28 декабря — V297: shared SDL text composition in Viewer and Veinbash
 

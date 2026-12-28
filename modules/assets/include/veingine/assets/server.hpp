@@ -15,6 +15,10 @@ struct AssetConfig {
     // actual demand; subsequent blocks grow geometrically up to the target.
     // Set to arena_block_bytes to preserve eager blocks for known workloads.
     size_t arena_initial_block_bytes{};
+    // Optional disk-only watch set; see assets/watch.hpp. Zero allocates no
+    // watch arrays. Opt-in reserves a dense set, bounded slot index and
+    // pending-job observations (all included in metadata_bytes).
+    uint32_t max_watches{};
 };
 // One owner thread: requests, registry, reference counts, pump, destruction.
 // Workers only perform IO+decode. Read-only get/info may run concurrently with

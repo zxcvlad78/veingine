@@ -1,5 +1,6 @@
 #include "veingine/assets/shader_source.hpp"
 #include "veingine/assets/server.hpp"
+#include "veingine/assets/watch.hpp"
 #include "veingine/assets/raw_bytes.hpp"
 #include "veingine/assets/pack.hpp"
 #include "veingine/graphics/shader.hpp"
@@ -92,13 +93,15 @@ int main() {
     const char *keys[]{"v.glsl", "f.glsl"};
     CHECK(a::asset_pack_write(dir, archive, keys, 2, limits).status == a::ASSET_OK);
     a::AssetConfig config{dir, 4, 2, 4, 1, 128, 4096, 32768, 512};
+    config.max_watches=2;
     auto *server = a::asset_server_create(config);
     a::AssetTypeId type{}, raw{};
     a::AssetHandle v{}, f{}, wrong{};
     CHECK(server && a::asset_register(server, a::shader_source_loader(), &type) == a::ASSET_OK &&
           a::asset_register(server, a::raw_bytes_asset_loader(), &raw) == a::ASSET_OK);
     CHECK(a::asset_request(server, type, "v.glsl", 0, &v) == a::ASSET_OK &&
-          a::asset_request(server, type, "f.glsl", 0, &f) == a::ASSET_OK);
+          a::asset_request(server, type, "f.glsl", 0, &f) == a::ASSET_OK &&
+          a::asset_watch(server,v)==a::ASSET_OK && a::asset_watch(server,f)==a::ASSET_OK);
     g::ShaderAssetProgram out{};
     CHECK(!g::shader_asset_program_update(server, v, f, &out, &error) && !out.program);
     drain(server);
@@ -108,6 +111,10 @@ int main() {
     pixel(target, out.program, 255, 0, 0);
     attachment(out);
     const auto memory = a::asset_stats(server);
+    CHECK(a::asset_watch_poll(server,2)==2);drain(server);
+    CHECK(g::shader_asset_program_update(server,v,f,&out,&error));unchanged(out,first);
+    CHECK(a::asset_watch_stats(server).unchanged==2&&a::asset_stats(server).publications==memory.publications);
+    pixel(target,out.program,255,0,0);
     const uint64_t start = SDL_GetPerformanceCounter();
     constexpr uint32_t unchanged_updates = 10000;
     for (uint32_t i = 0; i < unchanged_updates; ++i) {
@@ -124,7 +131,7 @@ int main() {
     // Updating one source while the other is pending cannot link a mixed pair.
     write_file(vpath, vertex_green, sizeof(vertex_green) - 1);
     write_file(fpath, fragment, sizeof(fragment)); // contains NUL
-    CHECK(a::asset_reload(server, v) == a::ASSET_OK && a::asset_reload(server, f) == a::ASSET_OK);
+    CHECK(a::asset_watch_poll(server,2)==2);
     CHECK(!g::shader_asset_program_update(server, v, f, &out, &error));
     unchanged(out, first);
     drain(server);
@@ -135,7 +142,7 @@ int main() {
     unchanged(out, first);
     pixel(target, out.program, 255, 0, 0);
     write_file(fpath, fragment, sizeof(fragment) - 1);
-    CHECK(a::asset_reload(server, f) == a::ASSET_OK);
+    CHECK(a::asset_watch_poll(server,2)==2);
     drain(server);
     CHECK(g::shader_asset_program_update(server, v, f, &out, &error) &&
           out.vertex_revision == 2 && out.fragment_revision == 2 && !glIsProgram(first.program));
@@ -145,20 +152,20 @@ int main() {
 
     // Source-byte validation is distinct from the native compiler and linker.
     write_file(fpath, fragment_bad_syntax, sizeof(fragment_bad_syntax) - 1);
-    CHECK(a::asset_reload(server, f) == a::ASSET_OK);
+    CHECK(a::asset_watch_poll(server,2)==2);
     drain(server);
     CHECK(a::asset_info(server, f, &info) == a::ASSET_OK && info.error.status == a::ASSET_OK &&
           info.revision == 3 && !g::shader_asset_program_update(server, v, f, &out, &error));
     unchanged(out, second);
     pixel(target, out.program, 0, 255, 0);
     write_file(fpath, fragment_bad_link, sizeof(fragment_bad_link) - 1);
-    CHECK(a::asset_reload(server, f) == a::ASSET_OK);
+    CHECK(a::asset_watch_poll(server,2)==2);
     drain(server);
     CHECK(!g::shader_asset_program_update(server, v, f, &out, &error));
     unchanged(out, second);
     pixel(target, out.program, 0, 255, 0);
     write_file(fpath, fragment_blue, sizeof(fragment_blue) - 1);
-    CHECK(a::asset_reload(server, f) == a::ASSET_OK);
+    CHECK(a::asset_watch_poll(server,2)==2);
     drain(server);
     CHECK(g::shader_asset_program_update(server, v, f, &out, &error) &&
           out.fragment_revision == 5 && !glIsProgram(second.program));
@@ -181,6 +188,7 @@ int main() {
     // revisions alone cannot alias a different server's same slot/generation.
     CHECK(unlink(vpath) == 0 && unlink(fpath) == 0);
     config.root = nullptr;
+    config.max_watches=0;
     auto *pack = a::asset_server_create_packed(config, archive, limits);
     a::AssetTypeId packed_type{};
     a::AssetHandle pv{}, pf{};
@@ -188,6 +196,7 @@ int main() {
           a::asset_request(pack, packed_type, "v.glsl", 0, &pv) == a::ASSET_OK &&
           a::asset_request(pack, packed_type, "f.glsl", 0, &pf) == a::ASSET_OK);
     drain(pack);
+    CHECK(a::asset_watch(pack,pv)==a::ASSET_INVALID&&a::asset_watch_poll(pack,2)==0);
     CHECK(!g::shader_asset_program_update(pack, v, pf, &out, &error));
     unchanged(out, third);
     CHECK(g::shader_asset_program_update(pack, pv, pf, &out, &error) &&
@@ -202,5 +211,5 @@ int main() {
     glDeleteVertexArrays(1, &vao);
     g::target_destroy(&target);
     p::window_close(&window);
-    puts("Actual OpenGL shader source disk/package revisions: red -> green -> blue -> red; invalid candidate preserved old executable");
+    puts("Actual OpenGL watched shader source disk/package revisions: red -> green -> blue -> red; invalid candidate preserved old executable");
 }

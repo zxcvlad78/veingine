@@ -9,6 +9,7 @@ registered with its own decode/finalize/destroy functions.
 ## Contents
 
 - [Request, lookup and lifetime](#request-lookup-and-lifetime)
+- [Optional disk source watches (V298)](#optional-disk-source-watches-v298)
 - [Threading and memory](#threading-and-memory)
   - [Compact native arena blocks](#compact-native-arena-blocks)
   - [Compact resident metadata](#compact-resident-metadata)
@@ -31,8 +32,8 @@ registered with its own decode/finalize/destroy functions.
 
 - Create AssetServer using explicit maximum entries, types, outstanding work,
   worker count, normalized path capacity, source size, CPU payload budget,
-  arena block growth target, optional initial reserve, and optional root
-  directory. Null root means memory-only.
+  arena block growth target, optional initial reserve, optional disk watch
+  capacity (`max_watches`), and optional root directory. Null root means memory-only.
 - Register a loader via asset_register (type IDs include server identity).
   asset_request(type, path, variant) uses disk; asset_request_memory copies the
   caller bytes for asynchronous decode. Deduplicate by (type, normalized key,
@@ -93,8 +94,66 @@ registered with its own decode/finalize/destroy functions.
 - asset_reload / asset_reload_memory use the same handle. Old READY value and
   revision remain readable throughout staging, replaced only on successful
   owner pump. Failure leaves old resident and error/status in AssetInfo.
-  No implicit file watcher/dependency graph. Last release reclaims CPU storage
-  and invokes registered external resource destructor.
+  Optional host-driven disk source polling is described below. Last release
+  reclaims CPU storage and invokes registered external resource destructor.
+
+## Optional disk source watches (V298)
+
+Include `veingine/assets/watch.hpp`. Set `AssetConfig.max_watches` to the
+explicit number of disk handles the host intends to watch, at most
+`max_assets`; zero allocates no watch arrays. A rooted disk server only,
+not caller-memory or mounted packages. For an existing request:
+
+```cpp
+// Owner thread, before the first successful pump if possible.
+if (asset_watch(server, handle) == ASSET_OK) {
+    // On the host's chosen hot-reload cadence, not every render frame:
+    asset_watch_poll(server, checks_per_tick);
+}
+// At the normal owner publication boundary:
+asset_pump(server, max_results);
+```
+
+A successful publication is the source baseline, not a separately opened
+metadata guess. If the watch is attached after publication, its first
+admitted check fully reloads once: this avoids mistaking a changed file's
+current metadata for the bytes of an older resident. Adding a watch while
+the initial load is pending requires no duplicate decode. `asset_unwatch`
+is idempotent and stops new scheduled work, without canceling a job already
+admitted. The watch does not own another reference; final release removes it
+immediately, also if a pending key can subsequently be revived with a new
+generation. Quiesce stops scheduling and drains workers using the normal
+terminal contract. `asset_watch_stats` reports the number of registered
+watches, cumulative admitted checks and completed unchanged checks.
+
+Each poll inspects at most the host's requested number of distinct rows,
+round-robin, and queues only available work through the existing worker
+pool. The return is jobs queued, not files changed. Pinned, in-flight,
+and exhausted revisions are skipped; a pin is never silently revoked.
+Dependency consumers that hold immutable pins still need an explicit release
+and rebind policy. `AssetInfo` retains normal readiness/revision and error
+semantics. Existing `asset_reload` is always forceful, even if metadata
+matches; after a successful explicit reload the watch baseline is updated.
+IO, decode and finalize failures preserve the old ready resident and are
+retried on a subsequent admitted check. A successful publication with a
+prior destroy-callback diagnostic is still a valid published source; an
+unchanged check retains that diagnostic rather than repeating destruction.
+
+Workers reuse the existing root-confined regular-file path and descriptor
+observation. Exact native identity, size, modified time and change time
+match means no source payload read, decode, finalize, destructor or
+publication. Metadata equality is not a content hash; changes after an
+observation are visible on later checks. Pack and memory reload behavior
+is unchanged. There is no filesystem-event backend, global file scan,
+automatic dependency graph or cross-platform native watch claim.
+
+Dense watch rows, an occupancy-bounded integer index sized for watch
+capacity and optional pending-job observations are reserved once. No added
+`Slot`, `Metadata` or `Work` bytes; opt-in allocation is included in
+`AssetStats.metadata_bytes`. At 100k configured slots with 8 watch rows
+and 16 pending jobs, it adds 1,848 B; opt-out adds only 16 B per server for
+the appended configuration/pointer relative to V297. Recompile C++
+consumers using the new `AssetConfig` layout. See [validation](validation.md#v298-bounded-disk-source-watch-28-december-2026).
 
 ## Threading and memory
 
@@ -380,7 +439,7 @@ textured mesh, audio PCM reload and Lua callback reload using unchanged ECS
 handles. Standalone ASan/UBSan/LSan core, audio and script; full aggregate GPU
 and network integration smoke.
 
-Future: explicit dependency graph/leases, file watcher and load priorities,
+Future: automatic dependency graph/rebind and platform file events, load priorities,
 frame-budgeted GPU streaming, more image/model/font/audio codecs. Use
 measured budgets and tests before adding abstraction.
 
@@ -790,7 +849,9 @@ settled successful revisions; code and API example in
 requested together can finish at different times: enqueue both before
 updating the program. A failed stage leaves its resident source revision
 accessible for other consumers, but does not permit the program to link
-an unintended mixed pair. No implicit file watcher.
+an unintended mixed pair. Optional disk watches can schedule both stages
+using one bounded check, while the program retains its previous executable
+until the required settled revisions are valid.
 
 The historical caller-chosen `graphics::shader_link_files` is still
 supported; it delegates the read to the assets module, using

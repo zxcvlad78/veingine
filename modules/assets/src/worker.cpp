@@ -36,7 +36,7 @@ static AssetError read_pack(AssetServer *s,Work &work,const PackEntry *entry){
     }
     return asset_pack_read_entry(s->pack,entry,work.input,size);
 }
-static AssetError read_file(AssetServer *s, Work &work, const char *path) {
+static AssetError read_file(AssetServer *s, Work &work, const char *path, WatchWork *watch) {
     const int fd = reopen_regular(open_confined_path(s->root_fd, path, O_PATH | O_CLOEXEC));
     if (fd < 0)
         return {ASSET_IO, errno};
@@ -53,6 +53,9 @@ static AssetError read_file(AssetServer *s, Work &work, const char *path) {
     if (uintmax_t(before.data.size) > s->config.max_source_bytes || uintmax_t(before.data.size) > SIZE_MAX) {
         close(fd);
         return {ASSET_LIMIT, 0};
+    }
+    if(watch&&watch->compare&&file_same_snapshot(watch->snapshot,before)){
+        close(fd);watch->observed=true;watch->unchanged=true;return {ASSET_OK,0};
     }
     const size_t size = size_t(before.data.size);
     if (size) {
@@ -76,6 +79,7 @@ static AssetError read_file(AssetServer *s, Work &work, const char *path) {
         return {ASSET_IO, error};
     if (!file_same_size_and_times(before, after))
         return {ASSET_IO, EAGAIN};
+    if(watch){watch->snapshot=after;watch->observed=true;}
     return {ASSET_OK, 0};
 }
 void *worker(void *opaque) {
@@ -99,9 +103,10 @@ void *worker(void *opaque) {
         } else {
             const auto &m = s->meta[w.slot];
             const auto &loader = s->types[s->slots[w.slot].type - 1];
+            auto *watch=watch_work(s->watch,index);
             w.result = m.memory?AssetError{ASSET_OK,0}:s->pack?
-                read_pack(s,w,m.borrowed?m.entry:nullptr):read_file(s,w,m.key);
-            if (w.result.status == ASSET_OK) {
+                read_pack(s,w,m.borrowed?m.entry:nullptr):read_file(s,w,m.key,watch);
+            if (w.result.status == ASSET_OK && !(watch&&watch->unchanged)) {
                 const AssetInput input{w.input, w.input_size, metadata_key(m), m.variant};
                 try {
                     w.result = loader.decode(input, &w.arena, loader.user, &w.decoded);

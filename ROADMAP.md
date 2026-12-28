@@ -246,7 +246,12 @@
   explicit ready dependency revisions and transactional program replacement;
   real GL pixel and reload failure tests, standalone/SDK/headless checks.
   Built-in shader algorithms remain source-based; general authored custom
-  material binding and automatic dependency watching remain open.
+  material binding and automatic dependency graph remain open.
+- [x] AssetServer: opt-in bounded disk source checks over existing workers,
+  native metadata comparison skips all source bytes/decode/publication when
+  unchanged; exact handle/pin/retry lifecycle, hash index by watch capacity,
+  actual 512-file comparison, 4096-variant index stress and real GL shader
+  revisions. Host-driven cadence; OS file events/dependency graph separate.
 - [ ] AssetServer: custom types/leases, безопасная загрузка и единая
   schema/codec, async/hot reload diagnostics, зависимые asset references,
   portable mounts, packaged mod pipeline and version compatibility.

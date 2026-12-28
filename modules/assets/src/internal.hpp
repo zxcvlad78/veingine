@@ -4,6 +4,7 @@
 #include "veingine/threading/thread.hpp"
 #include "veingine/threading/sync.hpp"
 #include "veingine/threading/atomic.hpp"
+#include "watch.hpp"
 
 namespace veingine::assets {
 
@@ -51,6 +52,7 @@ struct AssetServer {
     threading::ThreadId owner_thread;
     int root_fd;
     AssetPack *pack;
+    detail::WatchState *watch;
     Slot *slots;
     Metadata *meta;
     AssetLoader *types;
@@ -72,6 +74,31 @@ struct AssetServer {
 };
 namespace detail {
 inline constexpr uint32_t none = UINT32_MAX;
+// Native open-addressed index tables store nonzero row ordinal + 1 and
+// keep at most half occupancy. Share capacity and deletion across key and
+// watch indexes; no tombstones or duplicate key storage.
+inline uint32_t index_capacity(uint32_t count){
+    if(!count||count>UINT32_MAX/2)return 0;
+    uint32_t capacity=1;
+    while(capacity<count*2){if(capacity>UINT32_MAX/2)return 0;capacity*=2;}
+    return capacity;
+}
+template<class Home> void index_remove(uint32_t *table,uint32_t mask,uint32_t hole,Home home){
+    for(uint32_t i=(hole+1)&mask;table[i];i=(i+1)&mask){
+        const uint32_t ideal=home(table[i]-1);
+        if(((i-ideal)&mask)>((hole-ideal)&mask)){table[hole]=table[i];hole=i;}
+    }
+    table[hole]=0;
+}
+inline bool account(size_t &n,size_t count,size_t item){
+    if(count>(SIZE_MAX-n)/item)return false;
+    n+=count*item;return true;
+}
+inline const Slot *lookup(const AssetServer *s,AssetHandle h){
+    if(!s||h.owner!=s->owner||!h.generation||h.slot>=s->config.max_assets)return nullptr;
+    const auto &slot=s->slots[h.slot];
+    return slot.generation==h.generation&&slot.references?&slot:nullptr;
+}
 inline void sync_or_abort(int error){threading::require_sync(error,"assets");}
 inline const char *metadata_key(const Metadata &m){return m.borrowed?m.entry->key:m.key;}
 bool normalize_path(const char *,char *,size_t,size_t *);

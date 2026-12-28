@@ -151,10 +151,9 @@ static void rejected_join(const AssetConfig &config,size_t acquisition_count,boo
     int status{};check(waitpid(child,&status,0)==child&&WIFSIGNALED(status)&&WTERMSIG(status)==SIGABRT,
         "unproven worker join must fail-stop before freeing or destroying resources");
 }
-int main() {
-    char root[] = "/tmp/veingine-assets-failure-XXXXXX";
-    check(mkdtemp(root) != nullptr, "create root directory");
-    const AssetConfig config{root, 32, 4, 4, 3, 256, 4096, 1024 * 1024, 256};
+static void acquisition_failures(const AssetConfig &config) {
+    attempts=0;fail_at=0;failed=None;
+    for(auto &count:calls)count=0;
     const size_t initial_fds = fd_count();
     size_t covered[FailureCount]{};
     // Zero disables failure. Establish actual count, then fail each observed
@@ -209,8 +208,17 @@ int main() {
         check(covered[i] == expected[i], "every observed acquisition failed deterministically");
     rejected_join(config,total,true);
     rejected_join(config,total,false);
-    check(rmdir(root) == 0, "remove temporary root directory");
-    printf("AssetServer create cleanup: %zu allocation, %zu mutex, %zu condition, %zu worker failures; all "
+    printf("AssetServer create cleanup (watch capacity %u): %zu allocation, %zu mutex, %zu condition, %zu worker failures; all "
            "retries passed\n",
-           covered[Allocate], covered[Mutex], covered[Condition], covered[Thread]);
+           config.max_watches,covered[Allocate], covered[Mutex], covered[Condition], covered[Thread]);
+}
+
+int main(){
+    char root[]="/tmp/veingine-assets-failure-XXXXXX";
+    check(mkdtemp(root)!=nullptr,"create root directory");
+    AssetConfig config{root,32,4,4,3,256,4096,1024*1024,256};
+    acquisition_failures(config);
+    config.max_watches=8;
+    acquisition_failures(config);
+    check(rmdir(root)==0,"remove temporary root directory");
 }

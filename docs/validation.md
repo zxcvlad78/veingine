@@ -3039,3 +3039,31 @@ River1411 ticks/9 draws/48556 triangles, 0/614400 RGB pixel differences
 against V296, 3 against known alternate (max78), RGB SHA
 564b119ef4e233ffea1458e32a418700033cf8a7fd8832c0b51f240351e00c3b.
 No owner GPU, native Windows/macOS or WAN runtime verification.
+
+
+## V298 bounded disk source watch (28 December 2026)
+
+Actual rooted disk source checks: initial pending/late attach, unchanged
+native read wrapper proof, same-size replacement with restored mtime,
+explicit force reload, decode/finalize/IO/retry, successful publication with
+prior destroy-callback diagnostic, pin/queue/foreign/callback/revive/quiesce,
+packed and memory exclusion. 4096 actual resource variants, 65536 mixed
+index operations and full check/release; allocation fault injection10/14,
+mutex/condition/3 worker failure controls and retries. Slot/Metadata/Work
+40/48/72 bytes unchanged, server-only +16B opt-out. 100k configured slots,
+8 watched/16 pending adds1848B (rejected direct index401776B).
+Same library and executable pinned CPUs2,4, AB/BA8 runs/mode,512 actual
+4096B files each x15 repeated checks: median p50 explicit2.7395→watch1.662ms,
+p95 3.6005→2.047ms; per-run decode/publication count7680→0, decoded bytes
+31,457,280→0, exact resident payload2111378B; metadata54888→100512B.
+No content hash, no universal throughput/game FPS claim.
+Release standalone20/20 (0.48s), ASan/UBSan20/20 (0.78s), focused
+TSan1/1 (0.30s), actual shader GL ASan/UBSan1/1 (0.29s); LSan disabled. Root Release Werror incremental259
+(initial578) CPU275/275 (45.93s) and SDL/Mesa GL52/52 (179.06s), relocated
+SDK13/13 (installed watch header+link). Actual watched shader source
+revisions red→green→blue→packed red, unchanged check no new source
+publication, previous executable preserved across failed source/compiler/
+linker. River1411 ticks/9 draws/48556 triangles, V297 0/614400 pixels; max 0; RGB SHA 564b119ef4e233ffea1458e32a418700033cf8a7fd8832c0b51f240351e00c3b; no new image
+variant. Host-driven checks, no OS event backend or dependency graph.
+Owner GPU, native Windows/macOS, WAN and actual game mod hot-reload UI
+not validated in this slice.
