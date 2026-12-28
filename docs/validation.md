@@ -2431,3 +2431,67 @@ Actual Linux Werror CPU 264/264, actual SDL/Mesa GL 23/23, SDK inner
 Captured real river frame 3 differing RGB pixels in 614,400, exact
 1411 ticks/9 draws/48,556 triangles/904,144 B payload; no graphics changes
 or owner-PC GPU performance/native platform claims.
+
+## V283 — anchored retained popup placement and focus
+
+The native V282 preflight proves existing authored popup semantics: a
+100×100 scrolling parent with 20px ordinary content plus absolute popup
+y70/height80 has max_scroll50 even when closed. Open/scroll/close preserves
+that extent. The source contract intentionally retained it; no legacy
+absolute geometry or scroll owner is silently changed.
+
+The opt-in direct-parent Popup placement reuses actual inherited clipping,
+Node sizing and ComputedNode hit/draw geometry. Explicit Above/Below,
+alignment and gap are authored data; preferred side flips if needed,
+otherwise larger side is clipped without implicit portals or resize.
+No feasible visible side/anchor closes through shared popup/focus lifecycle.
+The new native regression checks original extent, near-edge flip, oversized
+clipping, partially visible anchor, scroll/resize recovery, nested modal
+dismiss and click, an unplaceable scrolling parent, invalid NaN gap,
+conflicting authored offset, root without anchor, and focus reveal across
+the nonlinear anchor boundary (outer scroll untouched, inner scroll reveals
+actual option). Exact existing tree scratch reservation retained.
+
+Native x86-64 Popup sparse value 12→20 bytes; no extra per-Node value or
+layout allocation. Initial candidate ordinary tree 10,000 rows seven pairs
+layout p50/p95 3.524/3.944→3.635/5.157ms, draw1.682/1.970→1.768/2.218.
+Retained variant uses one validated sparse tree flag and specializes only
+the position pass; no per-node anchor check in ordinary trees. Fresh
+seven serial alternating pairs pinned CPUs0,1 (101 measured frames each):
+
+| Metric | Baseline p50/p95 ms | Retained p50/p95 ms |
+|---|---:|---:|
+| Layout | 3.557 / 4.069 | 3.541 / 4.068 |
+| Draw emission | 1.684 / 1.916 | 1.730 / 2.091 |
+
+Both exact tree3,972,160 bytes, ECS3,531,923 bytes; 60,000 vertices and
+one draw command every frame. Layout is effectively unchanged in this
+fixture; small draw regression remains despite unchanged draw algorithm.
+Native layout object text30,236→33,885 bytes (+3,649 B); no retained
+per-row storage. Not a game FPS claim. Reproduce in a Release UI build:
+```sh
+taskset -c 0,1 ./modules/ui/veingine_ui_tree_test --benchmark
+```
+
+Actual SDL/Mesa GL demo uses an Auto-height option list. Normal 1120×700
+anchor (871,399,220,36) and popup (879,439,204,108) below. Authored 720×560
+bottom-edge fixture anchor (471,453,220,36) popup (479,341,204,108) above.
+Actual relocated option click and keyboard Escape restore selected value
+and focus. Existing closed UI capture compared with legacy authored
+layout; no game art or general responsive UI claim. Use
+```sh
+./examples/ui/veingine_ui_demo --popup-placement-smoke --capture /tmp/above.bmp
+./examples/ui/veingine_ui_demo --popup-below-smoke --capture /tmp/below.bmp
+```
+See [the public API contract](ui_tree.md#parent-anchored-popup-placement).
+
+Final root Werror cold1156 steps/36 final incremental, CPU265/265
+(53.91s), actual SDL/Mesa GL26/26 (150.03s), SDK inner12/12.
+Standalone UI 11/11 ordinary (0.14s), 11/11 ASan/UBSan (0.75s)
+with LSan disabled, standalone actual SDL/Mesa GL5/5 (3.92s).
+Both captured open dropdowns visually inspected; default closed legacy
+1120×700 frame and final anchored closed frame have exactly 0 differing
+RGB pixels in 784,000. Actual Veinbash river scene retains 1411 ticks,
+9 draws, 48,556 triangles, 904,144 B asset payload and 1,027,736 B render
+scratch; 3/614,400 differing RGB pixels vs V282. No owner GPU, native
+Windows/macOS or game-wide responsiveness claim.

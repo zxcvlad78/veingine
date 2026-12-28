@@ -55,8 +55,9 @@ struct UiTreeRoute {
 TreeStatus ui_tree_interact(UiTree *, const ui::UiInput &,UiTreeRoute *route=nullptr);
 // Open requires a current layout and a preexisting Popup on an absolute Node.
 // Re-layout before interaction/draw after a successful open. Close immediately
-// hides the subtree (like Visibility, geometry still occupies layout), closes
-// nested popups and restores still-valid previous focus; no despawn or allocation.
+// hides the subtree; authored geometry still occupies layout like Visibility.
+// Opt-in anchored overlays do not extend scroll extent and close if unplaceable.
+// Close also closes nested popups and restores still-valid focus; no allocation.
 TreeStatus ui_tree_popup_open(UiTree *,ecs::EcsEntity);
 TreeStatus ui_tree_popup_close(UiTree *,ecs::EcsEntity);
 TreeStatus ui_tree_focus(UiTree *,ecs::EcsEntity); // zero clears focus

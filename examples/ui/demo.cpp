@@ -262,9 +262,10 @@ static void construct(Demo &d) {
     const TextFont combo_font{d.font,17};const TextColor combo_ink{d.colors.text};
     add(d,d.combo,d.ids.text_font,&combo_font);add(d,d.combo,d.ids.text_color,&combo_ink);
     add(d,d.combo,d.ids.choice_style,&choice_skin);
-    Node dropdown_list{};dropdown_list.position_type=PositionType::Absolute;dropdown_list.left=px(-8);dropdown_list.top=px(28);
-    dropdown_list.right=px(-8);dropdown_list.height=px(108);dropdown_list.flex_direction=FlexDirection::Column;
-    d.combo_popup=node(d,d.combo,0,dropdown_list);const Popup modal{false,true,true,true};
+    Node dropdown_list{};dropdown_list.position_type=PositionType::Absolute;dropdown_list.width=percent(100);
+    dropdown_list.flex_direction=FlexDirection::Column; // height follows actual option children
+    d.combo_popup=node(d,d.combo,0,dropdown_list);Popup modal{false,true,true,true};
+    modal.placement=PopupPlacement::Below;modal.align=PopupAlign::Center;modal.gap=4;
     add(d,d.combo_popup,d.ids.popup,&modal);paint(d,d.combo_popup,d.colors.panel);
     const char *qualities[]{"Low","Medium (disabled)","High"};
     for(uint32_t i=0;i<3;++i){
@@ -429,12 +430,17 @@ static bool keyboard_adapter_smoke(){
 }
 int main(int argc, char **argv) {
     bool smoke = false, light = false, focus_scroll_smoke=false, kerning=false;
+    bool popup_smoke=false,popup_near_bottom=false;
     const char *capture_path = nullptr, *path = nullptr;
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--smoke"))
             smoke = true;
         else if (!strcmp(argv[i], "--focus-scroll-smoke"))
             focus_scroll_smoke=smoke=true;
+        else if (!strcmp(argv[i], "--popup-placement-smoke"))
+            popup_near_bottom=popup_smoke=smoke=true;
+        else if (!strcmp(argv[i], "--popup-below-smoke"))
+            popup_smoke=smoke=true;
         else if (!strcmp(argv[i], "--kerning"))
             kerning = true;
         else if (!strcmp(argv[i], "--light"))
@@ -469,7 +475,7 @@ int main(int argc, char **argv) {
     RenderError error{};
     Texture font_texture{};
     UiGlRenderer render{};
-    check(window_open(&window, {"Veingine ECS UI", 1120, 700, 3, 3, 0, smoke, true}, &we), we.message);
+    check(window_open(&window, {"Veingine ECS UI", popup_near_bottom?720:1120, popup_near_bottom?560:700, 3, 3, 0, smoke, true}, &we), we.message);
     SDL_SetWindowMinimumSize(window.handle, 720, 560);
     if(smoke)check(keyboard_adapter_smoke(),"shared SDL keyboard event policy");
     check(texture_create(&font_texture, int(atlas.width), int(atlas.height), TextureFormat::mask8,
@@ -493,6 +499,14 @@ int main(int argc, char **argv) {
     demo.name_history=ui_text_history_create(64,sizeof(demo.name)*8);
     check(demo.name_history,"text history reserve");
     construct(demo);
+    if(popup_near_bottom){
+        // Authored test layout: anchor the actual trigger at the panel's foot.
+        // The popup uses the same placement policy as the ordinary demo.
+        auto *trigger=static_cast<Node *>(ecs_get(demo.world,demo.combo,demo.ids.node));
+        check(trigger,"popup fixture trigger");
+        trigger->position_type=PositionType::Absolute;trigger->left=px(0);trigger->right=px(0);
+        trigger->bottom=px(0);
+    }
     if(focus_scroll_smoke){
         // Force overflow in an ordinary panel without changing the normal demo.
         auto *panel=static_cast<Node *>(ecs_get(demo.world,demo.controls_panel,demo.ids.node));
@@ -593,6 +607,32 @@ int main(int argc, char **argv) {
             const auto *field=static_cast<const ComputedNode *>(ecs_get_const(demo.world,demo.name_field,demo.ids.computed));
             ok=ok&&scroll&&scroll->y>0&&field&&field->rect.y>=field->clip.y&&field->rect.y+field->rect.height<=field->clip.y+field->clip.height;
             if(ok)printf("UI demo: actual SDL Tab reveals text field; scroll=%.2f, focused field visible PASS\n",scroll->y);
+        }else if(popup_smoke){
+            if(frames==0){
+                const auto *anchor=static_cast<const ComputedNode *>(ecs_get_const(demo.world,demo.combo,demo.ids.computed));
+                const UiPoint point{anchor->rect.x+anchor->rect.width*.5f,anchor->rect.y+anchor->rect.height*.5f};
+                ok=deliver(ex::ui_button_event(point,true))&&deliver(ex::ui_button_event(point,false))&&combo_open(demo);
+                const auto *popup=static_cast<const ComputedNode *>(ecs_get_const(demo.world,demo.combo_popup,demo.ids.computed));
+                const auto *policy=static_cast<const Popup *>(ecs_get_const(demo.world,demo.combo_popup,demo.ids.popup));
+                ok=ok&&popup&&policy&&popup->visible&&popup->laid_out&&
+                    popup->rect.x>=popup->clip.x&&popup->rect.x+popup->rect.width<=popup->clip.x+popup->clip.width&&
+                    popup->rect.y>=popup->clip.y&&popup->rect.y+popup->rect.height<=popup->clip.y+popup->clip.height&&
+                    (popup_near_bottom?popup->rect.y+popup->rect.height+policy->gap<=anchor->rect.y:
+                        popup->rect.y>=anchor->rect.y+anchor->rect.height+policy->gap);
+                if(ok)printf("UI demo: actual %dx%d dropdown %s; anchor %.1f,%.1f,%.1f,%.1f popup %.1f,%.1f,%.1f,%.1f PASS\n",
+                    w,h,popup_near_bottom?"above":"below",anchor->rect.x,anchor->rect.y,anchor->rect.width,anchor->rect.height,
+                    popup->rect.x,popup->rect.y,popup->rect.width,popup->rect.height);
+            }else if(frames==1){
+                const auto *option=static_cast<const ComputedNode *>(ecs_get_const(demo.world,demo.combo_options[2],demo.ids.computed));
+                const UiPoint point{option->rect.x+option->rect.width*.5f,option->rect.y+option->rect.height*.5f};
+                ok=deliver(ex::ui_button_event(point,true))&&deliver(ex::ui_button_event(point,false))&&!combo_open(demo)&&
+                    combo_selected(demo)==demo.combo_options[2]&&ui_tree_focused(tree)==demo.combo;
+            }else if(frames==2){
+                SDL_Event enter{};enter.type=SDL_EVENT_KEY_DOWN;enter.key.key=SDLK_RETURN;
+                ok=deliver(enter)&&combo_open(demo);
+                SDL_Event escape{};escape.type=SDL_EVENT_KEY_DOWN;escape.key.key=SDLK_ESCAPE;
+                ok=ok&&deliver(escape)&&!combo_open(demo)&&combo_selected(demo)==demo.combo_options[2]&&ui_tree_focused(tree)==demo.combo;
+            }
         }else if (smoke && frames<=4) {
             // Toggle off, attempt blocked pointer, toggle on, then drag.
             const EcsEntity e = frames==0?demo.inc:(frames==1||frames==3)?demo.toggle:demo.track;
@@ -704,6 +744,14 @@ int main(int argc, char **argv) {
         glClear(GL_COLOR_BUFFER_BIT);
         if (!ui_gl_draw(&render, data, w, h, {0, 0, pw, ph}, &error))
             break;
+        if(popup_smoke){
+            if(frames==0&&!capture(pw,ph,capture_path,&error))break;
+            if(frames==2){
+                success=!combo_open(demo)&&combo_selected(demo)==demo.combo_options[2]&&ui_tree_focused(tree)==demo.combo;
+                if(success)puts("UI demo: actual relocated option click, selection and keyboard dismiss PASS");
+                break;
+            }
+        }
         if(focus_scroll_smoke){
             success=ui_tree_focused(tree)==demo.name_field&&capture(pw,ph,capture_path,&error);
             break;

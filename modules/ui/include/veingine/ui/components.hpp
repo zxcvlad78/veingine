@@ -121,12 +121,23 @@ struct SliderStyle {
     UiColor track,fill,thumb,hover,active,disabled_track,disabled_fill,disabled_thumb,border,focus_border;
     float track_height{},thumb_width{},border_width{};
 };
-// An ordinary absolute overlay node with authored geometry. Open is the
-// single popup state; tree visibility also respects ancestor Visibility.
+// Authored preserves ordinary absolute placement and layout extent. Anchored
+// overlays use their direct parent's visible rectangle inside inherited clip;
+// they do not extend the parent's scrollable content.
+enum class PopupPlacement : uint8_t { Authored, Below, Above };
+enum class PopupAlign : uint8_t { Start, Center, End };
+// Open is the single popup state; tree visibility also respects ancestor Visibility.
 // return_focus is maintained by ui_tree_popup_open/close (runtime-only).
+// Anchored: Node sizes the popup, offsets must be Auto, margins zero; gap is logical pixels.
+// Prefer the authored side, flip if needed, otherwise use the larger free side
+// and clip without resizing. No valid side or invisible anchor closes the popup.
+// No implicit escape from ancestor clipping; authored geometry is not mutated.
 struct Popup {
     bool open{},modal{},dismiss_outside{},dismiss_escape{};
     ecs::EcsEntity return_focus{};
+    PopupPlacement placement{};
+    PopupAlign align{};
+    float gap{};
 };
 // Single-line retained field; UTF-8 mutable buffer is caller-owned and must
 // remain alive, NUL-terminated within capacity, one editor per buffer, and

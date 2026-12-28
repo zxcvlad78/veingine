@@ -594,6 +594,33 @@ static ui::UiRect child_clip(const Record &p) {
     }
     return clip;
 }
+// Returns whether a real, visible portion of the anchored overlay can be
+// placed on either side. Use the actual inherited clipping region, not
+// a second independent viewport or a synthetic portal.
+static bool place_anchored_popup(Record &r,const Record &parent,UiRect clip){
+    const auto anchor=detail::intersection(parent.computed.rect,clip);
+    auto &rect=r.assigned;
+    if(!parent.computed.visible||anchor.width<=0||anchor.height<=0||rect.width<=0||rect.height<=0)return false;
+    const auto &p=*r.popup;
+    const double gap=p.gap, bottom=double(anchor.y)+anchor.height;
+    const double above=double(anchor.y)-clip.y-gap;
+    const double below=double(clip.y)+clip.height-bottom-gap;
+    if(above<=0&&below<=0)return false;
+    bool use_below=p.placement==PopupPlacement::Below;
+    const double preferred=use_below?below:above, opposite=use_below?above:below;
+    if(preferred<rect.height&&opposite>preferred)use_below=!use_below;
+    const double extra=double(anchor.width)-rect.width;
+    double x=anchor.x;
+    if(p.align==PopupAlign::Center)x+=extra*.5;
+    else if(p.align==PopupAlign::End)x+=extra;
+    x=fmax(double(clip.x),fmin(x,double(clip.x)+clip.width-rect.width));
+    const double y=use_below?bottom+gap:double(anchor.y)-gap-rect.height;
+    if(fabs(x)>FLT_MAX||fabs(y)>FLT_MAX)return false;
+    rect.x=float(x);rect.y=float(y);
+    if(!detail::rect_valid(rect))return false;
+    const auto visible=detail::intersection(rect,clip);
+    return visible.width>0&&visible.height>0;
+}
 } // namespace
 bool text_scale(const TextFont *font, float *scale) {
     if (!font || !font->font || !detail::font_metrics_valid(*font->font) || !isfinite(font->size) ||
@@ -603,13 +630,10 @@ bool text_scale(const TextFont *font, float *scale) {
     *scale = font->size > 0 ? font->size / native : 1;
     return isfinite(*scale) && *scale > 0;
 }
-TreeStatus layout(UiTree *t) {
-    for (uint32_t i = t->count; i > 0; --i) {
-        auto &r = t->records[t->preorder[i - 1]];
-        auto status = intrinsic(t, r);
-        if (status != TREE_OK)
-            return status;
-    }
+// Specialize only the position pass, using the validated sparse capability
+// collected once per tree. No per-node placement checks on ordinary trees.
+template<bool Anchored>
+static TreeStatus positions(UiTree *t) {
     for (uint32_t i = 0; i < t->count; ++i) {
         auto &r = t->records[t->preorder[i]];
         auto &n = *r.node;
@@ -624,9 +648,14 @@ TreeStatus layout(UiTree *t) {
             if (status != TREE_OK)
                 return status;
         }
+        const auto clip=p?child_clip(*p):t->viewport;
+        if constexpr(Anchored)if(anchored_popup(r)&&(!p||!place_anchored_popup(r,*p,clip))){
+            r.computed={};
+            continue;
+        }
         r.computed = {r.assigned,
                       content_box(t, r.assigned, n, parent_content.width),
-                      p ? child_clip(*p) : t->viewport,
+                      clip,
                       {},
                       {},
                       r.visible && (!p || p->computed.visible),
@@ -646,6 +675,7 @@ TreeStatus layout(UiTree *t) {
               bottom = r.computed.content.y + r.computed.content.height;
         for (uint32_t child = r.first; child != none; child = t->records[child].next) {
             const auto &v = t->records[child];
+            if constexpr(Anchored)if(anchored_popup(v))continue;
             if (v.node->display != Display::None) {
                 right = fmaxf(right, v.assigned.x + v.assigned.width);
                 bottom = fmaxf(bottom, v.assigned.y + v.assigned.height);
@@ -663,6 +693,7 @@ TreeStatus layout(UiTree *t) {
                         fminf(c.max_scroll.y, fmaxf(0, r.scroll->y))};
         for (uint32_t child = r.first; child != none; child = t->records[child].next) {
             auto &v = t->records[child];
+            if constexpr(Anchored)if(anchored_popup(v))continue; // placed from current parent geometry in preorder
             v.assigned.x -= c.scroll.x;
             v.assigned.y -= c.scroll.y;
             if (v.node->display != Display::None && !detail::rect_valid(v.assigned))
@@ -670,5 +701,14 @@ TreeStatus layout(UiTree *t) {
         }
     }
     return TREE_OK;
+}
+TreeStatus layout(UiTree *t) {
+    for (uint32_t i = t->count; i > 0; --i) {
+        auto &r = t->records[t->preorder[i - 1]];
+        auto status = intrinsic(t, r);
+        if (status != TREE_OK)
+            return status;
+    }
+    return t->has_anchored_popup?positions<true>(t):positions<false>(t);
 }
 } // namespace veingine::ui::tree_detail

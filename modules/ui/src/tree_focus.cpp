@@ -41,18 +41,22 @@ bool reveal_scroll(UiTree *t,uint32_t n,bool commit){
     const auto box=target.computed.rect;
     Interval x{box.x,double(box.x)+box.width},y{box.y,double(box.y)+box.height};
     bool changed=false;
+    bool outside_anchor=anchored_popup(target);
     // Work from the target outwards; each inner clip moves with its scroll
-    // ancestors. An impossible non-scroll clip rejects before any writes.
+    // ancestors. An anchored overlay is re-positioned (and may flip) rather
+    // than simply translated: never scroll ancestors across that boundary.
+    // Its own scrollable content remains eligible.
     for(uint32_t p=target.parent;p!=none;p=t->records[p].parent){
         const auto &r=t->records[p];
         // Recycling needs the virtual-list-specific seek and binding path.
         if(r.virtual_list||r.virtual_row)return false;
         const auto &c=r.computed;
-        auto *scroll=within(t,p,t->modal)?r.scroll:nullptr;
+        auto *scroll=!outside_anchor&&within(t,p,t->modal)?r.scroll:nullptr;
         if(!reveal_axis(x,c.content.x,c.content.width,r.node->overflow_x,c.scroll.x,c.max_scroll.x,
                         scroll?&scroll->x:nullptr,commit,changed)||
            !reveal_axis(y,c.content.y,c.content.height,r.node->overflow_y,c.scroll.y,c.max_scroll.y,
                         scroll?&scroll->y:nullptr,commit,changed))return false;
+        outside_anchor=outside_anchor||anchored_popup(r);
     }
     return changed&&clip(x,t->viewport.x,double(t->viewport.x)+t->viewport.width)&&
            clip(y,t->viewport.y,double(t->viewport.y)+t->viewport.height);

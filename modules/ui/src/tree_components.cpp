@@ -109,8 +109,16 @@ bool validate(UiTree *t, Record &r) {
         return false;
     if (r.popup) {
         ++t->popup_count;
-        if (r.node->position_type != PositionType::Absolute)
+        if (r.node->position_type != PositionType::Absolute || r.popup->placement > PopupPlacement::Above ||
+            r.popup->align > PopupAlign::End || !isfinite(r.popup->gap) || r.popup->gap < 0)
             return false;
+        if (anchored_popup(r) && (!r.parent_entity.generation ||
+            r.node->left.unit != Unit::Auto || r.node->right.unit != Unit::Auto ||
+            r.node->top.unit != Unit::Auto || r.node->bottom.unit != Unit::Auto ||
+            r.node->margin.top.value != 0 || r.node->margin.right.value != 0 ||
+            r.node->margin.bottom.value != 0 || r.node->margin.left.value != 0))
+            return false;
+        t->has_anchored_popup|=anchored_popup(r);
         r.visible = r.visible && r.popup->open;
     }
     return true;

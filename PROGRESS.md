@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V282 — deterministic formation membership and ordering (28.12.2026). Ранее записанные
+Текущий проверенный срез: V283 — anchored retained popup placement and focus (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -31,6 +31,62 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 28 декабря — V283: ECS popup — привязка, flip, область прокрутки
+
+- Actual V282 100×100 scrolling parent, 20px content, authored absolute
+  popup y70 h80: closed and open added max_scroll=50; scrolling translated
+  popup; closing retained extent. This is documented legacy behavior,
+  not a breaking fix. New opt-in sparse Popup placement Below/Above,
+  horizontal Start/Center/End and validated finite gap. Node computes
+  authored sizes; direct parent's actual visible rectangle and inherited
+  clip determine placement. Prefer side, flip when needed, largest side
+  if neither fits; clip oversized content without resizing/portal.
+  Anchored overlay only excludes its own parent scroll extent. No second
+  position authority, no additional per-Node storage or hot allocation.
+  Sparse native Popup12→20B x86-64; default aggregate initialization
+  source-compatible, C++ clients rebuild for component ABI.
+- Anchored unavailable/hidden/outside ancestor clip closes through shared
+  popup lifecycle; prior focus restored if valid, nested popup closes,
+  no invisible modal blocker. ComboBox disables trigger if anchored list
+  can't be placed. Tab reveal only scrolls internal content, not outside
+  the anchored boundary (where a scroll could flip placement); virtual-row
+  rebound cancellation retained.
+- Actual dedicated CPU fixture: legacy popup and ordinary absolute extent
+  unchanged; preferred/flip, top/bottom/edges, oversized width/height,
+  partially visible ancestor, scroll follow, outside anchor/resize close
+  and reopen, nested click/Escape/focus restore, exact single draw/hit
+  geometry, NaN gap and invalid offset/root placement, inner/outer
+  Tab reveal ownership. No new layout scratch.
+- Real ECS example ComboBox no handwritten popup offsets; uses actual
+  option children for Auto height. Actual SDL/Mesa GL1120×700 anchor
+  871,399,220,36 popup879,439,204,108 (below); 720×560 fixture anchor
+  471,453,220,36 popup479,341,204,108 (above), complete visible list,
+  actual relocated click selects High, keyboard opens/dismisses,
+  focus restored. Existing default closed-frame geometry unchanged.
+  Narrow example's old unrelated label overflow still needs improvement;
+  no general responsive/game art redesign claim.
+- Initial anchored implementation measured 10k ordinary-node layout
+  p50/p95 3.524/3.944→3.635/5.157ms; discard unconditional checks.
+  Validated sparse tree flag now selects templated positions pass once.
+  Final seven alternating native pairs: layout3.557/4.069→3.541/4.068ms,
+  draw1.684/1.916→1.730/2.091ms (small draw regression; no changed draw
+  algorithm or speedup claim). Exact tree3,972,160B and ECS3,531,923B,
+  60,000 vertices/one draw command every frame. Native tree_layout
+  object text30,236→33,885B, +3,649B code for two position paths.
+- Root cold Werror1156 build steps, final incremental36; CPU265/265
+  (53.91s), SDL/Mesa GL26/26 (150.03s), SDK inner12/12. Standalone UI
+  Release11/11 (0.14s), Debug ASan/UBSan11/11 (0.75s), LSan disabled;
+  standalone actual UI GL5/5 (3.92s). Default closed UI1120×700
+  screenshot 0/784000 RGB pixels changed relative to legacy authored.
+  Actual game river1411ticks/9 draws/48556 triangles/payload904144B,
+  scratch1027736B, frame3/614400 differing RGB pixels; no owner GPU
+  tests/changes, stable binaries unchanged.
+- [API contract](docs/ui_tree.md#parent-anchored-popup-placement) and
+  [measurements](docs/validation.md#v283--anchored-retained-popup-placement-and-focus).
+  Next: shared wrapped multiline tooltip/retained label geometry; real
+  constrained tooltip clips 7 of16 source glyphs although more vertical
+  space is available. Keep Editor deferred and broader UI roadmap open.
 
 ### 28 декабря — V282: групповые приказы Veinbash без повторной проверки выбранных строк
 

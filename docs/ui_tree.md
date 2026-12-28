@@ -127,6 +127,64 @@ The disabled trigger or all-disabled option set cannot activate. Resize
 re-layout closes if the trigger or every enabled option is clipped. Radio
 groups outside ComboBox retain their normal immediate arrow-selection behavior.
 
+### Parent-anchored popup placement
+
+The default `PopupPlacement::Authored` keeps the existing absolute Node
+layout, including its position in a scrolling parent's extent whether open
+or closed. For a dropdown or an anchored floating panel, opt in explicitly:
+
+```cpp
+u::Node list{};
+list.position_type = u::PositionType::Absolute;
+list.width = u::percent(100);
+// Auto height follows actual option children.
+list.flex_direction = u::FlexDirection::Column;
+e::EcsEntity popup{};
+if (u::ui_node_spawn(world, ids, list, {trigger, 0}, &popup) != e::ECS_OK)
+    return false;
+u::Popup placement{false, true, true, true};
+placement.placement = u::PopupPlacement::Below;
+placement.align = u::PopupAlign::Center;
+placement.gap = 4;
+if (e::ecs_add(world, popup, ids.popup, &placement) != e::ECS_OK)
+    return false;
+// Use the normal Popup or ComboBox APIs to open; re-layout before draw.
+```
+
+All values are authored ECS data. The direct parent is the anchor; no
+duplicate position/component or runtime allocation is needed. The sparse
+Popup value grows from 12 to 20 bytes on measured Linux x86-64; existing
+aggregate initializers retain the authored default, but C++ consumers must
+rebuild against the new component layout. No change to every Node record.
+A validated tree-level flag selects the anchored positioning path once;
+trees without anchored popups retain the ordinary pass without per-node anchor checks. Node width,
+height, min/max and intrinsic sizing remain in the layout engine. Anchored
+nodes must have Auto positional offsets and zero margins; use the explicit
+nonnegative finite `gap` for space between the anchor and overlay.
+`PopupAlign` chooses Start, Center or End relative to the visible anchor.
+Position is clamped horizontally to its inherited clip; an oversized
+overlay stays its authored width and is clipped, not scaled.
+
+Below/Above chooses the preferred side, then flips if only the other side
+fits. If neither fits, select the larger free vertical side (tie keeps
+preference) and clip the overflow. There is no implicit portal through an
+ancestor Overflow::Clip/Scroll, and no movement of surrounding content or
+extra scroll extent due to an anchored popup. A fully clipped/hidden
+anchor or no visible space on either side keeps the popup unplaced;
+the runtime closes an already open overlay and nested popups, restoring
+still-valid focus. A clipped/unplaceable closed ComboBox cannot activate.
+A relocated menu uses one ComputedNode for drawing, hit-testing and focus.
+The ordinary author positioning is never overwritten. Tab reveal may
+scroll the popup's own scrollable content, not ancestors across an anchor
+boundary where geometry could flip instead of merely translate.
+
+The example dropdown uses this policy without special-case coordinates.
+`--popup-below-smoke` checks actual SDL input and GL at 1120×700;
+`--popup-placement-smoke` authors a bottom-edge trigger in a 720×560
+window, checks the flip, actual click selection and keyboard dismiss.
+Both accept `--capture PATH.bmp` to capture the open menu. This does not
+claim a general responsive layout redesign or portal implementation.
+
 ## VirtualList (fixed-height vertical row virtualization)
 
 Attach VirtualList to a scrolling vertical Node with authored height or flex

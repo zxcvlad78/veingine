@@ -281,6 +281,11 @@
   exact selection/replay and circular eviction, immediate/ECS focus,
   SDL shortcuts, installed SDK and actual demo/Veinbash console;
   command submit/completion/history invalidates local edit stack.
+- [x] UI: opt-in parent-anchored ECS popup placement with preferred side,
+  automatic flip, inherited clipping, independent scroll extent and shared
+  computed hit/draw geometry. Nested dismissal/focus restore, actual
+  scrollable content navigation, two SDL/OpenGL dropdown sizes and unchanged
+  authored absolute/default closed UI verified.
 - [ ] UI: improve retained layout, focus, editing, sliders, popup, drag/drop,
   keyboard/accessibility, shaping, themes and usability; editor features
   explicitly deferred until stable engine APIs.

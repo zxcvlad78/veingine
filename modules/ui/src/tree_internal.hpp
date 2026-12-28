@@ -68,9 +68,10 @@ struct UiTree {
     UiPoint tooltip_pointer;
     bool tooltip_visible;
     ecs::EcsEntity pending_virtual_list;uint32_t pending_virtual_item;uint64_t pending_virtual_revision;
-    bool valid,pointer_down,suppress_pointer;
+    bool valid,pointer_down,suppress_pointer,has_anchored_popup;
 };
 namespace tree_detail {
+inline bool anchored_popup(const Record &r){return r.popup&&r.popup->placement!=PopupPlacement::Authored;}
 bool same(ecs::EcsEntity, ecs::EcsEntity);
 bool current(const UiTree *);
 bool shown(const Record &);
@@ -95,7 +96,7 @@ void tooltip_layout(UiTree *);
 void tooltip_update(UiTree *,uint32_t,const UiInput &);
 bool tooltip_draw(const UiTree *,UiContext *);
 void cancel_invalid_combos(UiTree *);
-void cancel_rebound_popups(UiTree *);
+void cancel_invalid_popups(UiTree *);
 void publish_virtual_bindings(UiTree *);
 bool virtual_list_valid(const VirtualList &);
 TreeStatus virtual_list_layout(UiTree *,Record &);

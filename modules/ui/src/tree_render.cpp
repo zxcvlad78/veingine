@@ -74,7 +74,7 @@ TreeStatus close_popup(UiTree *t,uint32_t n){
     tree_detail::refresh_paint(t);tree_detail::validate_focus(t);return TREE_OK;
 }
 }
-void tree_detail::cancel_rebound_popups(UiTree *t){
+void tree_detail::cancel_invalid_popups(UiTree *t){
     if(!t->popup_count)return;
     for(uint32_t i=0;i<t->count;++i){
         auto &r=t->records[i];
@@ -83,7 +83,7 @@ void tree_detail::cancel_rebound_popups(UiTree *t){
         while(n!=none&&(!t->records[n].virtual_row||!t->records[n].virtual_row->changed))n=t->records[n].parent;
         if(n!=none){
             r.popup->return_focus={};close_popup(t,i);
-        }
+        }else if(anchored_popup(r)&&!shown(r))close_popup(t,i);
     }
 }
 void tree_detail::cancel_invalid_combos(UiTree *t){
@@ -99,7 +99,8 @@ void tree_detail::cancel_invalid_combos(UiTree *t){
         // No selectable options means no trigger activation. This does not
         // change authored Disabled or a previously committed selection.
         const auto *visibility=static_cast<const Visibility *>(ecs::ecs_get_const(t->world,list.entity,t->ids.visibility));
-        r.disabled=r.disabled||!available||!r.focus->enabled||list.node->display==Display::None||(visibility&&!visibility->visible);
+        r.disabled=r.disabled||!available||!r.focus->enabled||list.node->display==Display::None||(visibility&&!visibility->visible)||
+            (anchored_popup(list)&&!list.computed.laid_out);
         if(!list.popup->open)continue;
         const auto bounds=detail::intersection(r.computed.rect,r.computed.clip);
         bool has_option=false;
@@ -113,6 +114,7 @@ TreeStatus ui_tree_popup_open(UiTree *t,ecs::EcsEntity e){
     const uint32_t n=tree_detail::record_index(t,e);if(n==none)return TREE_INVALID;
     auto &r=t->records[n];if(!r.popup||r.popup->open||r.node->display==Display::None||
        (r.parent!=none&&!shown(t->records[r.parent]))||!tree_detail::within(t,n,t->modal))return TREE_INVALID;
+    if(tree_detail::anchored_popup(r)&&!r.computed.laid_out)return TREE_INVALID;
     if(const auto *visibility=static_cast<const Visibility *>(ecs::ecs_get_const(t->world,e,t->ids.visibility));visibility&&!visibility->visible)return TREE_INVALID;
     tree_detail::tooltip_reset(t);
     r.popup->return_focus=ui_tree_focused(t);r.popup->open=true;

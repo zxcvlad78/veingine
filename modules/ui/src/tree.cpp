@@ -302,6 +302,7 @@ static TreeStatus layout_impl(UiTree *t, ecs::EcsWorld *world, const UiComponent
     t->ids = ids;
     t->viewport = viewport;
     t->count = t->popup_count = 0;
+    t->has_anchored_popup=false;
     t->root_first = t->root_last = none;
     memset(t->hash, 0, size_t(t->hash_capacity) * sizeof(uint32_t));
     ecs::EcsQuery q{};
@@ -411,7 +412,7 @@ static TreeStatus layout_impl(UiTree *t, ecs::EcsWorld *world, const UiComponent
         *t->records[i].published = t->records[i].computed;
     t->valid = true;
     tree_detail::refresh_paint(t);
-    tree_detail::cancel_rebound_popups(t);
+    tree_detail::cancel_invalid_popups(t);
     tree_detail::cancel_invalid_combos(t);
     tree_detail::validate_focus(t);
     tree_detail::tooltip_layout(t);
