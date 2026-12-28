@@ -55,3 +55,21 @@ Additional SRP and lifetime work: ECS split by storage/system responsibility, ed
 **Final evidence:** clean cumulative Cloud baseline + 28 exact overlay stages, 768 source/runtime paths byte-verified, 0 mismatches, 5 obsolete generated V1 cargo meshes absent. GCC14 Release `-Werror` aggregate, 111/111 actual CPU + SDL/OpenGL Mesa software GL CTest passed. Actual full/recruit/crowd/queue/combat/environment all exit0, grid/free placement, production4 planks+2 ingots, trained/equipped13→14 population, actual crowd27/41.12s conserved, real queue3 FIFO arrivals, normal combat74→62, rain/day/night/portrait. Separate lethal diagnostic 7 hits74→0, death/current tick5753, retained visible corpse, one committed hit same tick; corpse RGB exactly earlier corrected frame. Post-probe product source hashes and ELF identical. Native scoped ASan/UBSan/LSan multiple passes; last whole standalone33/33 CPU, body-aware cap2/2. User standard build synced 191/191 assets, cap60/20, no owner GPU/speaker unattended. Software GL is real rendering verification, not GTX FPS. Over-live skinned count tested in native fixture (6>previous3, new cap9), not massive actual graphical stress.
 
 **Remaining intentional scope / next roadmap:** exact dynamic rectangular movers/runtime static relocation (currently explicit supported circle/static rules); further logistics-source visibility/access spatial indexing and full UI/tick profiling at scale; actual fully retained ECS HUD/menu/popup migration and keyboard focus; general mod ability callback/typed RPC auth/interest filtering/remote group and immediate commands, full save/replay stable relation codecs; ItemInstance shipped acquisition/production/wear/repair/UI (core opt-in bootstrap only, ambiguous quantity requests explicitly denied); full server replica lifecycle/prediction, native Windows/macOS builds; shared rig reload/pose allocation and full 100k actual gameplay benchmark. Owner's 19:34 plan supersedes feature priority: clean project, menu/settings/maps/mods/server, console/popup/debug, saves, vngpck, Viewer, content and authoritative multiplayer. These are not verified completed features. No broad security or release-readiness claim.
+
+
+## V288 targeted P2 recheck (28 December 2026)
+
+The user-named original `codex-code-review-2026-12-23.md` and the existing
+33-item closure matrix were consulted (not the superseded tracked report).
+The P2 shader source observation was still concrete at V287:
+Graphics contained a separate raw file/stdio/heap loader. V288 routes the
+compatibility API through the owning assets module, introduces immutable
+typed source resources and exact-revision dependency admission, and splits
+one shared GL stage lifecycle into shader.cpp. Failure/ready-revision,
+actual disk/package pixel and installed SDK tests now cover this finding.
+Root 270 CPU allowlist + 44 real software GL, standalone assets19/19 and
+graphics GL2/2 under ASan/UBSan (LSan disabled), Veinbash river unchanged
+614400/614400 pixels. See PROGRESS and validation for precise scope.
+No full-project re-audit or all-defects-closed assertion. Other P2,
+portability, material/view authoring, UI ergonomics and game-scale goals
+remain open; built-in internal shader source is not an AssetServer asset.

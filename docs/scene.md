@@ -1108,3 +1108,38 @@ for spread sources and a regression in the all-overlap case, so
 no automatic performance heuristic or owner GPU FPS is promised.
 No point shadows, depth clustered shading or Veinbash lighting content
 are implied. See [measurements](validation.md#v287--bounded-tiled-point-light-lists).
+
+
+## Typed shader source programs
+
+For application-defined shader programs, register
+`assets::shader_source_loader()` and request vertex/fragment resources
+from your existing AssetServer (disk, memory, or vngpck). Once both
+are settled, the renderer consumes exactly those validated bytes through
+`veingine/graphics/shader.hpp`:
+
+```cpp
+// server and retained v/f source handles were obtained through AssetServer.
+veingine::graphics::ShaderAssetProgram program{};
+veingine::graphics::RenderError error{};
+if (veingine::graphics::shader_asset_program_update(server, v, f, &program, &error)) {
+    // Bind program.program in your owning GL context, then submit draws.
+}
+// Enqueue all intended asset reloads and pump before another update.
+// On shader load, compile or link failure, program still owns the
+// previous successfully linked executable (or zero on first failure).
+veingine::graphics::shader_asset_program_destroy(&program);
+// Release the retained AssetServer dependencies after destroying consumers.
+```
+
+The program stores only the GL name and the two exact handles/revisions,
+not source memory. The caller retains strong references to dependencies,
+guarantees an immutable AssetServer read phase and owning GL context.
+An unchanged successful revision pair is a no-op, no compilation/draw/
+allocation. A changed pair is compiled and linked into a candidate before
+replacing the old executable; rejected, pending, stale, wrong-tag and failed
+dependencies preserve old state. If the old program was currently bound,
+GL's normal deferred deletion semantics apply; bind the new program before
+drawing. The API does not poll, watch files, automatically bind/rebind
+uniforms, or replace built-in generated algorithm shaders. Existing
+`shader_link_source` and bounded `shader_link_files` callers remain valid.

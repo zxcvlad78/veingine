@@ -19,6 +19,7 @@ registered with its own decode/finalize/destroy functions.
 - [Atomic chosen-path writer (V266)](#atomic-chosen-path-writer-v266)
 - [Build and verification](#build-and-verification)
   - [Raw-byte sources](#raw-byte-sources)
+  - [Typed shader sources](#typed-shader-sources)
 - [Portable typed asset references](#portable-typed-asset-references)
   - [Resolve directly from reflected ECS storage](#resolve-directly-from-reflected-ecs-storage)
   - [Explicit texture / atlas sources](#explicit-texture--atlas-sources)
@@ -736,3 +737,34 @@ render scratch 1,027,736 B: resident asset payload 905,928 → 904,144 B
 (1,784 B, about 0.20% in this small scene). Actual 960×640 SDL/Mesa
 frame every RGB pixel identical. This is native software-rendered
 validation, not owner GPU performance or a game art change.
+
+
+## Typed shader sources
+
+`veingine/assets/shader_source.hpp` publishes immutable `ShaderSource`
+with an exact byte length (nonempty, NUL-free, signed 32-bit backend length
+limit). No extra terminator, no backend objects, no source filepath in a
+resident shader. Rooted file, memory and mounted vngpck requests use
+`shader_source_loader()` and `shader_source_type_tag()`. Worker allocation
+uses the ordinary source and arena budgets; failed decode/reload obeys
+AssetServer's ready revision and diagnostic policy. The compiler, not the
+asset worker, validates shader language syntax and interface compatibility.
+
+Register the loader, retain the two source handles and pump the server.
+`graphics::shader_asset_program_update` accepts their native tag and
+settled successful revisions; code and API example in
+[shader rendering](scene.md#typed-shader-source-programs). Two reloads
+requested together can finish at different times: enqueue both before
+updating the program. A failed stage leaves its resident source revision
+accessible for other consumers, but does not permit the program to link
+an unintended mixed pair. No implicit file watcher.
+
+The historical caller-chosen `graphics::shader_link_files` is still
+supported; it delegates the read to the assets module, using
+`shader_source_read_file` with its existing one-MiB limit per file.
+`ShaderSourceFile` owns the temporary file buffer and must be released via
+`shader_source_free_file`. It is intentionally a different type from the
+borrowed resident view. Uses the shared regular-file descriptor admission,
+exact descriptor reads, before/after metadata comparison and one allocation.
+Caller-chosen paths are not AssetServer-root-confined. Rooted or packaged
+game/mod sources should use the typed loader, not the compatibility API.

@@ -3,6 +3,7 @@
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/world.hpp"
 #include "veingine/assets/raw_bytes.hpp"
+#include "veingine/assets/shader_source.hpp"
 #include "veingine/assets/server.hpp"
 #include "veingine/loop/clock.hpp"
 #include "veingine/script/vm.hpp"
@@ -35,25 +36,34 @@ int main(){
     e::ecs_destroy(world);
 
     auto *assets=a::asset_server_create({nullptr,8,4,4,1,128,4096,4096,256});
-    a::AssetTypeId type{};
-    a::AssetHandle handle{};
+    a::AssetTypeId type{}, shader_type{};
+    a::AssetHandle handle{}, shader{};
+    const char shader_text[]="#version 330 core\nvoid main(){}";
     const uint8_t bytes[]={1,2,3,4};
     check(assets&&a::asset_register(assets,a::raw_bytes_asset_loader(),&type)==a::ASSET_OK&&
-          a::asset_request_memory(assets,type,"sdk/sample",0,bytes,sizeof(bytes),&handle)==a::ASSET_OK,
+          a::asset_request_memory(assets,type,"sdk/sample",0,bytes,sizeof(bytes),&handle)==a::ASSET_OK&&
+          a::asset_register(assets,a::shader_source_loader(),&shader_type)==a::ASSET_OK&&
+          a::asset_type_matches(assets,shader_type,a::shader_source_type_tag())&&
+          a::asset_request_memory(assets,shader_type,"sdk/shader",0,shader_text,sizeof(shader_text)-1,&shader)==a::ASSET_OK,
           "actual asynchronous request");
     uint64_t start{},now{};
     check(l::loop_monotonic_now(nullptr,&start),"monotonic clock");
     for(;;){
         a::asset_pump(assets,4);
-        a::AssetInfo info{};
-        check(a::asset_info(assets,handle,&info)==a::ASSET_OK&&info.state!=a::ASSET_FAILED,"asset state");
-        if(info.state==a::ASSET_READY)break;
+        a::AssetInfo info{}, shader_info{};
+        check(a::asset_info(assets,handle,&info)==a::ASSET_OK&&info.state!=a::ASSET_FAILED&&
+              a::asset_info(assets,shader,&shader_info)==a::ASSET_OK&&shader_info.state!=a::ASSET_FAILED,"asset state");
+        if(info.state==a::ASSET_READY&&shader_info.state==a::ASSET_READY)break;
         check(l::loop_monotonic_now(nullptr,&now)&&now-start<5000000000ULL,"asset timeout");
         check(l::loop_sleep_until(nullptr,now+1000000),"asset wait");
     }
     const auto *payload=static_cast<const a::RawBytes *>(a::asset_get(assets,handle,type));
     check(payload&&payload->size==sizeof(bytes)&&memcmp(payload->bytes,bytes,sizeof(bytes))==0,"actual decoded bytes");
-    check(a::asset_release(assets,handle)==a::ASSET_OK&&a::asset_server_destroy(assets)==a::ASSET_OK,"asset lifetime");
+    const auto *shader_source=static_cast<const a::ShaderSource *>(a::asset_get(assets,shader,shader_type));
+    check(shader_source&&shader_source->size==sizeof(shader_text)-1&&
+          !memcmp(shader_source->bytes,shader_text,shader_source->size),"installed typed shader source");
+    check(a::asset_release(assets,shader)==a::ASSET_OK&&a::asset_release(assets,handle)==a::ASSET_OK&&
+          a::asset_server_destroy(assets)==a::ASSET_OK,"asset lifetime");
 
     char error[256]{};
     auto *vm=s::script_create({1024*1024,4096,10000},error,sizeof(error));

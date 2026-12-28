@@ -215,6 +215,12 @@
 - [x] AssetServer: compact arena allocation header, exact native alignment
   and budget fallback/one-byte-less tests, actual 100k payload measurement
   and authored game scene pixel-equivalent native reference.
+- [x] AssetServer/Graphics: immutable typed shader source (disk/memory/
+  vngpck), shared chosen-path compatibility IO and GL stage lifecycle,
+  explicit ready dependency revisions and transactional program replacement;
+  real GL pixel and reload failure tests, standalone/SDK/headless checks.
+  Built-in shader algorithms remain source-based; general authored custom
+  material binding and automatic dependency watching remain open.
 - [ ] AssetServer: custom types/leases, безопасная загрузка и единая
   schema/codec, async/hot reload diagnostics, зависимые asset references,
   portable mounts, packaged mod pipeline and version compatibility.

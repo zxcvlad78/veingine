@@ -2843,3 +2843,33 @@ river1411 ticks, 9 draws/48,556 triangles/904,144 B asset payload unchanged,
 scratch1,027,760→1,027,776 B (+16 B fixed fields); final RGB960×640
 frame3/614,400 differing pixels, max channel difference78. No game
 lighting content or art changes, no owner GPU/Windows/macOS runtime claim.
+
+
+## V288 shader source ownership and GL replacement (28 December 2026)
+
+The native fixtures are independent modules. Run the CPU and GL tests
+separately, on an authorized graphical environment for the latter:
+
+```sh
+cmake -S modules/assets -B out/assets -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+cmake --build out/assets --parallel 2
+ctest --test-dir out/assets -N -R '^veingine_assets_shader_source_test$'
+ctest --test-dir out/assets --output-on-failure -R '^veingine_assets_shader_source_test$'
+
+cmake -S modules/graphics -B out/graphics -DCMAKE_COMPILE_WARNING_AS_ERROR=ON -DVEINGINE_GPU_TESTS=ON
+cmake --build out/graphics --parallel 2
+ctest --test-dir out/graphics -N -R '^(veingine_shader_asset_gl_test|veingine_graphics_test)$'
+ctest --test-dir out/graphics --output-on-failure -R '^(veingine_shader_asset_gl_test|veingine_graphics_test)$'
+```
+
+Actual native root Release Werror CPU allowlist270/270 (46.49s), nested
+relocated SDK12/12 (including installed typed source and native render),
+actual SDL/Mesa GL44/44 (144.10s), standalone Debug ASan/UBSan assets19/19
+and graphics native GL2/2. LSan disabled in Cloud. Typed source fixture
+checks exact disk/memory/package bytes and real budget/failed reload;
+native GL red/green/blue/red with preserved prior pixels/program revisions
+on source decode, stage compile and link failure. Unchanged successful
+10,000 updates 0.300450ms in that fixture, unchanged program and
+AssetServer payload/metadata; not a frame benchmark. Actual legacy GL
+texture and shader APIs pass and Veinbash river capture pixel-identical
+to V287. Native owner GPU, Windows/macOS and public WAN not tested here.

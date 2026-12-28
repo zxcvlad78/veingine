@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V287 — bounded tiled PBR point lights (28.12.2026). Ранее записанные
+Текущий проверенный срез: V288 — typed shader source assets (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -25,12 +25,59 @@
   измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний full verified build V287: Linux Release Werror CPU269/269,
-  actual SDL/Mesa GL42/42 и inner relocated SDK12/12. Standalone
-  renderer3d Debug ASan/UBSan CPU12/12 и actual GL11/11; LSan disabled.
+- Последний full verified build V288: Linux Release Werror CPU allowlist
+  270/270 (including nested relocated SDK12/12 with actual render),
+  actual SDL/Mesa GL44/44; standalone assets Debug ASan/UBSan19/19,
+  standalone graphics actual GL2/2 under ASan/UBSan (LSan disabled).
   Official Bullet/Jolt/Box2D3 optional backends included. Owner GPU,
-  native Windows/macOS, .NET runtime и стабильный бинарник не проверялись
-  заново здесь.
+  native Windows/macOS, .NET runtime and user binary not revalidated here.
+
+### 28 декабря — V288: typed shader source ownership and transactional GL reload
+
+- Targeted P2 follow-up from the user-named Astra audit and
+  [architecture audit](docs/architecture-audit-2026-12-23.md): Graphics
+  still independently opened/read/allocated shader files. Now the shared
+  assets module owns exact, NUL-free nonempty shader source validation,
+  rooted disk/packed/memory requests, configured source/arena limits and
+  one resident source payload. The historical chosen-path shader API
+  delegates to shared regular-file admission, exact descriptor transfers
+  and metadata comparison; its existing per-file budget remains explicit.
+  Distinct owning ShaderSourceFile vs borrowed ShaderSource prevents
+  mixing file-buffer and resident lifetime APIs.
+- Split compile/link/destroy into shader.cpp; graphics.cpp 619→458 lines.
+  String, chosen-path and typed-source programs share one sequential
+  stage lifecycle and cleanup. Internal generated shader strings retained.
+  New ShaderAssetProgram stores only GL executable + source handles/
+  revisions, not borrowed pointers; owning context and caller's retained
+  handles required. Both requested stages must settle successfully.
+  Pending, wrong type, stale/foreign source or failed reload, compilation
+  and linking leave the old executable and revisions unchanged. Changed
+  successful pair builds then replaces; unchanged pair does not call GL
+  or recompile. No automatic file watcher or uniform rebinding claim.
+- Native assets fixture verifies identical file/memory/pack bytes,
+  independent mounted bytes after source deletion, exact source budget,
+  one-byte-less measured payload limit, empty/NUL rejection, shared
+  typed identity, references, failed reload preservation and zero payload
+  after release. Actual GL disk/pack rendered red→green→blue→red; failed
+  decode of one stage alongside successful reload of the other, bad
+  syntax/link, wrong tag and stale/cross-server handle all preserved
+  previous output. Linked stages detached, replaced programs destroyed;
+  10,000 no-op revision updates in one Release GL fixture 0.300450ms
+  (no baseline FPS claim), same GL id, 316B AssetServer payload and 1344B
+  metadata, unchanged publications. Debug sanitizers also executed it.
+- Final Werror root incremental239 steps, CPU allowlist270/270 (46.49s),
+  nested SDK12/12 including installed typed shader source and native GL;
+  actual SDL/Mesa GL44/44 (144.10s), procedural_style/module_boundaries
+  PASS. Independent assets Debug ASan/UBSan19/19 (0.61s), graphics actual
+  GL2/2 (0.42s); LSan disabled, not leak-free assertion. Dedicated linked
+  program has no dynamic GL/SDL/audio dependency. Real Veinbash river:
+  1411 ticks, 9 draws, 48556 triangles, 1027776B scratch, 904144B asset
+  payload, 0/614400 differing RGB pixels vs V287. No owner GPU test or
+  game graphics acceptance claim; stable user binaries untouched.
+- Remaining: full AssetServer portability/dependency graph/watcher,
+  authored shader integration for application-defined material pipeline,
+  UI and gameplay review; V288 is one concrete audit closure, not the
+  full final review. Editor remains deferred.
 
 ### 28 декабря — V287: optional bounded tiled PBR point lights
 
