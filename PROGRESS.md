@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V293 — checked immutable asset lease shutdown (28.12.2026). Ранее записанные
+Текущий проверенный срез: V294 — sorted archetype query membership (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -25,13 +25,59 @@
   измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний full verified build V293: Linux Release Werror CPU allowlist
-  272/272, actual SDL/Mesa GL44/44, nested relocated SDK13/13;
-  standalone Level and dependencies Debug ASan/UBSan41/41;
-  headless session schema/save/dedicated admission ASan/UBSan4/4
-  (LSan disabled); native focused TSan2/2.
-  Optional Bullet/Jolt/Box2D3 included in Release.
+- Последний full verified build V294: Linux Release Werror CPU allowlist
+  273/273, actual SDL/Mesa GL44/44, nested relocated SDK13/13;
+  standalone ECS/dependencies Debug ASan/UBSan13/13;
+  headless game navigation/movement/world/save/schema/map ASan/UBSan6/6
+  (LSan disabled). Optional Bullet/Jolt/Box2D3 included in Release.
   Native Windows/macOS, owner GPU, .NET runtime and user binary not revalidated.
+
+### 28 декабря — V294: ordered archetype membership, native profiles
+
+- Actual table predicates previously searched each required/excluded ID
+  independently and repeatedly inspected registry metadata. Short queries
+  now reuse adjacent sorted dense matches (no redundant metadata lookup);
+  wide queries use adaptive ordered intersection while small lists retain
+  native lookup. Missing required sparse IDs are ignored by table
+  membership only; generation/actual sparse matching remains authoritative.
+  Exclusions compare actual table IDs. The wide path stays out of the
+  hot short-query instruction body; measured technical crossover, not a
+  content-specific rule. Derived dense predicate flags occupy one existing
+  padding byte (all previous field offsets, cursor88B/batch48B unchanged).
+  Pure sparse queries skip table matching entirely; ordered merges avoid
+  scanning the impossible suffix. No added world/per-entity storage,
+  allocation, batch ordering changes or signature width limit.
+- Actual independent native ECS: 100000 entities, 1025 archetypes, 4096
+  registered components, wide256 and small16 common dense tags, actual
+  interleaved sparse memberships, two CPU cores separately pinned;
+  16 same-binary AB/BA old/final observations per shape. Counts, ordered
+  row digest, batch counts, world allocated bytes and cursor88B exact.
+  Wide mixed query 51.490→10.923ms /
+  51.334→10.962ms; dense257
+  2.139→0.479ms / 2.129→0.478ms;
+  excluded128 1.941→0.182ms /
+  1.813→0.176ms. Small common/mixed cases and misses
+  reported individually in docs/ecs.md; far small terms show modest
+  regression. A separate actual 100k world with 4096 interleaved sparse
+  driver rows exposed a severe regression in the rejected initial hybrid
+  for sparse-only exclusions. Final dense-flag/suffix correction:
+  pure sparse required1/excluded32 0.120→0.015ms /
+  0.130→0.016ms, required2..64 also improved. This is native
+  query throughput, not complete 100k RTS FPS.
+- Native regression: 96 populated archetypes plus actual empty table,
+  interleaved dense/sparse IDs, wide/mixed/fallback and no-term queries,
+  independent exact membership and order, checked access and staleness.
+  Root CPU273/273 (44.93s), real SDL/Mesa GL44/44 (136.70s),
+  installed SDK13/13, procedural_style/module_boundaries PASS.
+  Standalone ECS/deps ASan/UBSan13/13 (6.01s) and actual
+  headless game navigation/movement/world/save/schema/map6/6
+  (7.85s), LSan disabled. River 1411 ticks/9 draws/48556 triangles,
+  same two preexisting frame variants (0 or 3/614400 differing pixels, max78). Actual V293 query re-linked into the same client:
+  six legacy vs five final samples have the same two RGB hashes, exact
+  metrics. The small render nondeterminism predates this ECS change.
+  No owner GPU or native Windows/macOS run.
+- Broader 100k active physics/AI and other core/game roadmap items remain
+  open; no blanket game scale/performance or full release claim.
 
 ### 28 декабря — V293: immutable lease shutdown and native worker join
 

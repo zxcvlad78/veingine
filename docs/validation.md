@@ -2956,3 +2956,20 @@ focused2/2, standalone Level/dependencies ASan/UBSan
 41/41 (6.65s), headless game4/4 (5.84s),
 LSan disabled. Native focused TSan2/2 (0.09s).
 River reference 0/614400 differing RGB pixels, maximum per-channel difference 0. No owner GPU/native OS test.
+
+
+## V294 sorted archetype membership (28 December 2026)
+
+`veingine_ecs_archetype_query_test` exercises actual 96 populated
+archetypes and the empty archetype, interleaved dense/sparse IDs,
+small and wide terms, exclusions, pure sparse and mixed singleton
+queries, independent exact membership/order, checked access and
+stale cursor. Actual before/after 100k entity/1025 archetype/4096
+component native profiles in docs/ecs.md, plus pure sparse driver with
+4096 real rows; same bytes, previous field offsets, row order and batch
+counts. Root CPU273/273 (44.93s), actual GL44/44
+(136.70s), SDK13/13; standalone ECS/dependencies ASan/UBSan
+13/13 (6.01s) with checked access, actual game6/6
+(7.85s), LSan disabled. River reference same two preexisting frame variants (0 or 3/614400 differing pixels, max78); six relinked-legacy vs five
+final frames have the exact same two hashes. Both variants exist in the
+baseline; no new query-induced frame difference observed.

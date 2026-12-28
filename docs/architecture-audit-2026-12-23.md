@@ -146,3 +146,19 @@ No new work accepted after the join. Baseline failure, actual delayed
 decoder, group rollback and installed API verified. Root CPU272/272,
 GL44/44, SDK13/13, standalone ASan/UBSan41/41 and headless
 game4/4. Larger review remains open.
+
+
+## V294 sorted archetype query hot-path P2 recheck (28 December 2026)
+
+Repeated native sorted membership searches replaced by adjacent matches
+and adaptive ordered wide intersection, with the original narrow
+fallback, one derived flag byte in existing cursor padding, no signature
+width cap or extra cursor/world allocation. Pure sparse table filtering
+bypassed; rejected initial regression measured and eliminated.
+Actual 100k/1025/4096 wide mixed query CPU2
+51.490→10.923ms, CPU4
+51.334→10.962ms, exact native row/batch order.
+Small/missing tradeoffs recorded; no FPS claim. Root CPU273/273,
+GL44/44, SDK13/13, checked ASan/UBSan ECS/deps13/13 and
+headless game6/6. The larger ECS workload and final audit
+remain open.

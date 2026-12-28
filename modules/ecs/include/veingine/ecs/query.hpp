@@ -18,6 +18,7 @@ struct EcsQuery {
     uint32_t cached_table;
     bool cached_match;
     uint8_t sparse_required_count,sparse_excluded_count; // non-driver requirements and nonempty exclusions; >inline means fallback
+    uint8_t table_terms; // derived presence of dense required/excluded predicates, in existing padding
     EcsComponent sparse_required_ids[query_inline_sparse_terms];
     EcsComponent sparse_excluded_ids[query_inline_sparse_terms];
 };

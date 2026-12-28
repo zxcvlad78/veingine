@@ -3,18 +3,78 @@
 
 namespace veingine::ecs {
 
-static bool table_matches(const EcsWorld *w, const EcsQuery &q, const Table &t) {
-    for (uint32_t i = 0; i < q.required.count; ++i) {
-        auto id = q.required.ids[i];
-        if (w->components[id].desc.storage == ECS_ARCHETYPE && column_slot(t, id) == none)
-            return false;
-    }
-    for (uint32_t i = 0; i < q.excluded.count; ++i) {
-        auto id = q.excluded.ids[i];
-        if (w->components[id].desc.storage == ECS_ARCHETYPE && column_slot(t, id) != none)
-            return false;
+// Wide sorted lists can walk the table monotonically. Keep the common
+// short lookup path compact and share its exact membership policy.
+// Keep narrow queries on hybrid lookup; merge when the term list is
+// substantial relative to the table width (measured small/wide fixtures).
+inline constexpr uint8_t dense_required_term=1u,dense_excluded_term=2u;
+inline constexpr uint32_t merge_min_terms=8;
+inline constexpr uint32_t merge_columns_per_term=8;
+static bool use_merge(EcsTypes terms,const Table &t){
+    return terms.count>=merge_min_terms&&terms.count>=t.count/merge_columns_per_term;
+}
+static bool required_lookup(const EcsWorld *w,EcsTypes required,const Table &t){
+    uint32_t col=0;
+    for(uint32_t i=0;i<required.count;++i){
+        const auto id=required.ids[i];
+        // Table IDs are exclusively dense. Adjacent matches need neither a
+        // registry lookup nor a repeated binary search from column zero.
+        if(col<t.count&&t.ids[col]==id){++col;continue;}
+        if(w->components[id].desc.storage!=ECS_ARCHETYPE)continue;
+        const auto found=column_slot(t,id);
+        if(found==none)return false;
+        col=found+1;
     }
     return true;
+}
+static bool excluded_lookup(const EcsWorld *w,EcsTypes excluded,const Table &t){
+    for(uint32_t i=0;i<excluded.count;++i){
+        const auto id=excluded.ids[i];
+        if(w->components[id].desc.storage==ECS_ARCHETYPE&&column_slot(t,id)!=none)return false;
+    }
+    return true;
+}
+static bool required_merge(const EcsWorld *w,EcsTypes required,const Table &t){
+    uint32_t col=0;
+    for(uint32_t i=0;i<required.count;++i){
+        const auto id=required.ids[i];
+        if(col<t.count&&t.ids[col]==id){++col;continue;}
+        // The entire suffix lies before this required term.
+        if(col<t.count&&id>t.ids[t.count-1])col=t.count;
+        else while(col<t.count&&t.ids[col]<id)++col;
+        if(col<t.count&&t.ids[col]==id){++col;continue;}
+        if(w->components[id].desc.storage==ECS_ARCHETYPE)return false;
+    }
+    return true;
+}
+static bool excluded_merge(EcsTypes excluded,const Table &t){
+    uint32_t col=0;
+    for(uint32_t i=0;i<excluded.count&&col<t.count;++i){
+        const auto id=excluded.ids[i];
+        if(id>t.ids[t.count-1])break;
+        while(col<t.count&&t.ids[col]<id)++col;
+        if(col<t.count&&t.ids[col]==id)return false;
+    }
+    return true;
+}
+// Keep the infrequent wide traversal out of the hot singleton/batch path.
+#if defined(__GNUC__) || defined(__clang__)
+[[gnu::noinline]]
+#elif defined(_MSC_VER)
+__declspec(noinline)
+#endif
+static bool table_matches_wide(const EcsWorld *w,const EcsQuery&q,const Table&t){
+    return (!(q.table_terms&dense_required_term)||
+            (use_merge(q.required,t)?required_merge(w,q.required,t):required_lookup(w,q.required,t)))&&
+           (!(q.table_terms&dense_excluded_term)||
+            (use_merge(q.excluded,t)?excluded_merge(q.excluded,t):excluded_lookup(w,q.excluded,t)));
+}
+static bool table_matches(const EcsWorld *w,const EcsQuery&q,const Table&t){
+    if(((q.table_terms&dense_required_term)&&q.required.count>=merge_min_terms)||
+       ((q.table_terms&dense_excluded_term)&&q.excluded.count>=merge_min_terms))
+        return table_matches_wide(w,q,t);
+    return (!(q.table_terms&dense_required_term)||required_lookup(w,q.required,t))&&
+           (!(q.table_terms&dense_excluded_term)||excluded_lookup(w,q.excluded,t));
 }
 static void cache_sparse_table_match(const EcsWorld *w,EcsQuery &q,uint32_t table) {
     q.cached_table=table;
@@ -75,8 +135,10 @@ EcsStatus ecs_query_begin(EcsWorld *w, EcsTypes required, EcsTypes excluded, Ecs
     EcsComponent candidates[query_inline_sparse_terms+1];
     for (uint32_t i = 0; i < required.count; ++i) {
         auto id = required.ids[i];
-        if (w->components[id].desc.storage != ECS_SPARSE)
+        if (w->components[id].desc.storage != ECS_SPARSE) {
+            q.table_terms|=dense_required_term;
             continue;
+        }
         if(sparse_required<query_inline_sparse_terms+1)candidates[sparse_required]=id;
         ++sparse_required;
         uint32_t count = w->components[id].sparse.dense.count;
@@ -97,12 +159,16 @@ EcsStatus ecs_query_begin(EcsWorld *w, EcsTypes required, EcsTypes excluded, Ecs
         // An empty sparse pool cannot acquire a member without invalidating
         // this versioned cursor. Keep the declared list for checked access
         // and table filtering; only omit the inactive membership predicate.
-        if(component.desc.storage!=ECS_SPARSE||!component.sparse.dense.count)continue;
+        if(component.desc.storage!=ECS_SPARSE){q.table_terms|=dense_excluded_term;continue;}
+        if(!component.sparse.dense.count)continue;
         if(q.sparse_excluded_count<query_inline_sparse_terms)
             q.sparse_excluded_ids[q.sparse_excluded_count]=id;
         if(q.sparse_excluded_count<=query_inline_sparse_terms)++q.sparse_excluded_count;
     }
     if(q.sparse_driver!=none){q.checked_tables=0;q.matching_tables=0;}
+    // With no dense predicates, every table is a match. Sparse membership
+    // remains checked per actual row, even across arbitrary driver order.
+    q.cached_match=!q.table_terms;
     *out = q;
     return ECS_OK;
 }
@@ -135,7 +201,7 @@ EcsStatus ecs_query_next(EcsQuery *query, EcsBatch *out) {
         while (q.offset < pool.count) {
             EcsEntity e = pool.entities[q.offset++];
             const auto &l = w->locations[e.index];
-            if(q.cached_table!=l.table)cache_sparse_table_match(w,q,l.table);
+            if(q.table_terms&&q.cached_table!=l.table)cache_sparse_table_match(w,q,l.table);
             if (q.cached_match &&
                 ((!q.sparse_required_count && !q.sparse_excluded_count) || sparse_matches(w, q, e))) {
                 batch(q, out, l.table, l.row, 1);

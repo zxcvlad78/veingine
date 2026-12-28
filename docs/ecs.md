@@ -361,3 +361,84 @@ Checked scheduler scopes decline this broad query without marking a
 same-world access violation, so callers must use declared component queries.
 The owner-thread read phase is supported; structural mutation must not race
 this traversal. This is a trusted native API, not an authorization layer.
+
+
+## Ordered archetype membership (V294)
+
+Short required lists reuse adjacent dense table matches and otherwise
+use the original column lookup. Wide sorted required/excluded sets
+can traverse the archetype monotonically rather than repeat a binary
+search for each ID. The native technical crossover uses at least eight
+terms and roughly one term per eight table columns, profiled with
+small and wide archetypes. The wide implementation is kept separate
+from the hot narrow lookup body. An absent required sparse ID is
+ignored only by the table predicate; the existing actual sparse
+membership check still applies. Table IDs contain only archetype
+components, so an excluded match rejects on actual table membership.
+On begin, one derived dense-predicate flag byte occupies existing cursor
+padding; native previous field offsets and cursor88B/batch48B stay exact.
+With no dense predicates, the sparse driver bypasses table filtering
+without bypassing actual sparse membership or access checks. The wide
+intersection skips impossible suffixes. Checked schedule access, version
+invalidation, mixed sparse singleton batches, ordering and footprint
+are unchanged.
+
+Same-binary optimized native comparison used the pinned V293 query
+implementation with renamed entry points and actual final production
+library, two independent pinned Cloud cores, sixteen AB/BA samples per
+shape. Both worlds have 100k entities/1025 archetypes/4096 registered
+components. Wide world allocation 7,348,960 B, small 4,399,840 B,
+unchanged; cursor 88 B. Each scan verifies membership, exact ordered
+digest and batch counts. These are query timings, not game FPS.
+
+### Wide archetypes (256 common tags)
+
+| Query | Cloud CPU2 median | Cloud CPU4 median |
+|---|---:|---:|
+| single | 0.175→0.175ms (+0.27%) | 0.188→0.176ms (-6.44%) |
+| small_3 | 0.189→0.174ms (-8.40%) | 0.186→0.171ms (-7.96%) |
+| small_far | 0.596→0.626ms (+4.98%) | 0.589→0.620ms (+5.41%) |
+| dense_65 | 0.763→0.263ms (-65.52%) | 0.759→0.263ms (-65.27%) |
+| dense_257 | 2.139→0.479ms (-77.60%) | 2.129→0.478ms (-77.56%) |
+| spaced_65 | 0.599→0.245ms (-58.99%) | 0.588→0.237ms (-59.71%) |
+| excluded_128 | 1.941→0.182ms (-90.60%) | 1.813→0.176ms (-90.29%) |
+| mixed_sparse_small | 1.620→1.452ms (-10.39%) | 1.601→1.463ms (-8.66%) |
+| mixed_sparse_wide | 51.490→10.923ms (-78.79%) | 51.334→10.962ms (-78.65%) |
+| late_missing | 0.050→0.046ms (-7.82%) | 0.049→0.043ms (-11.63%) |
+| many_excluded_sparse | 2.402→0.635ms (-73.56%) | 2.319→0.640ms (-72.40%) |
+
+### Small archetypes (16 common tags)
+
+| Query | Cloud CPU2 median | Cloud CPU4 median |
+|---|---:|---:|
+| single | 0.159→0.148ms (-6.60%) | 0.151→0.144ms (-4.63%) |
+| small_3 | 0.163→0.151ms (-7.26%) | 0.162→0.149ms (-7.89%) |
+| small_far | 0.593→0.617ms (+3.98%) | 0.563→0.597ms (+6.14%) |
+| dense_9 | 0.159→0.133ms (-16.70%) | 0.163→0.133ms (-18.78%) |
+| dense_17 | 0.169→0.111ms (-34.43%) | 0.163→0.109ms (-33.60%) |
+| spaced_9 | 0.127→0.104ms (-17.99%) | 0.128→0.102ms (-20.16%) |
+| excluded_128 | 1.122→0.158ms (-85.90%) | 1.056→0.159ms (-84.91%) |
+| mixed_sparse_small | 1.262→1.221ms (-3.21%) | 1.304→1.209ms (-7.31%) |
+| mixed_sparse_wide | 2.354→1.278ms (-45.70%) | 2.342→1.333ms (-43.07%) |
+| late_missing | 0.020→0.018ms (-6.19%) | 0.020→0.018ms (-11.67%) |
+| many_excluded_sparse | 1.460→0.577ms (-60.47%) | 1.456→0.576ms (-60.42%) |
+
+### Pure sparse predicates (actual 4096 driver rows in 100k-entity world)
+
+Twelve interleaved old/final/suffix-only samples per case on each pinned
+Cloud core, same native world and exact trace. The table shows old/final.
+
+| Query | Cloud CPU2 median | Cloud CPU4 median |
+|---|---:|---:|
+| required2 | 0.157→0.126ms (-19.51%) | 0.159→0.134ms (-15.63%) |
+| required8 | 0.229→0.197ms (-14.02%) | 0.249→0.215ms (-13.38%) |
+| required16 | 0.352→0.287ms (-18.37%) | 0.364→0.310ms (-14.99%) |
+| required32 | 0.591→0.506ms (-14.25%) | 0.663→0.520ms (-21.54%) |
+| required64 | 1.112→0.918ms (-17.43%) | 1.149→0.939ms (-18.27%) |
+| required1_excluded32 | 0.120→0.015ms (-87.16%) | 0.130→0.016ms (-88.08%) |
+
+An initial trial regressed sparse-only broad exclusions; it was rejected
+in favor of the dense-predicate flag and suffix correction. Some narrow
+far-term cases are slower (reported above); no universal acceleration
+claim. Native previous field offsets verified against the pinned header.
+Selection does not change sparse drivers, predicate order or column semantics.

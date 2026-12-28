@@ -197,6 +197,10 @@
 - [ ] Continue native filesystem portability without weaker chosen-path/
   confined guarantees. Atomic callback failure containment completed
   above; native Windows/macOS file backends remain open.
+- [x] ECS: sorted native archetype query membership with adjacent matches
+  and adaptive wide merge; exact 100k entities/1025 tables/4096 types,
+  same ordered row/batch traces, cursor and world allocation, broad
+  narrow/wide and mixed sparse measurements plus checked native regression.
 - [ ] ECS: уменьшение cache miss/памяти, профилирование реальных запросов,
   безопасные structural phases, typed system access, scheduler/jobs и
   нагрузочные тесты без fake work.
