@@ -38,7 +38,7 @@ static void differential() {
             random^=random<<13;random^=random>>17;random^=random<<5;
             const auto cp=corpus[random%(sizeof(corpus)/sizeof(*corpus))];
             if(cp==0x110000){
-                breaks[count++]=used;text[used++]=char(0xff);state={};
+                breaks[count++]=used;text[used++]='\xff';state={};
             }else{
                 if(a::grapheme_push(state,cp))breaks[count++]=used;
                 used+=encode(cp,text+used);
@@ -145,7 +145,7 @@ int main(int argc, char **argv) {
     fclose(fixture);
     // Exact fixture count is pinned to avoid an accidentally empty test.
     check(cases == 1187, lines, "complete Unicode 15.1 conformance suite");
-    const char malformed[] = {'a', char(0xff), char(0xcc), char(0x81), 'b', char(0xc0)};
+    const char malformed[] = {'a', '\xff', '\xcc', '\x81', 'b', '\xc0'};
     const size_t expected[] = {0, 1, 2, 4, 5, 6};
     for (size_t i = 1; i < sizeof(expected)/sizeof(*expected); ++i)
         check(a::grapheme_next(malformed, sizeof(malformed), expected[i-1]) == expected[i], 0, "invalid bytes isolate clusters");

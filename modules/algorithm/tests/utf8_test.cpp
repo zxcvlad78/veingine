@@ -41,17 +41,17 @@ int main() {
         ++count;
     }
     const char malformed[][4] = {
-        {char(0x80)}, {char(0xbf)}, {char(0xc0), char(0x80)},
-        {char(0xc1), char(0xbf)}, {char(0xe0), char(0x9f), char(0xbf)},
-        {char(0xf0), char(0x8f), char(0xbf), char(0xbf)},
-        {char(0xf4), char(0x90), char(0x80), char(0x80)},
-        {char(0xf5), char(0x80), char(0x80), char(0x80)},
-        {char(0xff)}, {char(0xc2), 'a'}, {char(0xe1), char(0x80), 0},
-        {char(0xf1), char(0x80), char(0x80), '/'}
+        {'\x80'}, {'\xbf'}, {'\xc0', '\x80'},
+        {'\xc1', '\xbf'}, {'\xe0', '\x9f', '\xbf'},
+        {'\xf0', '\x8f', '\xbf', '\xbf'},
+        {'\xf4', '\x90', '\x80', '\x80'},
+        {'\xf5', '\x80', '\x80', '\x80'},
+        {'\xff'}, {'\xc2', 'a'}, {'\xe1', '\x80', 0},
+        {'\xf1', '\x80', '\x80', '/'}
     };
     for (const auto &bytes : malformed)
         check(!a::utf8_scalar(bytes, sizeof(bytes)).width, "invalid sequence");
-    const char text[] = {'\0', char(0xef), char(0xbf), char(0xbd), 'X'};
+    const char text[] = {'\0', '\xef', '\xbf', '\xbd', 'X'};
     check(a::utf8_scalar(text, sizeof(text)).width == 1 &&
           a::utf8_scalar(text, sizeof(text)).value == 0, "valid NUL");
     check(a::utf8_scalar(text + 1, sizeof(text) - 1).value == 0xfffd &&
