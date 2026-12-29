@@ -1,0 +1,40 @@
+name: Native positioned assets
+
+on:
+  push:
+    paths:
+      - 'modules/assets/**'
+      - 'modules/algorithm/**'
+      - 'modules/threading/**'
+      - 'cmake/VeingineWarnings.cmake'
+      - '.github/workflows/native-assets.yml'
+  pull_request:
+    paths:
+      - 'modules/assets/**'
+      - 'modules/algorithm/**'
+      - 'modules/threading/**'
+      - 'cmake/VeingineWarnings.cmake'
+      - '.github/workflows/native-assets.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native-positioned-pack:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Configure independent positioned pack module
+        run: cmake -S modules/assets -B build-native-assets -DVEINGINE_ASSETS_POSITIONED_PACK_ONLY=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+      - name: Build native tests
+        run: cmake --build build-native-assets --config Release --parallel 2
+      - name: Run native positioned I/O, leaf, snapshot and pack tests
+        run: ctest --test-dir build-native-assets -C Release --output-on-failure --no-tests=error

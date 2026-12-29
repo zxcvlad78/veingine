@@ -1,0 +1,42 @@
+name: Native loop and threading
+
+on:
+  push:
+    paths:
+      - 'modules/loop/**'
+      - 'modules/threading/**'
+      - 'modules/algorithm/**'
+      - 'modules/jobs/**'
+      - 'cmake/VeingineWarnings.cmake'
+      - 'cmake/NativeModuleMatrix.cmake'
+      - '.github/workflows/loop.yml'
+  pull_request:
+    paths:
+      - 'modules/loop/**'
+      - 'modules/threading/**'
+      - 'modules/algorithm/**'
+      - 'modules/jobs/**'
+      - 'cmake/VeingineWarnings.cmake'
+      - 'cmake/NativeModuleMatrix.cmake'
+      - '.github/workflows/loop.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Acquire one runner per OS. Each module still configures and builds
+      # independently; the driver records all module outcomes before failing.
+      - name: Independent native module checks
+        run: cmake "-DVEINGINE_NATIVE_SOURCE=." "-DVEINGINE_NATIVE_OUTPUT=build-native" "-DVEINGINE_NATIVE_MODULES=loop;threading;jobs;algorithm" -P cmake/NativeModuleMatrix.cmake

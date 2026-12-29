@@ -1,0 +1,49 @@
+name: Native network transport
+
+on:
+  push:
+    paths:
+      - 'modules/net/**'
+      - 'modules/session/**'
+      - 'modules/threading/**'
+      - 'modules/algorithm/**'
+      - 'cmake/VeingineWarnings.cmake'
+      - '.github/workflows/native-network.yml'
+  pull_request:
+    paths:
+      - 'modules/net/**'
+      - 'modules/session/**'
+      - 'modules/threading/**'
+      - 'modules/algorithm/**'
+      - 'cmake/VeingineWarnings.cmake'
+      - '.github/workflows/native-network.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native-transport:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+        module: [net, session]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Configure independent network module without ECS projection
+        run: cmake -S modules/${{ matrix.module }} -B build-native-net -DCMAKE_BUILD_TYPE=Release -DCMAKE_COMPILE_WARNING_AS_ERROR=ON -DVEINGINE_NET_TRANSPORT_ONLY=ON -DVEINGINE_SESSION_TRANSPORT_ONLY=ON -DVEINGINE_NET_TLS=OFF
+      - name: Build native tests
+        run: cmake --build build-native-net --config Release --parallel 2
+      - name: Run native portable transport tests
+        run: ctest --test-dir build-native-net -C Release --output-on-failure --no-tests=error
+      - name: Configure real POSIX compatibility path on Linux
+        if: matrix.os == 'ubuntu-24.04'
+        run: cmake -S modules/${{ matrix.module }} -B build-posix-net -DCMAKE_BUILD_TYPE=Release -DCMAKE_COMPILE_WARNING_AS_ERROR=ON -DVEINGINE_NET_TRANSPORT_ONLY=ON -DVEINGINE_SESSION_TRANSPORT_ONLY=ON -DVEINGINE_NET_TLS=OFF -DVEINGINE_NET_POSIX_ATOMIC_SOCKET=OFF -DVEINGINE_NET_POSIX_SO_PROTOCOL=OFF
+      - name: Build and exercise POSIX compatibility path
+        if: matrix.os == 'ubuntu-24.04'
+        run: cmake --build build-posix-net --parallel 2 && ctest --test-dir build-posix-net --output-on-failure --no-tests=error
