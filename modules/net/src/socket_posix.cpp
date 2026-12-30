@@ -6,6 +6,9 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <netinet/tcp.h>
+#if defined(__APPLE__)
+#include <netinet/tcp_fsm.h>
+#endif
 #include <poll.h>
 #include <string.h>
 #include <unistd.h>
@@ -35,6 +38,28 @@ constexpr int send_flags = 0;
 #else
 #error "Net requires native per-send or per-socket SIGPIPE suppression"
 #endif
+
+// Darwin does not implement SO_ACCEPTCONN as a getsockopt query.
+// Its TCP_CONNECTION_INFO reports the native TCP state for listeners,
+// connecting sockets and established sockets. Keep the same ownership checks.
+NetResult listening_state(int fd, bool *listening) {
+#if defined(__APPLE__)
+    tcp_connection_info info{};
+    socklen_t size = sizeof(info);
+    if (getsockopt(fd, IPPROTO_TCP, TCP_CONNECTION_INFO, &info, &size) < 0)
+        return failed(errno);
+    if (size < sizeof(info.tcpi_state))
+        return result(net_system_error, 0, EIO);
+    *listening = info.tcpi_state == TCPS_LISTEN;
+#else
+    int value{};
+    socklen_t size = sizeof(value);
+    if (getsockopt(fd, SOL_SOCKET, SO_ACCEPTCONN, &value, &size) < 0)
+        return failed(errno);
+    *listening = value != 0;
+#endif
+    return result(net_ok);
+}
 
 NetResult close_on_exec(int fd) {
     const int flags = fcntl(fd, F_GETFD);
@@ -130,8 +155,9 @@ NetResult net_udp_open(NetSocket *out, const NetAddress *local) {
 NetResult net_udp_send(NetSocket socket, const NetAddress *destination, const void *data, size_t size) {
     if (socket.fd < 0 || !valid_address(destination) || (!data && size) || size > detail::socket_io_limit)
         return result(net_invalid);
+    const char empty{};
     const ssize_t count =
-        sendto(socket.fd, data, size, send_flags, native_address(destination), destination->size);
+        sendto(socket.fd, size ? data : &empty, size, send_flags, native_address(destination), destination->size);
     return count < 0 ? failed(errno) : result(net_ok, static_cast<size_t>(count));
 }
 
@@ -139,7 +165,10 @@ NetResult net_udp_receive(NetSocket socket, NetAddress *source, void *data, size
     if (socket.fd < 0 || (!data && capacity) || capacity > detail::socket_io_limit)
         return result(net_invalid);
     NetAddress address{};
-    iovec iov{data, capacity};
+    // A real one-byte buffer also consumes an empty datagram on POSIX
+    // implementations that do not handle zero-length recvmsg iovecs.
+    char discarded{};
+    iovec iov{capacity ? data : &discarded, capacity ? capacity : sizeof(discarded)};
     msghdr message{};
     message.msg_name = &address.storage;
     message.msg_namelen = sizeof(address.storage);
@@ -151,7 +180,8 @@ NetResult net_udp_receive(NetSocket socket, NetAddress *source, void *data, size
     address.size = message.msg_namelen;
     if (source)
         *source = address;
-    return result(message.msg_flags & MSG_TRUNC ? net_truncated : net_ok, static_cast<size_t>(count));
+    const bool truncated = (message.msg_flags & MSG_TRUNC) || (!capacity && count != 0);
+    return result(truncated ? net_truncated : net_ok, capacity ? static_cast<size_t>(count) : 0);
 }
 
 NetResult net_tcp_listen(NetSocket *out, const NetAddress *local, int backlog) {
@@ -296,8 +326,8 @@ bool net_tcp_admission_retryable(NetSocket listener,NetResult r) {
         case EOPNOTSUPP: {
             // Linux can report this as a pending connection error, but it
             // also indicates an invalid non-listening socket. Check on error.
-            int listening{}; socklen_t size = sizeof(listening);
-            return getsockopt(listener.fd, SOL_SOCKET, SO_ACCEPTCONN, &listening, &size) == 0 && listening;
+            bool listening{};
+            return listening_state(listener.fd, &listening).status == net_ok && listening;
         }
         default: return false;
     }
@@ -331,10 +361,11 @@ NetResult validate_peer_socket(NetSocket socket){
     if (getsockopt(socket.fd, IPPROTO_TCP, TCP_NODELAY, &value, &value_size) < 0)
         return errno == ENOPROTOOPT || errno == EOPNOTSUPP ? result(net_invalid) : failed(errno);
 #endif
-    value_size = sizeof(value);
-    if (getsockopt(socket.fd, SOL_SOCKET, SO_ACCEPTCONN, &value, &value_size) < 0)
-        return failed(errno);
-    if (value)
+    bool listening{};
+    const auto state = listening_state(socket.fd, &listening);
+    if (state.status != net_ok)
+        return state;
+    if (listening)
         return result(net_invalid);
     const int flags = fcntl(socket.fd, F_GETFL);
     if (flags < 0)
