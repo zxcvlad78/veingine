@@ -53,11 +53,14 @@ using veingine::net::net_writable;
         }                                                                                                    \
     } while (false)
 
-static void wait_for(NetSocket socket, unsigned interests) {
+static void wait_for_at(NetSocket socket, unsigned interests, int line) {
     unsigned events{};
     CHECK(net_poll(socket, interests, 1000, &events).status == net_ok);
+    if (!(events & (interests | net_hangup | net_error)))
+        fprintf(stderr, "Native readiness timeout at caller line %d, interests=%u events=%u\n", line, interests, events);
     CHECK(events & (interests | net_hangup | net_error));
 }
+#define wait_for(socket, interests) wait_for_at(socket, interests, __LINE__)
 
 static NetSocket listener_at(NetAddress *address) {
     NetSocket listener{};
